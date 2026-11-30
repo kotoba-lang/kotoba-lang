@@ -1,6 +1,6 @@
 # KotobaとAwaiを試す前に：使い方、測定、経済圏を区別する
 
-更新：2026年11月28日。公開一次資料をAIが確認して編集したレビュー用原稿です。OpenRouter無料モデルによる生成ではありません。この編集作業では製品の実行、性能の追試、社会的効果の測定をしていません。
+更新：2026年11月30日。公開一次資料をAIが確認して編集したレビュー用原稿です。OpenRouter無料モデルによる生成ではありません。この編集作業では製品の実行、性能の追試、社会的効果の測定をしていません。
 
 ## 読み方と索引
 
@@ -18,7 +18,7 @@
 | Manimani / Awai Home | Manimaniは営の上の既定bot、Homeは対話を中心とするOS入口という方針。Home内の対話表示方式やOS操作権限の分離には提案・未検証事項が残る。音声/記憶/推論やapp間MCPが全て接続済みという意味ではない。[E4,E17] |
 | Itonami dapp | bot profileを持ち、wallet・DID・自律稼働の要件を満たすという公開用語上の区分。名称だけで、そのbotの常駐・権限・wallet・実稼働を証明しない。[E4] |
 | Awai app | botを持たないTauri app。MCP/APIを出しても、それだけではItonami dappにならない。区分変更は操作同意や鍵保管の契約を緩めず、既存package IDやItonami Store名を一括改名する指示でもない。[E4] |
-| Awai OSの現在の製品方向 | 電話とデスクトップPCの主基盤はAndroid AOSP。Meijiは製品codename。NixOS desktop導入経路はdeprecatedで、過去資料はarchive。独自の署名済みAOSP ROMやOTAの公開完了とは別。[S2,E5,E10,E11,E12] |
+| Awai OSの現在の製品方向 | 電話とデスクトップPCの主基盤はAndroid AOSP。Meijiの現行source buildは固定LineageOS 24.0へAwaiの設定・patchを重ねる方針。NixOS desktop導入経路はdeprecatedで、過去資料はarchive。独自の署名済みAOSP ROMやOTAの公開完了とは別。[S2,E5,E10,E11,E12,E48] |
 | Itonami OS / AIUEOS Native | 既存ADRはAIUEOSのAwai distributionをItonami OSと命名する。これは独立したselfhost適格化の方向であり、新しいAOSP製品方針や既存NixOSメディアと区別する。[S6,E5] |
 
 AIUEOSの旧リポジトリはshellで、本体・資料はKotobaの `lib/kotoba.aiueos` に移っています。古いURLの404だけを設計消滅の証拠にはしません。[S5]
@@ -32,6 +32,12 @@ AIUEOSの旧リポジトリはshellで、本体・資料はKotobaの `lib/kotoba
 11月22日の責務整理では、旧Core / Apps / System構成を今後も必ず保持するという方針が撤回され、OS設定はAndroid/Awai OS、個別appはHome/Storeから扱う方向です。責務文書全体は提案を含み、同日追記のowner整理と未決定の実装案を分けて読みます。Homeへの対話画面の埋込み、端末内MCP transport、権限分離やAndroid実機動作の案を、完成した利用手順へ置き換えません。[E4,E17]
 
 **未検証・未実装：** APK/VM/Liveの記録は本番ROM、署名OTA、全機種での永続導入、実アカウント移行の合格証ではありません。HomeとItonamiのWebViewストアは別です。短命challengeと暗号化profile転送のコードは追加されていますが、現在のSetupは従来のaccount linkを呼び、PCのprofile転送は利用不能と表示する段階です。共通ストア同期や実アカウント移行の完成とは扱いません。[E23,E24,E30] PINは本人性や操作権限の根拠ではありません。Nix desktopの旧ファイル整理方針も、partition初期化や鍵・現Androidデータの消去許可ではありません。既存Node/fleetの運用とは別です。[E5,E6,E12]
+
+### AOSPという基盤と、実際のsource build入力を分ける
+
+11月29日採用の公開ADRは、Meijiの現行source buildを固定LineageOS 24.0とAwai製品設定・patchの組合せとします。AOSPはphone/PC共通の基盤方針であり、今すぐ素のAOSPを直接同期する構成という意味ではありません。製品名、上流sourceとlicense、機種別kernel/vendor、成果物digest、署名種別は別に記録します。[E5,E48]
+
+同ADRのmoto g05は既存LineageOS 24 nightly上のAwai APK実行を記録し、Awaiを含む固定source imageの実機受入は残しています。製品PCターゲットは`lineage_virtio_x86_64`ですが、共通phone/PC評価の既存経路は`Generic_x86_64`で、同じ成果物・同じ機種対応と読み替えません。manifest固定、source build、評価鍵KVM/OTA、release鍵署名、実機の永続起動・更新中断・rollback・データ保持、配布を段階ごとに確認する方針です。この編集ではいずれも実行していません。[E48]
 
 ### PCの事前導入と、既定Homeの復旧を分ける
 
@@ -95,7 +101,7 @@ Itonamiの実ジョブは、認可済みfleet、設定、予算を確認して�
 | PC NVMe persistence | 同じ基盤のdata/metadataを既存NVMe上のext4 imageに保存。資料は11月17日の特定Desktopでの再起動保持を報告。kernel/initrdはまだMacから供給し、この基盤ではAndroid FBEが使えない。 |
 | Phone | テスト機の既存community ROM上にAPKを入れ、Homeを明示選択する。既存launcherをrollback用に残す。Awai製ROMのflashではない。 |
 
-PCガイドの対象は固定Ryzen 7 7735HS Desktopです。他PCや以前の6600H受入へ一般化しません。BOOTガイドは独自source-pinned AOSP image、公開digest/署名、機種別installer、signed OTA、PCのhardware-backed key/FBEとMacなしbootを未完了と明記します。署名されたderived development imageも製品releaseとは別です。[E11]
+PCガイドの対象は固定Ryzen 7 7735HS Desktopです。他PCや以前の6600H受入へ一般化しません。BOOTと現行ADRは、source build/RAM Liveやtest-key検証の記録と、release image・release鍵OTA・実機の永続起動を区別します。固定LineageOS入力があることから、PCのhardware-backed key/FBE、独立bootや製品配布の完成を推測しません。[E48] 署名されたderived development imageも製品releaseとは別です。[E11]
 
 11月17日の追加決定でNixOS desktop導入経路はdeprecatedとなり、旧sourceと記録はarchiveへ移動しました。E1〜E3の0.7.3資料は固定commitの歴史的証跡として残しますが、現在のAwai OS導入手順にはしません。機器固有の旧Nix整理runbookは、同じ外側partitionに現Android imageがあること、暗号化退避・依存監査・隔離・再起動受入後に限定した旧ファイルだけを扱うことを明記します。これは整理実行済みの証拠ではありません。この編集では機器の変更・消去を行っていません。[S2,E1,E2,E3,E12]
 
@@ -202,7 +208,7 @@ Murakumo READMEには11月15〜16日のMetal推論測定が加わりました。
 Mac ARM64の固定Amuガイドでcheck/compile/runを試し、期待出力と拒否を確認します。上記は資料の手順で、この編集では未実行です。[S3,E9]
 
 ### Awai OSはNixOS、AOSP、AIUEOSのどれ？
-主製品方針は電話/PCのAOSP。NixOS desktop導入経路はdeprecated、旧資料はarchiveです。鍵や現Androidデータの保持、既存Node/fleet運用、AIUEOS Native資格は別の境界です。[S2,S6,E5,E12]
+主製品方針は電話/PCのAOSPで、Meijiの現行source buildは固定LineageOS 24.0を用います。既存ROM上のAPK、製品source build、test-key/実機受入、releaseは別です。[E48] NixOS desktop導入経路はdeprecated、旧資料はarchiveです。鍵や現Androidデータの保持、既存Node/fleet運用、AIUEOS Native資格は別の境界です。[S2,S6,E5,E12]
 
 ### Android APKがあれば本番ROMも使える？
 いいえ。APK、VM、Live、永続導入、署名OTA、物理機器、実アカウント移行は別の受入です。引継ぎの暗号処理・検証コードは加わりましたが、Setupへの転送接続、storeへの適用、実機受入、Home/Itonami同期の完成は別です。[E5,E6,E23,E24,E30]
@@ -314,9 +320,9 @@ Mac ARM64の固定Amuガイドでcheck/compile/runを試し、期待出力と拒
 
   commit `1723881c81ba13f3d6fb74533c3440fc72c25cdd`; SHA256 `f355a88004df226a7e819325fb7797863d0cafda03fdb20be6be5780da86c848`
 
-- **E5** [network-awai/awai-os/docs/otehon/aosp-platform-decision-20261117.md](https://github.com/network-awai/awai-os/blob/f5b3fbe6f9d83ea2642a6f8b02f94b1edabf2b13/docs/otehon/aosp-platform-decision-20261117.md)
+- **E5** [network-awai/awai-os/docs/otehon/aosp-platform-decision-20261117.md](https://github.com/network-awai/awai-os/blob/08152f4a3b66415351d591c5d8bc4a84aba33e76/docs/otehon/aosp-platform-decision-20261117.md)
 
-  commit `f5b3fbe6f9d83ea2642a6f8b02f94b1edabf2b13`; SHA256 `0299ceaeb5b07e2623c2f22b5f055570de2a5427d833379115c413d792ea8cb9`
+  commit `08152f4a3b66415351d591c5d8bc4a84aba33e76`; SHA256 `45c9ce43622da39aa6bc6024fe9c69e3fdd38cc364cd22d05248fdc93bed5133`
 
 - **E6** [network-awai/awai-os/android/README.md](https://github.com/network-awai/awai-os/blob/747614b769ad70f5e5cdb24cec634393c591c761/android/README.md)
 
@@ -338,9 +344,9 @@ Mac ARM64の固定Amuガイドでcheck/compile/runを試し、期待出力と拒
 
   commit `f5b3fbe6f9d83ea2642a6f8b02f94b1edabf2b13`; SHA256 `9eb9fd3c70c9192c74a36890e2d74de2076d5648f92c13c3b868d3d79d6f3753`
 
-- **E11** [network-awai/awai-os/android/BOOT.md](https://github.com/network-awai/awai-os/blob/e0b6e7689b9ebaee106fec39d2dc13863b834647/android/BOOT.md)
+- **E11** [network-awai/awai-os/android/BOOT.md](https://github.com/network-awai/awai-os/blob/08152f4a3b66415351d591c5d8bc4a84aba33e76/android/BOOT.md)
 
-  commit `e0b6e7689b9ebaee106fec39d2dc13863b834647`; SHA256 `64da6d1a2242678693e793efdd727988f810c032ef66d1a61b50349f436bb9bf`
+  commit `08152f4a3b66415351d591c5d8bc4a84aba33e76`; SHA256 `5361ba7fbabba3239f52efb0757ca256c219ebddf7eca7a4cf0f2df537a34e09`
 
 - **E12** [network-awai/awai-os/docs/otehon/nixos-route-deprecation-20261117.md](https://github.com/network-awai/awai-os/blob/f5b3fbe6f9d83ea2642a6f8b02f94b1edabf2b13/docs/otehon/nixos-route-deprecation-20261117.md)
 
@@ -374,9 +380,9 @@ Mac ARM64の固定Amuガイドでcheck/compile/runを試し、期待出力と拒
 
   commit `be937cdae28b93046a47d939cb5263647fe457c7`; SHA256 `8de6a73caf8f6814ae1b78d399fb1494ad701275f3df0f54dc8e6fac756151e2`
 
-- **E20** [network-awai/awai-os/android/build.py](https://github.com/network-awai/awai-os/blob/832599c9f640d9743075b6bcff6dc788afd9e3be/android/build.py)
+- **E20** [network-awai/awai-os/android/build.py](https://github.com/network-awai/awai-os/blob/08152f4a3b66415351d591c5d8bc4a84aba33e76/android/build.py)
 
-  commit `832599c9f640d9743075b6bcff6dc788afd9e3be`; SHA256 `8251dfdc6d9fc6869998466019f5500350ebebdcfce02394a4bd7b33bd545b4a`
+  commit `08152f4a3b66415351d591c5d8bc4a84aba33e76`; SHA256 `40fdbdff234c6bbd6d845e723583c214ade1179c146c019137e4761652a0c430`
 
 - **E21** [network-awai/awai-os/apps/payment-drafts/README.md](https://github.com/network-awai/awai-os/blob/747614b769ad70f5e5cdb24cec634393c591c761/apps/payment-drafts/README.md)
 
@@ -488,3 +494,8 @@ Mac ARM64の固定Amuガイドでcheck/compile/runを試し、期待出力と拒
 - **E47** [network-awai/awai-os/android/desktop/pc-ab-device/patches/launcher3-home-priority-fallback.patch](https://github.com/network-awai/awai-os/blob/832599c9f640d9743075b6bcff6dc788afd9e3be/android/desktop/pc-ab-device/patches/launcher3-home-priority-fallback.patch)
 
   commit `832599c9f640d9743075b6bcff6dc788afd9e3be`; SHA256 `855a9d85f2b1b561758ceddfd243c46b39d42d20c4c582cfcda8dfed4d4e1b9e`
+
+
+- **E48** [network-awai/awai-os/docs/adr/20261129-lineageos-build-base.md](https://github.com/network-awai/awai-os/blob/08152f4a3b66415351d591c5d8bc4a84aba33e76/docs/adr/20261129-lineageos-build-base.md)
+
+  commit `08152f4a3b66415351d591c5d8bc4a84aba33e76`; SHA256 `042346fbe19f90334dfdd3b0fd247f1f67b4e9cbfca599fde8652e864bdeafa6`
