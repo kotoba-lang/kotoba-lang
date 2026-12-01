@@ -42,6 +42,24 @@ Same Mac and corpus without a disk image. The native APFS development runs use t
 
 Git Pack and Awai Pack were about 2.6× and 2.3× faster than this native APFS full read respectively. Awai range coalescing reduced the random sample from 506 to 74 ms (6.8×) and still took 3.4× the native APFS random read time. Its durable Pack replacements rewrote 10,240,000 payload bytes for 1,000 logical 1 KiB files, a ratio of 10:1 before formats and transaction metadata. The Pack workload uses independently verified snapshots of packed payloads. Ordinary Git checkout, language servers and editors still require a namespace and an interface that aggregates requests to get these benefits.
 
+## 10,000-file ext4, Btrfs and EROFS in Linux
+
+Same Ubuntu 24.04 arm64 Lima/VZ guest (2 vCPU, 2 GiB), Linux 6.8.0-147. Each filesystem was backed by a separate loop image in the guest. The 10,000-file corpus and readback digests match the macOS experiment. ext4 and Btrfs use default mkfs profiles and noatime. EROFS is LZ4 with compressed tail packing. Make output goes to the guest root filesystem in all cases. These are within-guest comparisons, and the Mac results use different I/O and software stacks. See [raw samples and mount options](linux-10k.json).
+
+| Operation | ext4 | Btrfs | EROFS |
+|---|---:|---:|---:|
+| Walk and stat | 23.4 ms | 22.5 ms | 19.2 ms |
+| Read and hash all 10,000 | 106.3 ms | 108.8 ms | 102.0 ms |
+| Read and hash 1,000 random | 11.0 ms | 11.9 ms | 10.9 ms |
+| Overwrite 1,000, buffered / per-file fsync | 12.5 / 936.0 ms | 37.7 / 1,081.7 ms | read-only |
+| ripgrep, list 10,000 matching files | 45.3 ms | 38.4 ms | 39.9 ms |
+| Make, initial / unchanged | 3.841 / 3.590 s | 3.688 / 3.619 s | 3.508 / 3.355 s |
+| Edit and Make | 3.679 s | 3.642 s | read-only |
+
+The three warm full-read times are within 7 ms of each other. On this compressible fixture EROFS produced a 1,875,968-byte image from 10,240,000 bytes of file payload. That image is suitable as a comparison for read-only dependency trees. ext4 and Btrfs retained ordinary writable paths, and this one round saw faster buffered writes on ext4.
+
+Reproduce inside a dedicated Linux guest with btrfs-progs, erofs-utils, Python, GNU Make, Git and ripgrep installed: `bash linux_guest.sh posix_tree.py NEW_OUTPUT 10000`. The script creates and mounts task-owned images and needs sudo for loop mounts.
+
 ## Supplemental 100,000-file native APFS baseline
 
 MacBookPro18,4 arm64, macOS 26.4 (25E246), APFS on SSD, Git 2.50.1, Python 3.15.0. The synthetic tree has 100,000 unique, highly compressible 1 KiB files in 200 directories. The full logical corpus SHA-256 is recorded in [raw observations](apfs.json). Each read timing includes Python SHA-256. Preflight verifies all content and warms caches. Five samples per repeated action, uncontrolled OS caches and host load. Creation has one sample and includes byte generation. fsync timings overwrite the same bytes at the same paths and call POSIX fsync once per file. No power-loss claim.
@@ -82,7 +100,7 @@ The Git Pack driver validates pack integrity with Git fsck and checks the SHA-25
 
 ## Open measurements
 
-Linux guest EROFS and Btrfs with an ext4 control and a separate WNFS namespace boundary check. End-to-end build of a real project, physical raw disk, cold caches, cross-OS exFAT and production Kotoba FS remain outside the synthetic run.
+A separate WNFS namespace boundary check. End-to-end build of a real project, physical raw disk, cold caches, cross-OS exFAT and production Kotoba FS remain outside the synthetic run.
 
 ## Awai Otehon Pack on native APFS
 
