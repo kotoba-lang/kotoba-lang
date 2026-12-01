@@ -17,6 +17,18 @@ MacBookPro18,4 arm64, macOS 26.4 (25E246), APFS on SSD, Git 2.50.1, Python 3.15.
 
 The baseline captures a small-file workload at the POSIX boundary. Its full scan includes language runtime, open/read/close and hashing overhead. A faster pack reader would establish an improvement for that reader's API. Worktree tools need separate end-to-end measurements through their ordinary filesystem interface.
 
+## Git Pack on the same APFS host
+
+The Git Pack stores the committed original corpus. Git fsck and every measured output matched the expected content. See the [raw observations](git-pack.json).
+
+| Operation | Median |
+|---|---:|
+| Pack existing Git objects (one sample) | 10.377 s |
+| Read and hash all 100,000 blobs | 742 ms |
+| Read and hash 1,000 random blobs | 24.5 ms |
+
+The pack, index and reverse index total 10,979,529 bytes for the highly compressible fixture. Batch blob access was about 9.33× faster on the full scan and 1.19× faster on the random sample than POSIX open/read/hash. Git Pack timing includes a batch process and excludes precomputing path resolution. That difference, plus the different access APIs, limits interpretation as a filesystem speedup. Both routes hash returned content, and Git fsck ran once before timing.
+
 ## Reproduction
 
 Run from this directory with fresh output paths inside the task worktree. The supplied output paths must be task-owned. The POSIX driver modifies 1,000 files in the generated tree, and the Git Pack driver reads the committed original version.
@@ -30,4 +42,4 @@ The Git Pack driver validates pack integrity with Git fsck and checks the SHA-25
 
 ## Open measurements
 
-Same-host Git pack, Awai indexed packs, Linux guest EROFS and Btrfs with a guest POSIX control, and real development commands on a representative tree. Compare single-file filesystem calls and packed batch reads with their call and durability scopes explicit.
+Awai indexed packs, Linux guest EROFS and Btrfs with a guest POSIX control, and real development commands on a representative tree. Compare single-file filesystem calls and packed batch reads with their call and durability scopes explicit.
