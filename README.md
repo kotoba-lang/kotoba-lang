@@ -595,6 +595,7 @@ tracked on the [Awai Network roadmap](https://awai.network/network/roadmap/).
 | Native SQLite engine for selfhost consumers | [JUN-768](https://linear.app/kotobalabs/issue/JUN-768) |
 | AIUEOS, Kototama and Amu integration gaps (P0/P1) | [JUN-1025](https://linear.app/kotobalabs/issue/JUN-1025), [JUN-1026](https://linear.app/kotobalabs/issue/JUN-1026), [JUN-1027](https://linear.app/kotobalabs/issue/JUN-1027), [JUN-1028](https://linear.app/kotobalabs/issue/JUN-1028), [JUN-1029](https://linear.app/kotobalabs/issue/JUN-1029), [JUN-1030](https://linear.app/kotobalabs/issue/JUN-1030), [JUN-1031](https://linear.app/kotobalabs/issue/JUN-1031) |
 | kami engine onto Kotoba/Amu and its upstream ports | [JUN-639](https://linear.app/kotobalabs/issue/JUN-639), [JUN-718](https://linear.app/kotobalabs/issue/JUN-718), [JUN-719](https://linear.app/kotobalabs/issue/JUN-719), [JUN-720](https://linear.app/kotobalabs/issue/JUN-720), [JUN-721](https://linear.app/kotobalabs/issue/JUN-721) |
+| Kotoba FS (WNFS-compatible) / Disk Format & L1–L5 research | [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992), [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993), [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)–[KOTOBA-1005](https://linear.app/kotobalabs/issue/KOTOBA-1005) |
 
 **re-disasm**
 
@@ -618,6 +619,7 @@ tracked on the [Awai Network roadmap](https://awai.network/network/roadmap/).
 - [Kotoba extension registry: skills and MCP](https://github.com/kotoba-lang/kotoba/tree/main/lib/kotoba.kotobaRegistry)
 - [Extension registry ownership and consumption](docs/adr/ADR-kotoba-extension-registry-reference.md)
 - [Maturity by axis](docs/maturity.md)
+- [Disk format / filesystem / L1–L5 research & empirical benchmarks (2026-12-01)](docs/disk-format-filesystem-research-20261201.md) ([evidence E1–E4](docs/evidence/disk-format-research-20261201/README.md))
 - [Architecture decisions](docs/adr/)
 
 ## Verify this repository
