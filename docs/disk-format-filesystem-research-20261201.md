@@ -1,8 +1,8 @@
 # Disk Format / Filesystem 比較 research — Awai / Kotoba Disk Format の位置付け
 
 - Status: **research**（2026-12-01）。設計の正本ではない。実装・性能・耐久性・本番資格の主張をしない。測定していない値は `unknown` と書く。
-- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。追補 §8 は [KOTOBA-1002](https://linear.app/kotobalabs/issue/KOTOBA-1002)。
-- 入力: Awai 側の設計 [AWAI-3111](https://linear.app/kotobalabs/issue/AWAI-3111) / [AWAI-4107](https://linear.app/kotobalabs/issue/AWAI-4107) / [AWAI-4118](https://linear.app/kotobalabs/issue/AWAI-4118) / [AWAI-4142](https://linear.app/kotobalabs/issue/AWAI-4142)、Kotoba 側の先行ドラフト [kotoba#1375](https://github.com/kotoba-lang/kotoba/pull/1375)。
+- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。追補 §8 は [KOTOBA-1002](https://linear.app/kotobalabs/issue/KOTOBA-1002)。追補 §9 は [KOTOBA-1003](https://linear.app/kotobalabs/issue/KOTOBA-1003)。
+- 入力: Awai 側の設計 [AWAI-3111](https://linear.app/kotobalabs/issue/AWAI-3111) / [AWAI-4107](https://linear.app/kotobalabs/issue/AWAI-4107) / [AWAI-4118](https://linear.app/kotobalabs/issue/AWAI-4118) / [AWAI-4142](https://linear.app/kotobalabs/issue/AWAI-4142)、Kotoba 側の先行ドラフト [kotoba#1375](https://github.com/kotoba-lang/kotoba/pull/1375)、Awai Format（`network-awai/awai-format` `specs/awai-file-format.md` / `docs/awai-fs-format-views.md` / `docs/awai-fs-ipld-domain-views.md`）、Ayatori（`kotoba-lang/kotoba` `lib/kotoba.ayatori`、`ADR-2608300200` / `ADR-2809041500`）、`awai-fs`（`network-awai/awai-fs` WNFS 0.3.0）。
 - 目的: 「disk format も設計しているはず」という問いに対し、一般の disk format / filesystem と Awai / Kotoba Disk Format を同じ軸で比べ、KOTOBA-993 の正本 spec が引き継ぐべき点と、引き継いではいけない点を分ける。
 
 ## 1. 用語 — 4つの層を混ぜない
@@ -184,4 +184,125 @@ ZFS / APFS / F2FS / XFS / JuiceFS / Tahoe-LAFS の各行は、各プロジェク
 - private な Object Set 相当の query で、索引を client のみに置いた場合の走査費用と、公開 data で保存側索引を使う場合の境界の測定。いずれも未測定。
 
 出典の版: 上記2つの Palantir docs は取得日 2026-12-01 の内容に基づく。製品文書は予告なく変わるため、KOTOBA-993 の spec 化では取得日と URL を証跡として再固定する。
+
+## 9. 追補 — L1 ファイル形式比較・Ayatori クエリ統合・5 層実現ロードマップ（KOTOBA-1003）
+
+本節は、§1–§8 のうち L3/L4（Disk Format / Disk System）および L5（Ontology SDK）の分析を受け、上位の「**分散・暗号化・IPLD ベースの形式を Ayatori でクエリ可能にし、任意フォーマットのグラフ／オントロジー検索・フォルダ管理・データ管理・分散保存を統合する**」という構想について、(1) 5 層統合モデルと 5 つの Identity 分離、(2) L1 ファイル・データ交換フォーマットとの比較、(3) 外部グラフ DB / オントロジー基盤との比較補完、(4) Ayatori クエリプレーンの現在地と統合境界、(5) 実現ロードマップを整理する。本節も research であり、未実装の経路や未測定の性能を実装済み・検証済みとして主張しない。
+
+### 9.1 5 層統合モデル（L1〜L5）と 5 つの Identity 分離
+
+§5-4 と §8.3 のとおり、「任意フォーマットのグラフ・オントロジー検索」と「暗号化・分散保存」の両立は L3（Disk Format）単体の機能ではなく、クライアント側の信頼境界と保存側のゼロトラスト境界を分けた **L1〜L5 の結合** によって成立する。
+
+```mermaid
+flowchart TB
+    subgraph CLIENT["Client 側信頼領域 (鍵・平文・意味解釈を保持)"]
+        L5["L5: Ontology SDK / 型安全 Client (未実装)"]
+        AY["Ayatori: Datalog・SPARQL・Cypher Query (G3 未接続)"]
+        L1["L1: .awai Projection Codec & Staging (flat table 実装済)"]
+        WNFS["L2: WNFS 0.3.0 Decrypt & HAMT フォルダ (実装済)"]
+        DB["L2: Kotobase datom 5-index (EAVT/AEVT/AVET/VAET/TEA)"]
+        L5 --> AY
+        L5 --> L1
+        AY --> DB
+        L1 --> WNFS
+        DB --> WNFS
+    end
+    subgraph STORAGE["Zero-Trust 保存・ネットワーク境界 (暗号文ブロックのみ保持)"]
+        CAS["L2: Yataverse + Kura 分散 CAS (設計 / 一部実証)"]
+        L3["L3: Awai Disk Format v1・v2・raw + 派生 cidx"]
+        L4["L4: Disk System (fsync / scrub / GC / lease)"]
+        CAS --> L3 --> L4
+    end
+    WNFS -- "CID / AEAD 検証・暗号文ブロック授受 (鍵・平文は渡さない)" --> CAS
+```
+
+この構造を破綻させないため、システム全体で次の **5 つの Identity** を明確に分離して扱う（混ぜない）。
+
+| # | Identity | 属する層 | 役割と不変条件 |
+|---|---|---|---|
+| 1 | `file ID` | L1 / L2 | 名前変更・形式変換（`.json` / `.csv` / `.kotoba` / `.awai`）・版更新をまたぐ論理文書の識別子 |
+| 2 | `commit / basis (frontier)` | L2 | 読み書きの基準点となる署名付き履歴集合。`latest` の曖昧さを排し、同一 basis からの各形式ビューの一貫性を保証する |
+| 3 | `block CID` (`ValueCID` / `DefCID`) | L1 / L2 | 正規化済み bytes の内容識別子。同じ内容なら場所・コンテナを変えても同一（L3 再梱包で不変） |
+| 4 | `container digest` | L1 交換 / L3 | CARv2 / Pack / segment など物理箱の SHA-256 等。section 順や圧縮・repack で変わり得る |
+| 5 | `physical offset` | L3 | 媒体・Pack 内の配置位置。派生索引 `cidx` のみが保持し、正本（L1/L2）には含めない |
+
+### 9.2 L1 ファイル・データ交換フォーマットとの比較
+
+§3 で比較したカーネル FS・オブジェクトストア・IPLD 保存層に対し、ここでは L1（文書・データ交換フォーマット）を同じ観点で比較する。`.awai`（CARv2 内の typed IPLD payload + IPLD Schema DMT + manifest）は「1 ファイル＝1 形式の静的な箱」ではなく、**単一の正本から複数形式の Projection を生成し、許可された可逆範囲で書き戻せる**点に主眼がある（[awai-fs-format-views.md](https://github.com/network-awai/awai-format/blob/main/docs/awai-fs-format-views.md)）。
+
+| 形式 | 正本と多形式変換 | Identity / 履歴・部分検証 | グラフ・オントロジー横断 | 暗号化（E2EE） | Awai Format (`.awai`) との違い |
+|---|---|---|---|---|---|
+| **Awai Format (`.awai` / CARv2 + DAG-CBOR)** | 型付き IPLD payload が唯一の正本。JSON / CSV / `.kotoba` / 専門形式は同一 `file ID`・`basis` からの Projection（可逆範囲で書き戻し可） | `block CID`（内容）＋ `parentBasis`（履歴参照）＋ closure 自己検証 | IPLD Link + Schema DMT + Kotobase / Ayatori 投影で複数文書を横断グラフ化 | `AwaiFileRoot` で `envelope` 保護をネイティブ表現（復号前 manifest/schema 非公開） | L1 正本と L2/L5 クエリ・E2EE・L3/L4 永続化を共通の CID モデルで接続する前提の設計 |
+| **JSON / CSV / XML / YAML** | テキスト表現そのものが正本。別形式へは手動変換・二重管理になりやすい | ファイル名・パス依存。標準では内容ハッシュや履歴鎖・部分検証を持たない | 形式ごとに孤立（ID・参照解決はアプリ固有） | 標準外（ファイル全体の外側暗号化のみ） | 空白・改行・列順の差で別表現になり、スキーマ制約と履歴の一貫性をフォーマット自体が保証しない |
+| **Parquet / Apache Arrow / HDF5** | 列指向・配列の物理レイアウト特化。他形式への可逆ビュー編集は主目的ではない | パス・オブジェクト名ベース（履歴は Iceberg / Delta 等の別層が担う） | 表・テンソル演算に最適。汎用グラフ走査やオントロジー推論は主用途外 | 一部列暗号はあるが分散 E2EE / capability 統合はない | 分析・数値 I/O のスループットは極めて高いが、フォルダ管理・グラフ結合・E2EE 分散所有の統一正本ではない（Kotoba/Awai では密配列・分析用表現として境界を分けて利用する） |
+| **SQLite (`.db`)** | 単一ファイルの可変 B-tree ページ集合 | ファイルパス依存、in-place / WAL 上書き | リレーショナル表（グラフ・オントロジーは表・JOIN へ写像） | 拡張（SQLCipher 等）はあるが、内容アドレスによる部分配布・分散 CAS には不向き | 単一ノードのローカル組込み DB としては成熟しているが、不変ブロック共有・分散検証・E2EE 部分配信を構造的に持たない |
+| **RDF (Turtle / JSON-LD) / OWL** | グラフ・オントロジー記述（トリプル・公理）に特化 | IRI（場所・名前ベース）。内容ハッシュ・chunk 境界・closure 検証は標準外 | オントロジー公理・推論・SPARQL に特化 | 標準外 | `.awai` は OWL+RDF を専門 Projection の 1 つとして位置付けられ、さらに表・バイナリ・履歴・E2EE・CARv2 運搬を下層で統一する |
+| **Git Object / Packfile** | テキスト・ツリーのスナップショット（不変 Pack + `.idx`） | 内容ハッシュ（SHA-1/SHA-256）＋ commit DAG（最も近い先例） | ソース木・差分中心。型付きデータスキーマや宣言的クエリ言語を持たない | なし（リポジトリ全体の平文前提） | 不変 Pack と派生 `.idx` の構造は Awai と同型。Awai はそれを型付き IPLD・E2EE・多形式 Projection・Ayatori 検索へ広げる |
+
+**実装範囲の境界（誇張しないための固定）**: `network-awai/awai-format` の現行実装は **public flat table（標準 CARv2 内の JSON / CSV 相互読み書き、独立 `@ipld/schema` parse/DMT 検査 11 件）** に限られる。[domain views 設計](https://github.com/network-awai/awai-format/blob/main/docs/awai-fs-ipld-domain-views.md) に挙げた専門形式（XMILE / MDL / STMX / ALP / Insight Maker / DYNAMO、ValueFlows、GraphML / GEXF、BIF、PMML / ONNX、SDMX / Frictionless、GeoJSON / TopoJSON、OWL+RDF、定性文書）および private envelope 統合、Selector / Patch / Graphsync の全面適合は **設計段階（未実装・未資格）** である。
+
+### 9.3 外部グラフ DB・オントロジー基盤との比較補完（L5 × L2）
+
+§8（Palantir Foundry OSDK）を補完し、他のグラフ・オントロジー・不変データ基盤との設計パターン上の違いを整理する。なお Neo4j / RDF Triplestore / Datomic の列は各系の公開アーキテクチャに基づく構造比較であり、実測ベンチマークや性能順位ではない（比較実測は `unknown`）。
+
+| 対象 | データ所有・配置 | 検索・オントロジーの実行場所 | 権限（Governance）の効く位置 | フォルダ管理・多形式ファイルビューとの統合 |
+|---|---|---|---|---|
+| **Kotoba / Awai + Ayatori + L5 SDK（構想）** | ローカルファースト＋参加型分散 CAS（`CID` / `DefCID` 識別） | 公開データは保存側索引も利用可。**private データは許可クライアントが復号して実行** | **クライアント側の鍵・dango capability・操作別同意**（保存ノードに平文と policy を渡さない） | WNFS 暗号化フォルダ＋`.awai` 多形式 Projection＋Ayatori 横断クエリを同一モデルで接続予定 |
+| **Palantir Foundry + OSDK**（§8） | 中央集権クラウドのデータセット・テーブル | 中央 backend の索引とサーバー実行 | 中央サーバーが row/column policy で読みを絞る（backend が平文を保持） | Object/Link/Action の型安全 SDK 生成は強力だが、ファイルシステムやゼロトラスト分散保存ではない |
+| **Neo4j（LPG）** | サーバー管理の専用グラフストア（ノード・リレーション・プロパティ） | DB サーバー内の専用索引・Cypher エンジン | DB サーバー側のロール・グラフ単位権限 | 汎用ファイルシステム（フォルダ階層・任意ファイル E2EE・多形式書き戻し）は対象外 |
+| **RDF Triplestore（SPARQL / OWL）** | トリプル／クワッドストア（サーバー／組込み） | サーバー／エンジン内のトリプル索引・推論器 | グラフ単位またはサーバー認証 | セマンティック Web 語彙・推論に強いが、バイナリ・表・フォルダ・E2EE 分散ブロック保存は別基盤 |
+| **Datomic（datom / Datalog）** | 不変 datom ログ＋外部ストレージ＋ピア/サーバー索引 | ピアまたはクエリサーバー上の 4/5 索引 + Datalog | データベース接続・トランザクション管理側 | Kotobase の datom 5-index 設計の参考元だが、Datomic 自体は WNFS/CARv2 や多形式 `.awai` Projection を持たない |
+
+### 9.4 Ayatori クエリプレーンの現在地と統合境界
+
+`kotoba-lang/kotoba` の `lib/kotoba.ayatori` は IPLD グラフと IPNI provider 発見・CARv2 pack 読み・Datalog/query bridge を担うが、**単体で実装・検証された範囲** と **本番・AwaiFS へ接続済みの範囲** は明確に分かれている（`ADR-2608300200` / `ADR-2809041500`、`awai-fs-storage-architecture.md` §8 G3）。
+
+| コンポーネント | 現在の状態（確認済み） | 未接続・未測定の境界 |
+|---|---|---|
+| `ayatori.query`（`kotobase.query.bridge` alias） | Datalog / SPARQL / Cypher / Gremlin / GraphQL の query surface へ接続する bridge。本番 query surface は `arrangement` の 4 covering index と `prolly-tree` で稼働（`ADR-2608300200`） | `ayatori.query` 経由から `ayatori.discovery` および `ayatori.remote` への到達経路は未接続（`ADR-2608300200` D3） |
+| `ayatori.discovery` | IPNI ルータ応答の輸送層注入テスト済み（404/空リスト・死活ルータ分離・クオラム判定、`ADR-2809041500`） | 本番の request path 上では未稼働 |
+| `ayatori.pack` | CARv2 Range 読み（header/index 2 RT + 隣接 index 境界からの厳密 frame range 読み）。in-memory Range サーバ計測で **RT 1.50x 削減・転送量 parity**、index 無しや Range 非対応構成を事前拒否（`ADR-2809041500`） | write 側（commit 時の Pack 生成）の統合と、実オブジェクトストアに対するレイテンシ／帯域計測は未実施（`unknown`） |
+| **AwaiFS / WNFS 統合（G3）** | `awai-fs` 側で WNFS 0.3.0 `.cljc`・CARv1 Pack・lazy reader（2/4 GiB e2e）が単体実装済み | exact commit/frontier 上での Ayatori private query、競合解決、失効時のキャッシュ無効化・旧権限拒否、metadata 漏洩評価は **未接続（G3 未着手）** |
+
+**E2EE × Query のアーキテクチャ境界**:
+- **公開データ**: 保存ノード側・gateway 側の派生索引、IPNI、CARv2 Range 読み（`ayatori.pack`）を利用して部分取得・検索高速化が可能。
+- **Private データ**: 保存ノードへ復号鍵や平文索引を渡さないため、許可クライアントが WNFS forest / `.awai` closure を取得し、CID と AEAD を検証して復号した上で、クライアントローカルの datom 索引と Ayatori によりグラフ／オントロジー検索を実行する。このクライアント限定走査のメモリ・遅延コストは現時点 **`unknown`**（§8.4 と同課題）。
+
+### 9.5 実現ロードマップ（Research → 正本 Spec → 最小実装 → 測定・適合）
+
+本構想を研究から実稼働へ進める段階は、既存の tracking と整合する次の 6 段で管理する（実装は `.cljc` / `.kotoba` のみとし、`.cljk` 禁止・G3 `noCljk` および Otehon と Native の分離に従う）。
+
+| 段階 | 対象層・内容 | 主たる repo / tracking | 完了と数える証拠（受入） | 現在地 / 未測定境界 |
+|---|---|---|---|---|
+| **P0** | 5 層整理・他 FS/L1/L5 比較・Ayatori 統合境界の research（本書 §1–§9） | `kotoba-lang/kotoba-lang`<br>KOTOBA-1001 / 1002 / 1003 | 文書マージ・全参照 URL と未測定 `unknown` の明記 | **§1–§8 完了、§9 本追補で完了**（文書のみ） |
+| **P1** | **正本 Spec 確定**: Kotoba FS（WNFS 互換）＋ Kotoba Disk Format（v2 / raw R0–R2 / Portable-USB v3）＋ `kotoba#1375` 統合・置換 | `kotoba-lang/kotoba-lang`<br>KOTOBA-993 | `AwaiSpec` / `Kagishi` / `Kura` 整合照合・EDN/schema 検証通過・バイト列/CID フォークなし | In Progress |
+| **P2a** | **L1 多形式 Projection 拡張**: `.awai` V0–V3（flat table 書き戻し・typed patch・限定 query）→ 専門ドメイン（OWL+RDF / ValueFlows / GraphML / GeoJSON / SD 等）adapter | `network-awai/awai-format`<br>AWAI-2943 / AWAI-2947 | 形式ごとの正負 fixture、lens law（非対象保持・非単射 readonly）、stale basis 拒否、CARv2/IPLD 相互運用 | public flat table 読み書きのみ実装済、他は未実装・`unknown` |
+| **P2b** | **L2/L5 Ayatori × WNFS 統合（G3）**: WNFS exact frontier 上の Ayatori query 接続・`ayatori.pack` 本番接続・失効制御 | `kotoba-lang/kotoba` + `network-awai/awai-fs`<br>AWAI-161 / AWAI-173 / KOTOBA-992 | exact frontier クエリ・実オブジェクトストア Range 測定・失効後拒否・metadata 漏洩評価 | 未着手・`unknown` |
+| **P2c** | **L3/L4 Disk Format 実装・暗号・実媒体検証**: DF1 bytes 固定、R2 CoW B+tree 実装、R3 外部暗号レビュー（L4 オーナー承認）→ AEAD/keyslot、実媒体電源断・書込み増幅計測 | `network-awai/network-awai-apex` + `kotoba-lang/kotoba` / `amu`<br>AWAI-3111 / 4107 / 4118 / 4142 | R0/R1 基盤＋R2 検査＋R3 入口/出口＋実機 NVMe/SATA/HDD/USB 電源断と増幅実測 | R0/R1 完了、R2 設計完了・未実装、R3 以降未着手・実測 `unknown` |
+| **P3** | **L5 Ontology SDK 最小実験・性能境界実測**: Schema subset → `.kotoba` 型安全 client 生成、Action 取引の負例設計、private vs 公開索引コスト比較 | `kotoba-lang/kotoba-lang` / `kotoba`<br>KOTOBA-993 後続 | 生成 PoC と CID/DefCID 版固定、業務失敗 vs 永続失敗分離の負例、走査/遅延の実測 | 未着手・`unknown` |
+
+### 9.6 KOTOBA-993 正本 spec への追加インプットと一次参照
+
+§5 および §8.3 に加え、本追補から `KOTOBA-993` 正本 spec へ引き継ぐべき契約は次の 5 点である。
+
+1. **5 つの Identity の非混同**: `file ID` / `commit・basis` / `block CID` / `container digest` / `physical offset` を単一の識別子に潰さないことを仕様上の禁止事項として固定する。
+2. **Projection の可逆性境界**: 書き込みは `expected basis` と `lens law`（非表示 field・未解釈 extension・原文 `sources` の保持、非単射クエリの `read-only` 強制）を満たす範囲に限定し、silent last-writer-wins を禁止する。
+3. **未対応形式の opaque 保存と意味クエリの分離**: 任意の拡張子・未対応形式を CARv2 / WNFS に opaque 保存・転送できることと、その内部を構造解析・可逆編集・オントロジー検索できることを仕様上明確に分ける。
+4. **Ayatori × E2EE 統合の境界（G3）**: private データの検索索引はクライアント側のみに保持し、権限失効時には管理下キャッシュを破棄する一方、既に export 済みの平文回収は保証できない限界を明記する。
+5. **ソース形式と資格の分離**: Clojure 系共有ソース規約は `.cljc` / `.kotoba`（`.cljk` 禁止、G3 `noCljk`）とし、Otehon（`.cljc`）の通過を Native（Kotoba/Amu selfhost）適合と混同しない。
+
+#### 参照（Awai / Kotoba 正本と周辺資料）
+
+- Awai Format 仕様・Projection 設計: [awai-file-format.md](https://github.com/network-awai/awai-format/blob/main/specs/awai-file-format.md)、[awai-fs-format-views.md](https://github.com/network-awai/awai-format/blob/main/docs/awai-fs-format-views.md)、[awai-fs-ipld-domain-views.md](https://github.com/network-awai/awai-format/blob/main/docs/awai-fs-ipld-domain-views.md)、[awai-format README](https://github.com/network-awai/awai-format/blob/main/README.md)
+- Awai FS（WNFS 0.3.0 `.cljc` / CARv1 Pack）: [awai-fs README](https://github.com/network-awai/awai-fs/blob/main/README.md)、[awai-fs-storage-architecture.md](https://github.com/network-awai/network-awai-apex/blob/main/docs/awai-fs-storage-architecture.md)
+- Ayatori（`kotoba-lang/kotoba` `lib/kotoba.ayatori`）: `ADR-2608300200`（query bridge の所有権移動と未接続経路の境界）、`ADR-2809041500`（CARv2 pack plane と IPNI discovery テスト）
+
+#### 参照（外部フォーマット一次資料）
+
+- JSON / CSV: [RFC 8259 (JSON)](https://www.rfc-editor.org/rfc/rfc8259)、[RFC 4180 (CSV)](https://www.rfc-editor.org/rfc/rfc4180)
+- 列指向・分析: [Apache Parquet File Format](https://parquet.apache.org/docs/file-format/)、[Apache Arrow Columnar Format](https://arrow.apache.org/docs/format/Columnar.html)
+- 組込み B-tree DB: [SQLite Database File Format](https://www.sqlite.org/fileformat2.html)
+- オントロジー・RDF: [W3C RDF 1.1 Turtle](https://www.w3.org/TR/turtle/)、[W3C OWL 2 Overview](https://www.w3.org/TR/owl2-overview/)
+- 不変 Pack・IPLD: [Git Pack Format (`gitformat-pack`)](https://git-scm.com/docs/gitformat-pack)、[IPLD Specifications](https://ipld.io/specs/)（CARv2 / Schema / Selectors / Patch）
+
 
