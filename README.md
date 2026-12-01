@@ -619,7 +619,7 @@ tracked on the [Awai Network roadmap](https://awai.network/network/roadmap/).
 - [Kotoba extension registry: skills and MCP](https://github.com/kotoba-lang/kotoba/tree/main/lib/kotoba.kotobaRegistry)
 - [Extension registry ownership and consumption](docs/adr/ADR-kotoba-extension-registry-reference.md)
 - [Maturity by axis](docs/maturity.md)
-- [Disk format / filesystem / L1–L5 research & empirical benchmarks (2026-12-01)](docs/disk-format-filesystem-research-20261201.md) ([evidence E1–E4](docs/evidence/disk-format-research-20261201/README.md))
+- [Disk format / filesystem / L1–L5 research & empirical benchmarks (2026-12-01)](docs/disk-format-filesystem-research-20261201.md) ([public page EN](https://kotoba-lang.org/research/disk-format-filesystem-20261201/), [JA](https://kotoba-lang.org/ja/research/disk-format-filesystem-20261201/), [evidence E1–E4](docs/evidence/disk-format-research-20261201/README.md))
 - [Architecture decisions](docs/adr/)
 
 ## Verify this repository
