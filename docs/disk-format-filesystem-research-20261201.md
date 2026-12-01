@@ -1,7 +1,7 @@
 # Disk Format / Filesystem 比較 research — Awai / Kotoba Disk Format の位置付け
 
 - Status: **research**（2026-12-01）。設計の正本ではない。実装・性能・耐久性・本番資格の主張をしない。測定していない値は `unknown` と書く。
-- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。
+- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。追補 §8 は [KOTOBA-1002](https://linear.app/kotobalabs/issue/KOTOBA-1002)。
 - 入力: Awai 側の設計 [AWAI-3111](https://linear.app/kotobalabs/issue/AWAI-3111) / [AWAI-4107](https://linear.app/kotobalabs/issue/AWAI-4107) / [AWAI-4118](https://linear.app/kotobalabs/issue/AWAI-4118) / [AWAI-4142](https://linear.app/kotobalabs/issue/AWAI-4142)、Kotoba 側の先行ドラフト [kotoba#1375](https://github.com/kotoba-lang/kotoba/pull/1375)。
 - 目的: 「disk format も設計しているはず」という問いに対し、一般の disk format / filesystem と Awai / Kotoba Disk Format を同じ軸で比べ、KOTOBA-993 の正本 spec が引き継ぐべき点と、引き継いではいけない点を分ける。
 
@@ -135,4 +135,53 @@ Kotoba 側の従来方針は Prolly Tree (内容で境界が決まる B-tree) �
 - WNFS: [wnfs-wg/spec](https://github.com/wnfs-wg/spec)（private forest、HAMT、ratchet。本書の実装 profile は awai-fs の `source-lock.json` が固定する revision に従う）
 
 ZFS / APFS / F2FS / XFS / JuiceFS / Tahoe-LAFS の各行は、各プロジェクトの公開設計資料に基づく要約であり、個別の出典 URL は KOTOBA-993 の spec 化の際に版を固定して足す。本書の段階では、順位付けや性能の数値主張には使わない。
+
+## 8. 追補 — Palantir Foundry Ontology SDK を L5 として読む（KOTOBA-1002）
+
+一次資料: [Ontology SDK (OSDK) Overview](https://www.palantir.com/docs/foundry/ontology-sdk/overview/) と [Ontology Overview](https://www.palantir.com/docs/foundry/ontology/overview/)（いずれも 2026-12-01 取得）。Foundry は製品であり仕様の正本ではないため、本節は設計パターンの比較としてだけ使う。SDK の生成物や性能は未検証で `unknown`。
+
+### 8.1 OSDK が実際に提供するもの
+
+- **Ontology は運用層である。** 統合済み dataset / table / model の上に、現実の対象に対応する object・property・link の意味要素 (semantic) と、action・function・動的 security の運動要素 (kinetic) を置き、digital twin として扱う。
+- **OSDK は Ontology から生成される型安全な client である。** TypeScript (npm) / Python (pip/Conda) / Java (Maven) / OpenAPI (他言語) があり、生成される型と関数は「利用者に関係する Ontology の subset」だけから作られる。editor 上で property 名や説明をそのまま探索できる。
+- **書き戻しは action 経由である。** 読みは Object Set の query、書きは action type の適用として型付けされ、function が任意の複雑さの業務 logic を担う。生の table 更新を client に開放しない。
+- **governance は読みの時点で効く。** row/column の access control、restricted view、object/property security policy が、OSDK 経由の読みを権限のない data に届かせない。ただし OSDK の応答 payload の先の下流保護は marking 等の別機構が要る、と一次資料自身が注意する。
+- **Ontology-as-code と生成の反復。** Ontology を UI でなく code で定義する場合は SuperRepo で object/link/action と function と frontend を1つの repo に置き、OSDK をローカル生成して定義変更のたびに再生成する。中央で管理される Ontology と、利用側の subset 生成の分離が中核である。
+- **変更の購読。** TypeScript OSDK の subscription と WebSocket 購読で Ontology の変更を受け取る。永続化の ack とは別の、変更通知の面である。
+
+### 8.2 Awai / Kotoba への写像（同一視しない）
+
+| Foundry の概念 | 役割 | Kotoba / Awai の対応候補 | 差異（同一視できない点） |
+|---|---|---|---|
+| Object type / Property | 意味の型と項目 | Kotoba Form / IPLD Schema、datom の attribute | Kotoba は CID で版を識別する。Foundry の型は中央 Ontology の版管理に乗る |
+| Link type | object 間の関係 | datom (EAV) の参照、IPLD Link (tag-42) | Foundry の link は意味関係、IPLD Link は bytes の参照。層が違う |
+| Interface | 共通の形を持つ型の多態 | Form の共通 shape、protocol | 対応は概念のみ。wire の互換を主張しない |
+| Action type | 検証付きの書き戻し | Awai の commit 取引、WAL ack (local-durable 等) | Foundry の action は業務検証、Awai の ack は永続化の語。両方を1つの取引境界で束ねる設計が要る |
+| Function | 業務 logic | Kotoba の純粋関数、DefCID で識別 | Foundry は server 実行が前提。Kotoba は capability と来歴 (DefCID) を分ける |
+| Object Set / query | 型付きの集合問い合わせ | Kotobase Datalog、datom 5-index の走査 | Foundry は backend が索引を持つ。Kotoba の private query は client 復号が前提で、索引を保存側に渡せない |
+| Governance (row/column, marking) | 読みの時点で権限で絞る | dango capability、E2EE、操作別同意 | Foundry は中央の policy が絞る。Awai は保存ノードに鍵を渡さず、絞る主体が client になる |
+| OSDK 生成 (subset) | 利用側の型生成 | Form/IPLD Schema からの `.kotoba` 型・client 生成 | Kotoba に同等の生成系は未実装。`unknown` |
+| Subscription | 変更通知 | signed commit / frontier の通知 | 通知は正本の選択ではない (storage architecture の原則と同じ) |
+
+### 8.3 この研究への進展 — L5 を層に足す
+
+§1 の4層に、第5層を足して読むのが本追補の結論である。
+
+| 層 | 決めること | Foundry での対応 | Kotoba / Awai での対応 |
+|---|---|---|---|
+| L5 Ontology / 意味 SDK | 型・関係・action・権限で絞った読み書きを、利用言語の型として生成する | Ontology + OSDK | Form / IPLD Schema + datom/Datalog + dango から生成する client (未実装) |
+
+進展の要点は3つに絞る。
+
+1. **OSDK は disk format の代替ではない。** OSDK は L5 の生成パターンであり、L3 の on-disk layout、FLUSH 順序、allocator には触れない。したがって「Ontology があるから disk storage の検索性が解ける」という主張は、§5-4 と同じ混同である。Object Set の query が速いかどうかは、その下の索引 (Foundry では backend の索引、Kotoba では datom 5-index と `cidx`) が決める。
+2. **取り込む価値があるのは生成と取引境界の2点である。** (a) schema の subset から利用言語の型を生成し、未知の型や権限外の項目を生成時点で落とすこと。(b) 書きを action のような名前付き取引に限定し、その ack を §5-2 の永続化の語 (local-durable 等) と分けて二段で返すこと。この2点は KOTOBA-993 の spec で、Kotoba 固有契約として検討する価値がある。Foundry の中央集権的な backend、location ベースの identity、平文を backend が持てる前提は取り込まない。
+3. **governance の効く位置が逆である。** Foundry は backend が読みを絞るので、保存側が平文と policy を両方持つ。Awai は保存側に鍵を渡さないため、同じ「権限で絞った読み」を client 側の復号と検証で実現するしかない。OSDK の「応答の先は marking が要る」という注意は、Awai では「export した平文の回収は保証しない」という既存の注意と同型であり、L5 の spec ではこの限界を生成 SDK の契約に明記すべきである。
+
+### 8.4 次の研究課題（未着手）
+
+- Form / IPLD Schema の subset から `.kotoba` の型と client を生成する最小実験と、生成物が CID / DefCID の版とどう結び付くかの固定。現時点は `unknown`。
+- action 相当の取引で、業務検証の失敗と永続化の失敗 (intent-durable のまま封に失敗する等) を分けて返す負例の設計。
+- private な Object Set 相当の query で、索引を client のみに置いた場合の走査費用と、公開 data で保存側索引を使う場合の境界の測定。いずれも未測定。
+
+出典の版: 上記2つの Palantir docs は取得日 2026-12-01 の内容に基づく。製品文書は予告なく変わるため、KOTOBA-993 の spec 化では取得日と URL を証跡として再固定する。
 
