@@ -7,6 +7,10 @@ no payload version and no runtime authority.
 
 Machine-readable draft: `lang/form-ontology.edn`.
 Conformance record: `lang/form-ontology-conformance/manifest.edn`.
+Block store: `lang/form-ontology-conformance/blocks.edn`, generated from
+`blocks-source.edn`.
+Executable check (hosted Babashka tooling, not a native gate):
+`bb scripts/check-form-ontology-conformance.bb check`.
 
 ## Boundary being preserved
 
@@ -75,11 +79,62 @@ edits.
 `premise`, `step` and `proofFormatVersion`. Each `InferenceStep` cites a
 `ruleRef` inside `ruleSetCid` and the premises it consumed.
 
-Re-verification recomputes the conclusion from the data root and rule set. It
-accepts only if the recomputed fact set contains the conclusion and every step
-premise is present in that root or an earlier step. The conformance record
-includes the required negative controls: swapping the data root, the rule set
-CID or a premise must reject (`negative/swapped_*.edn`).
+### Where the verifier's expected CIDs come from
+
+The verifier does not take the data root or rule set from the derivation it is
+checking. Before reading the proof, the caller pins:
+
+- the **expected data root**: the root the caller is querying or has rebuilt
+  (AC2), or a root fixed by a record the caller already trusts;
+- the **expected rule set**: the rule set the caller's verifier configuration
+  accepts;
+- the accepted `proofFormatVersion` values (currently `kotoba/derivation/v1`).
+
+The proof's `dataRootCid` and `ruleSetCid` are compared with those pins. If the
+expectation were copied from the proof, a swapped root would compare equal to
+itself and the check would prove nothing. In the conformance record the pins are
+`manifest.edn :verifier-expectations :ac3`. The positive case and every AC3
+negative name that one entry, and none of them carry their own copy. The
+checker asserts the pins are the CIDs of the stored `:ac3/data-root` and
+`:ac3/rule-set` blocks (`lang/form-ontology.edn :derivation :expected-inputs`).
+
+### Re-verification
+
+The verifier fetches both blocks by the **expected** CIDs, checks that the
+sha2-256 of the bytes gives the CID, decodes the DAG-CBOR and checks that it
+re-encodes to the same bytes. It then recomputes the derivation. Every premise
+must be a fetched fact or the conclusion of an earlier step. Every `ruleRef`
+must be an `id` in the fetched rule set. Each step must re-apply. Independent
+saturation of the fetched facts under the fetched rules must contain the
+conclusion. The checks run in the fixed order of
+`:derivation :rejection-order` and stop at the first failure, so each
+rejection has one reason.
+
+The AC3 negatives are the positive proof with exactly one prover-side field
+changed (`:mutation`). The verifier side stays the same, and each change is
+rejected with its own reason:
+
+| Case | Changed field | Reason |
+| --- | --- | --- |
+| `negative/swapped_data_root.edn` | `dataRootCid` → `:ac3/other-data-root` (a real stored block) | `:derivation/data-root-mismatch` |
+| `negative/swapped_rule_set.edn` | `ruleSetCid` → `:ac3/other-rule-set` (a real stored block) | `:derivation/rule-set-mismatch` |
+| `negative/swapped_premise.edn` | premise 1 → `ProgramVersion subClassOf Document` | `:derivation/premise-mismatch` |
+| `negative/unknown_proof_format.edn` | `proofFormatVersion` → `kotoba/derivation/v2` | `:derivation/unknown-proof-format` |
+| `negative/rule_outside_rule_set.edn` | step 0 `ruleRef` → `type-inheritance/v2` | `:derivation/rule-not-in-rule-set` |
+
+### Block store and how the CIDs were made
+
+Every CID a case fetches is computed from bytes stored in `blocks.edn`. The
+bytes are strict DAG-CBOR: map keys sorted by encoded length, then bytewise;
+minimal integer heads; links as tag 42. The hash is sha2-256 and the CID is
+CIDv1 in lowercase base32. `bb scripts/check-form-ontology-conformance.bb gen`
+encodes `blocks-source.edn` and writes `blocks.edn`, and `check` regenerates it
+and requires byte equality. On 2026-12-01 Kubo 0.41.0 cross-checked all 8 blocks
+independently by two routes: `ipfs block put` on the raw bytes, and
+`ipfs dag put` re-encoding the dag-json view. Both gave the same CID for every
+block (`lang/form-ontology-conformance/evidence-20261201.edn`). Definition CIDs are
+frozen payload-v2 vectors from `lang/code-identity-vectors.edn`. They are cited,
+not fetched.
 
 The first rule is deliberately small: `type-inheritance/v1`
 (`?x rdf:type ?sub`, `?sub rdfs:subClassOf ?super` ⇒ `?x rdf:type ?super`),
@@ -104,14 +159,27 @@ spec does not claim that binding yet.
 
 ## Acceptance mapping
 
-- **AC1 program version + review query**: `positive/program_version_review_query.edn`
-  returns dependency CIDs and review evidence CID/path from one root.
+- **AC1 program version + review query**: `positive/program_version_review_query.edn`.
+  The root (`:ac1/data-root`) holds two ProgramVersions, both named `acme/main`.
+  DefCID A is the `:dependencies-two` vector and has two sealed dependencies.
+  DefCID B is the `:pure-const` vector and has none. Each has its own review
+  evidence block, with a different CID, path and scope. A query by each DefCID
+  returns only that version's dependencies and the reviews scoped to it. The
+  result is the same under every entry order. The root keys versions by
+  DefCID and reviews by evidence CID, so its CID does not depend on the order
+  in the source. Each evidence path resolves inside its evidence block to a
+  statement scoped to that DefCID. Four deliberately wrong queries each fail
+  for their own reason:
+  - selecting by display name alone returns 2 rows: `:query/ambiguous-selection`
+  - joining reviews by display name: `:query/foreign-review-evidence`
+  - joining dependencies by display name: `:query/foreign-dependency`
+  - taking the first display-name match: `:query/order-dependent`
 - **AC2 deterministic rebuild**: `positive/deterministic_rebuild.edn`.
 - **AC3 derivation re-verification**: `positive/type_inheritance_derivation.edn`
-  plus `negative/swapped_data_root.edn`, `negative/swapped_rule_set.edn`,
-  `negative/swapped_premise.edn`.
+  plus the five negatives in the table above, all bound to
+  `:verifier-expectations :ac3`.
 - **AC4 layer/guarantee record**: `lang/form-ontology.edn`
-  `:verification-layers` and this note.
+  `:verification-layers` and `:boundary`, and this note.
 - **Boundary**: `negative/form_cid_as_defcid.edn`.
 
 ## Implementation scope
@@ -125,6 +193,8 @@ are part of this draft.
 
 ## Non-goals
 
-No payload-v3, no Definition CID change, no implementation of projection/query/
-verifier, no authority or execution admission from a CID, no full OWL reasoning
-or SHACL conformance claim, no production deploy, no Linear status change.
+No payload-v3, no Definition CID change, no product implementation of the
+projection, query or verifier (the checker's reference algorithms make the
+fixtures executable; they are hosted tooling, not the implementation), no
+authority or execution admission from a CID, no full OWL reasoning or SHACL
+conformance claim, no production deploy, no Linear status change.
