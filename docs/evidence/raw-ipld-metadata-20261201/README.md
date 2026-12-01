@@ -1,0 +1,54 @@
+# Awai raw R1, IPLD metadata and Kotoba POSIX research
+
+2026-12-01 JST. [KOTOBA-1009](https://linear.app/kotobalabs/issue/KOTOBA-1009). Follow-up to the [10,000-file baseline](../small-file-filesystem-20261201/README.md).
+
+## Awai raw R1 image measurement
+
+The [pinned Awai implementation](https://github.com/network-awai/network-awai-apex/tree/4062f875832096efae121145679821743291c239/src/awai/fs/raw) ran on MacBookPro18,4 arm64, macOS 26.4, Temurin 21.0.1 and Clojure tools 1.12.5.1654. The file adapter created a new 64 MiB sparse image on native APFS (about 11 MiB allocated after the run). The same 10,000 × 1 KiB payload from the preceding benchmark was split into 20 objects, each containing 500 consecutive logical files. Both the full corpus digest and the same seeded 1,000-range sample were verified. Setup and source generation are outside the timers.
+
+| Operation | Time |
+|---|---:|
+| Append and seal 20 objects, including readback and local-durable acknowledgements | 463.3 ms, one sample |
+| Open a new read-only device and recover its state (raw open timer excludes file descriptor open) | 90.3 ms, one sample |
+| Read and hash all 10,000 logical files, 20 object reads | 17.9 ms median |
+| Read and hash 1,000 random 1 KiB ranges | 10.8 ms median |
+
+Read medians use five observations after preflight verified both workloads. The R1 reader verifies each intersected 4 KiB block. The random offsets are 1 KiB aligned within those blocks. The 20 seals are immutable object publications; no POSIX namespace, encryption, physical-device I/O, power-loss proof, small-file update or cold-cache latency is included. The mounted APFS, CAR/Pack and raw object numbers have different interfaces and verification granularity. The raw image transport calls JVM FileChannel.force(true); reaching physical media remains unverified. See [raw samples](raw.edn).
+
+Reproduce with the included raw.clj, the pinned Awai src directory and the Clojure tools jar on the Java classpath. Call clojure.main with the script, an unused absolute image path in a task directory and a text file with one sample index per line from Python random.Random(1008).sample(range(10000), 1000). Run the Java command under forest-storage. The successful run used the locally installed tools jar and pinned source only. An earlier Clojure CLI launch began resolving the enclosing project's Git dependencies and was stopped before measurement.
+
+## Native mount availability
+
+The checked [Kotoba filesystem library](https://github.com/kotoba-lang/kotoba/tree/42a3d723088152b075d580da710b6db6a05d4b0c/lib/kotoba.fs) provides IFilesystem, an in-memory adapter and adapters over existing host filesystems. The checked Awai raw adapter accepts ordinary image files and explicitly refuses device nodes. No runnable Kotoba POSIX mount entry point was found in those sources or the [current specification work](https://linear.app/kotobalabs/issue/KOTOBA-993). Mounted stat, readdir, Git, rename and fsync performance remains unavailable. The earlier POSIX comparison and the above raw read path provide separate controls for a future mount.
+
+## IPLD metadata and indexes
+
+[IPLD](https://ipld.io/docs/data-model/) supports structured nodes and CID links. A file revision can link a content CID and carry mtime, size, mode, ownership, xattrs or application fields according to its schema. A metadata-only update can change the revision CID while retaining the content CID. Use persistent file/object identity for operations that survive rename, and directory entries for names and hard links. Existing [Awai WNFS private-tree code](https://github.com/network-awai/awai-fs/blob/c9a29ce12597a3388aa4190ecd019ca31206c113/src/awai/wnfs/private_tree.cljc#L60) already writes created/modified metadata. Full POSIX fields and behavior are design targets here.
+
+| Operation | Candidate access path |
+|---|---|
+| lookup / stat | (parent object ID, name) to object ID, then inode-style metadata at a pinned root. No payload open is required. |
+| readdir | ordered range over one parent with stable offsets for the directory snapshot; use attribute batching when the mount supports it. |
+| find by type, mtime or tags | ordered secondary index or Kotobase datoms, with predicates and authorization evaluated at the same basis. Selector traversal alone can still visit many nodes. |
+| read | object revision to content CID and logical ranges, then a separate CID/extent location index. |
+| rename / unlink | publish changed directory edges and relevant inode metadata together. Moving a directory changes parent entries without reindexing all descendant path strings. Open handles retain object identity. |
+| write / truncate / fsync | commit content and inode changes coherently. Specify the acknowledged durability boundary, parent directory sync, failure recovery and invalidation before benchmarking. |
+
+Secondary indexes must be replayable from authoritative metadata and published with a matching root/basis. A stale index can return missing or inaccessible files even if every block verifies. Private path names, attributes and indexes stay encrypted on storage and usable only within the authorized client scope. Invalidate caches on basis, actor/permissions or key epoch changes. Query speed does not establish lookup permission, and application tags do not confer POSIX rights.
+
+### Index microbenchmark
+
+SQLite in memory on the same Mac, Python 3.15.0, 10,000 synthetic metadata records, seven warm samples. Same exact results verified before and after creating indexes. Reproduce with python3 metadata.py.
+
+| Operation | Table scan | Indexed |
+|---|---:|---:|
+| Filter by type and mtime, return 100 ordered results | 0.419 ms | 0.059 ms |
+| 1,000 exact (parent, name) lookups with size projection | 236.6 ms | 1.34 ms |
+
+The planner used a covering index for filtering and a unique directory-entry index for lookup. These compare scan vs index in SQLite and exclude durable commits, index maintenance, IPLD decoding, decryption, permission checks and kernel calls. They establish the value of a matching key layout against scanning, with no direct comparison to APFS stat speed or a prediction of Kotoba query latency. See [samples and query plans](metadata.json).
+
+The existing [Awai query plan](https://github.com/network-awai/network-awai-apex/blob/4062f875832096efae121145679821743291c239/src/awai/fs/query_plan.cljc) projects file ranges and retrieval plans. The [Form roadmap and format views](https://github.com/network-awai/awai-format/blob/main/docs/awai-fs-format-views.md) target richer metadata and private query. The range planner currently covers byte retrieval, so generic metadata filtering and mounted POSIX claims need their own integration evidence. [AWAI-174](https://linear.app/kotobalabs/issue/AWAI-174) owns query and commit semantics.
+
+## Next integration measurement
+
+Use a real read-only mount first, on the same 10,000 paths and warmed and cold runs separately. Verify exact stat attributes, readdir and random paths, then compare bulk metadata query and mounted Git/ripgrep with native APFS. A writable round adds rename across directories, open-handle rename/unlink, chmod, overwrite, fsync, concurrent readers and recovery after interruption. Measure mount startup, metadata index rebuild, p50/p95, returned records, verified bytes and write amplification separately. Add raw-media runs once a qualified block-device adapter and dedicated test medium exist.
