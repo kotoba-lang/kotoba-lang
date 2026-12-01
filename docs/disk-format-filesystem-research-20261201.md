@@ -1,8 +1,8 @@
 # Disk Format / Filesystem 比較 research — Awai / Kotoba Disk Format の位置付け
 
 - Status: **research**（2026-12-01）。設計の正本ではない。実装・性能・耐久性・本番資格の主張をしない。測定していない値は `unknown` と書く。
-- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。追補 §8 は [KOTOBA-1002](https://linear.app/kotobalabs/issue/KOTOBA-1002)。追補 §9 は [KOTOBA-1003](https://linear.app/kotobalabs/issue/KOTOBA-1003)。
-- 入力: Awai 側の設計 [AWAI-3111](https://linear.app/kotobalabs/issue/AWAI-3111) / [AWAI-4107](https://linear.app/kotobalabs/issue/AWAI-4107) / [AWAI-4118](https://linear.app/kotobalabs/issue/AWAI-4118) / [AWAI-4142](https://linear.app/kotobalabs/issue/AWAI-4142)、Kotoba 側の先行ドラフト [kotoba#1375](https://github.com/kotoba-lang/kotoba/pull/1375)、Awai Format（`network-awai/awai-format` `specs/awai-file-format.md` / `docs/awai-fs-format-views.md` / `docs/awai-fs-ipld-domain-views.md`）、Ayatori（`kotoba-lang/kotoba` `lib/kotoba.ayatori`、`ADR-2608300200` / `ADR-2809041500`）、`awai-fs`（`network-awai/awai-fs` WNFS 0.3.0）。
+- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。追補 §8 は [KOTOBA-1002](https://linear.app/kotobalabs/issue/KOTOBA-1002)。追補 §9 は [KOTOBA-1003](https://linear.app/kotobalabs/issue/KOTOBA-1003)。追補 §10 は [KOTOBA-1004](https://linear.app/kotobalabs/issue/KOTOBA-1004)。
+- 入力: Awai 側の設計 [AWAI-3111](https://linear.app/kotobalabs/issue/AWAI-3111) / [AWAI-4107](https://linear.app/kotobalabs/issue/AWAI-4107) / [AWAI-4118](https://linear.app/kotobalabs/issue/AWAI-4118) / [AWAI-4142](https://linear.app/kotobalabs/issue/AWAI-4142)、Kotoba 側の先行ドラフト [kotoba#1375](https://github.com/kotoba-lang/kotoba/pull/1375)、Awai Format（`network-awai/awai-format` `specs/awai-file-format.md` / `docs/awai-fs-format-views.md` / `docs/awai-fs-ipld-domain-views.md`）、Ayatori（`kotoba-lang/kotoba` `lib/kotoba.ayatori`、`ADR-2608300200` / `ADR-2809041500`）、`awai-fs`（`network-awai/awai-fs` WNFS 0.3.0）、Palantir Foundry OSDK / MCP（OMCP・PMCP） / SuperRepo（`.mts`） / Media Sets / Time Series 一次資料（2026-12-01 取得）。
 - 目的: 「disk format も設計しているはず」という問いに対し、一般の disk format / filesystem と Awai / Kotoba Disk Format を同じ軸で比べ、KOTOBA-993 の正本 spec が引き継ぐべき点と、引き継いではいけない点を分ける。
 
 ## 1. 用語 — 4つの層を混ぜない
@@ -304,5 +304,73 @@ flowchart TB
 - 組込み B-tree DB: [SQLite Database File Format](https://www.sqlite.org/fileformat2.html)
 - オントロジー・RDF: [W3C RDF 1.1 Turtle](https://www.w3.org/TR/turtle/)、[W3C OWL 2 Overview](https://www.w3.org/TR/owl2-overview/)
 - 不変 Pack・IPLD: [Git Pack Format (`gitformat-pack`)](https://git-scm.com/docs/gitformat-pack)、[IPLD Specifications](https://ipld.io/specs/)（CARv2 / Schema / Selectors / Patch）
+
+## 10. 追補 — OSDK × MCP（Builder/Consumer 分離）・Ontology-as-Code（`.mts`）・Media Sets / Time Series（KOTOBA-1004）
+
+本節は、§8（Palantir Foundry OSDK）および §9（5 層統合モデル）を拡張し、Foundry OSDK 周辺の 3 つの設計要素——**(1) MCP の Builder / Consumer 二層分離（Palantir MCP vs Ontology MCP）**、**(2) Ontology-as-Code（`.mts` / SuperRepo）による決定的ローカル SDK 生成**、**(3) Media Sets（非構造化メディア）および Time Series（時系列プロパティ）**——を Kotoba / Awai の L1〜L5 へ写像する。Foundry の文書は製品設計の参照であり仕様の正本ではなく、本節の生成系・MCP 統合・時系列チャンク最適化は未実装・未検証で `unknown` である。
+
+### 10.1 MCP の Builder / Consumer 二層分離（Palantir MCP vs Ontology MCP）
+
+Foundry は AI エージェントとオントロジーを接続する MCP（Model Context Protocol）サーバーを、利用者の役割と書き込み境界に応じて 2 系統に分離している。
+
+| 軸 | Palantir MCP (PMCP) | Ontology MCP (OMCP) | Kotoba / Awai への写像（同一視しない） |
+|---|---|---|---|
+| 主対象 | Builder / 開発者（IDE・コード環境） | Consumer / 外部 AI エージェント（運用環境） | **Builder**: Form / IPLD Schema / `DefCID` 変更者。<br>**Consumer**: client 信頼領域内の AI エージェント |
+| 扱える対象 | リポジトリ・変換・Ontology **構造/型定義** | 公開許可された **Object / Query / Action** の subset | **Builder**: Schema DMT / `.awai` projection descriptor。<br>**Consumer**: 復号済み graph subset + Ayatori query + Action |
+| 書き込み境界 | **構造提案（proposal）のみ。本番データ直接書込み不可** | **事前定義 Action 経由のみ**で本番データを読み書き | **Builder**: 新 Schema CID / `DefCID` の提案生成のみ（本番 WNFS 鍵なし）。<br>**Consumer**: `expected basis` 付き typed patch / Action 取引のみ |
+| 権限・ガバナンス | 人間の承認（review）を経て反映 | アプリ制限 × ユーザー権限の積集合（中央 backend 強制） | クライアント側 **`dango` capability × 操作別同意 × WNFS 復号鍵**（保存ノードに中央 MCP を置かない） |
+
+**設計上の要点**:
+- Foundry OMCP は中央サーバー（Developer Console アプリ）が平文と権限判定を保持して AI へ露出する。対照的に Kotoba / Awai では、private データの復号・Ayatori 検索・Action 検証を実行する **Consumer MCP 境界をクライアント側の信頼領域内に置く**。保存ノードやゲートウェイに鍵や平文を渡して MCP サーバーを動かさない。
+- Builder と Consumer の能力分離は、そのまま `dango` capability と L5 SDK 生成の契約に落とせる: スキーマ変更提案（Builder）から本番データ操作権（Consumer）を導出せず、逆に Consumer MCP からスキーマ改変や無制限 export を許可しない。
+
+### 10.2 Ontology-as-Code（`.mts` / SuperRepo）と決定的なローカル型安全 SDK 生成
+
+Foundry の **SuperRepo** は、UI ではなく TypeScript モジュール（例: `ontology/src/ontology.mts`）で Object Type / Interface / Link / Action をコード定義し、定義変更のたびにローカルで OSDK を再生成して、`SEED_ONLY`（ローカル閉域プレビュー）または `REMOTE_ONLY` モードで検証し、署名付きパッケージとして配布するパターンを採る。
+
+Kotoba / Awai での写像と境界は次の通りである。
+
+| SuperRepo / `.mts` の要素 | Kotoba / Awai での対応方針 | 差異と守るべき境界 |
+|---|---|---|
+| `ontology.mts`（コードによる型・Action 定義） | **Kotoba Form（`.kotoba`）＋標準 IPLD Schema DMT（`.ipldsch`）** を正本にする | Foundry は中央レジストリ上の名前・版に乗る。Kotoba は **`DefCID` / Schema CID** で定義のバイト列・意味を内容アドレス固定する |
+| ローカル OSDK 自動再生成（TS / Python 等） | **Schema CID 起点の決定的クライアント生成**（`.kotoba` 型・Consumer MCP ツール・外部利用向け `.mts` / `.ts` 型生成候補） | 生成物に元 Schema CID / `DefCID` を刻印し、実行時に版不一致を拒否する。なお TypeScript `.mts` は消費側の生成ターゲットであり、Kotoba/Awai の共有正本ソース規約（`.cljc` / `.kotoba`、`.cljk` 禁止）は変えない |
+| `SEED_ONLY` ローカルプレビュー | **合成データ／空キャッシュ再読出し検証**（実鍵・実マウント・外部通信なしの閉域テスト） | 実ユーザーデータや実ノードへ接続せずに、スキーマ変更・Action 負例・非単射拒否をローカル検証できる |
+| 署名付き Marketplace 配布 | **署名付き CID パッケージ / `kotoba.lock.edn`** による検証済み配布 | 配布パッケージのハッシュ検証と、アプリ側の操作別同意（`kotoba-client-runtime.js` 契約）を混同しない |
+
+### 10.3 Media Sets（非構造化メディア）と Time Series（時系列）の L1〜L5 写像
+
+現実のファイル・データ管理では、構造化テーブルやグラフだけでなく **大容量の非構造化メディア（PDF・画像・音声・動画・DICOM 等）** と **高頻度・時系列データ（センサー・ログ・市場/計測時系列）** を扱う必要がある。Foundry の Media Sets と Time Series（TSP）の設計分離は、Kotoba / Awai の 5 層と極めて整合的である。
+
+| 領域 | Foundry OSDK / Ontology のパターン | Kotoba / Awai (L1〜L5) への写像と境界 | 未測定 / 未実装項目 |
+|---|---|---|---|
+| **Media Sets**<br>（非構造化ファイル） | オブジェクト上の `Media Reference` プロパティで参照し、OSDK で **`fetchMetadata()`** と **`fetchContents()`**（Blob 取得）を分離。編集時は `uploadMedia` で注入 | **L1 (`.awai`)**: `AwaiDocumentManifest` の `sources` attachment または payload 内 IPLD Link（raw chunk DAG / UnixFS 互換）でメタデータと本体を分離。<br>**L2 (WNFS)**: private メディアは外部暗号化ブロック群とし、全量メモリ展開せず **`Uint8Array` streaming（`private-node/stream-file`）** で復号・検証する（現行資源上限 `max-file-blocks` 65536 ≒ 16 GiB）。<br>**L3 (Disk)**: Pack / raw extent に格納（L3 はメディア形式を解釈しない） | メディア種別ごとの `.awai` `sources` プロファイル固定、L5 SDK での二段取得（metadata 先読み＋streaming 本体取得）API は未実装（`unknown`） |
+| **Time Series**<br>（時系列プロパティ TSP） | 通常オブジェクト型の直接返却には制約を置き、**時系列メタデータ（Object / TSP 定義）** と **時系列点列のストア・`foundryts` / 集計関数** を分離 | `docs/lang/physical-model-and-ipld.ja.md` および `KOTOBA-984`（行DAG・列DAG 境界）の方針に従い、高頻度計測点を 1 点ずつ datom に分解しない。<br>**L2/L1**: 系列メタデータ・単位・系列間リンク・時間区間索引 `[t_min, t_max]` のみを Kotobase datom / `.awai` manifest に保持。<br>**L1/L3**: 実点列は時間窓ごとの **密な列チャンク（Parquet / Arrow 等）の CID リンク** として保存。<br>**L5 (Ayatori / SDK)**: 時間範囲プルーニングで対象チャンク CID のみ CARv2 Range / WNFS 取得→復号→連続バッファ上で集計 | 最適な時間窓チャンク粒度、暗号化チャンクの復号・Range 取得遅延、datom 索引との結合コストは未測定（**`unknown`**） |
+
+### 10.4 KOTOBA-993 正本 spec・P2/P3 への追加インプットと検証済み一次資料
+
+§5・§8.3・§9.6 に加え、本追補から `KOTOBA-993` 正本 spec および P2/P3 実装計画へ引き継ぐべき項目は次の 4 点である。
+
+1. **Builder / Consumer MCP の capability 分離**: スキーマ・Form 定義の提案（Builder）とデータ読み書き・Action 実行（Consumer）を権限・ツール面で分離し、Consumer MCP をクライアント側信頼領域（復号後）に限定する。
+2. **Schema CID 起点の決定的生成（`.kotoba` / `.mts` 等）**: 型安全クライアントや MCP ツール定義を Schema CID / `DefCID` から決定的に生成し、未知フィールド・権限外項目・版不一致をコンパイル／生成時および実行時に拒否する。
+3. **Media Reference の二段読みと streaming 必須化**: 非構造化メディアは manifest/メタデータ照会と暗号化本体（WNFS 外部ブロック）の streaming 検証を分離し、大容量メディアで一括オンメモリ展開を許さない。
+4. **Time Series の列チャンク分離**: 時系列メタデータ・範囲索引（datom / IPLD manifest）と、高密度点列チャンク（CID 参照される連続列バッファ）の境界を仕様化し、点単位の datom / ブロック爆発を防ぐ。
+
+#### 次の未着手実験課題（いずれも `unknown`）
+
+- Schema CID / IPLD Schema DMT から `.kotoba` および消費側 TypeScript（`.mts`）の型安全クライアント・Consumer MCP ツール定義を生成する最小 PoC。
+- Consumer MCP 経由での E2EE クライアント復号＋`expected basis` 付き Action 失敗（業務検証エラー vs `intent-durable` 永続化失敗）の負例テスト。
+- 時間窓ごとの暗号化列チャンク（Parquet / Arrow 相当）に対する CARv2 Range / WNFS 取得遅延と復号スループットの実測。
+
+#### 参照（Palantir Foundry 一次資料、取得日 2026-12-01）
+
+以下はいずれも 2026-12-01 時点で公開 URL（HTTP 200）を確認した一次資料であり、設計パターンの比較参照としてのみ使用する（製品文書は予告なく変更され得るため、spec 化時は取得日・URL を証跡として再固定する）。
+
+- [Ontology SDK (OSDK) Overview](https://www.palantir.com/docs/foundry/ontology-sdk/overview)
+- [Ontology MCP (OMCP) Overview](https://www.palantir.com/docs/foundry/ontology-mcp/overview)
+- [Palantir MCP (PMCP) Overview](https://www.palantir.com/docs/foundry/palantir-mcp/overview)
+- [SuperRepo Overview](https://www.palantir.com/docs/foundry/superrepo/overview)
+- [Media Sets](https://www.palantir.com/docs/foundry/data-integration/media-sets)
+- [Time Series Overview](https://www.palantir.com/docs/foundry/time-series/time-series-overview)
+
 
 
