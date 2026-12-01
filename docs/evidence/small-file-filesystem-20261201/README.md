@@ -2,6 +2,8 @@
 
 2026-12-01 JST. [KOTOBA-1008](https://linear.app/kotobalabs/issue/KOTOBA-1008), run 01a2312a-be5a-7713-9b88-8cf259fe49ae, baseline repo revision cc5f89dd123ac5eee009fdab5e008f5819cba6ee.
 
+Follow-up: [Awai raw R1 image measurements, IPLD metadata indexes, and the Kotoba POSIX mount boundary](../raw-ipld-metadata-20261201/README.md).
+
 ## 10,000-file APFS and exFAT on macOS
 
 The main comparison uses 10,000 unique 1 KiB files in 20 directories. One 1.5 GiB sparse image per filesystem, both hosted by the same Mac and using 4 KiB allocation units. The corpus SHA-256 matches between volumes. exFAT ran first and APFS second. Initial creation and initial Make each have one sample, and other entries are the median of five warm observations. The tools are POSIX Python, Git, ripgrep and GNU Make. Build outputs were on native APFS for both inputs. The Make targets concatenate their 500-file input package and verify the resulting bytes.
