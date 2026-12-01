@@ -22,7 +22,25 @@ The main comparison uses 10,000 unique 1 KiB files in 20 directories. One 1.5 Gi
 
 In this image-backed round APFS needed about half the time to create the tree and 39% as much time to enumerate and stat it. exFAT needed about half the time for full reads and per-file fsync, while APFS finished the edit-and-Make case sooner. The two volumes ran in fixed order on a shared host. Image-layer caching and I/O scheduling are part of the measured results. Native APFS is a separate control. These data give no physical USB or cross-machine ranking. See [raw samples](macos-images-10k.json).
 
-Reproduce using the image harness with a fresh output directory: \`bash macos_images.sh posix_tree.py NEW_OUTPUT 10000\`.
+Reproduce using the image harness with a fresh output directory: `bash macos_images.sh posix_tree.py NEW_OUTPUT 10000`.
+
+## 10,000-file native APFS, Git Pack and Awai Pack
+
+Same Mac and corpus without a disk image. The native APFS development runs use the same driver as the image tests. Pack clients read original committed corpus bytes. All timed Pack outputs are verified by SHA-256. A batch uses one precomputed contiguous range per affected Awai Pack and restores the original requested order before hashing. See [raw samples](native-and-pack-10k.json).
+
+| Operation | Native APFS | Git Pack | Awai Otehon Pack |
+|---|---:|---:|---:|
+| Create tree / pack existing Git objects / create 20 stores and Packs | 1.038 s | 28.7 ms | 15.590 s |
+| Read and hash all 10,000 | 323.7 ms | 122.5 ms | 139.8 ms |
+| Read and hash 1,000 random files, one request per object | 21.9 ms | 19.7 ms | 506.0 ms |
+| Read the same 1,000, one verified span per Awai Pack | — | — | 74.3 ms |
+| Overwrite 1,000 files, buffered / per-file fsync | 95.3 / 142.0 ms | — | — |
+| Replace the 20 Packs touched by 1,000 edits | — | — | 19.829 s |
+| Recover 20 stores with full Pack verification | — | — | 7.483 s |
+| Walk + stat, clean Git status, changed Git status | 32.4 / 26.2 / 62.4 ms | — | — |
+| Make, initial / unchanged / after one edit | 2.658 / 2.065 / 2.136 s | — | — |
+
+Git Pack and Awai Pack were about 2.6× and 2.3× faster than this native APFS full read respectively. Awai range coalescing reduced the random sample from 506 to 74 ms (6.8×) and still took 3.4× the native APFS random read time. Its durable Pack replacements rewrote 10,240,000 payload bytes for 1,000 logical 1 KiB files, a ratio of 10:1 before formats and transaction metadata. The Pack workload uses independently verified snapshots of packed payloads. Ordinary Git checkout, language servers and editors still require a namespace and an interface that aggregates requests to get these benefits.
 
 ## Supplemental 100,000-file native APFS baseline
 
@@ -64,7 +82,7 @@ The Git Pack driver validates pack integrity with Git fsck and checks the SHA-25
 
 ## Open measurements
 
-Awai indexed packs, Linux guest EROFS and Btrfs with a guest POSIX control, and real development commands on a representative tree. Compare single-file filesystem calls and packed batch reads with their call and durability scopes explicit.
+Linux guest EROFS and Btrfs with an ext4 control and a separate WNFS namespace boundary check. End-to-end build of a real project, physical raw disk, cold caches, cross-OS exFAT and production Kotoba FS remain outside the synthetic run.
 
 ## Awai Otehon Pack on native APFS
 

@@ -39,6 +39,14 @@
                  (mapv parse-long (line-seq reader)))
       expected (hash-expected ids)
       expected-selected (hash-expected selected)
+      batches (->> (map-indexed vector selected)
+                   (group-by (fn [[_ i]] (quot i 500)))
+                   (sort-by key)
+                   (mapv (fn [[folder members]]
+                           (let [slots (mapv (fn [[position i]] [position (mod i 500)]) members)
+                                 first-slot (apply min (map second slots))
+                                 last-slot (apply max (map second slots))]
+                             {:folder folder :slots slots :first-slot first-slot :last-slot last-slot}))))
       _ (when (fs/exists? root) (throw (ex-info "output already exists" {:root root})))
       create (samples 1 (fn []
                           (fs/create-dir root)
@@ -61,11 +69,26 @@
                         (.update digest (pack/read-range-verified-leaves
                                          (nth handles (quot i 500)) "data" (* 1024 (mod i 500)) 1024)))
                       (when (not= expected-selected (hex (.digest digest)))
-                        (throw (ex-info "random corpus digest mismatch" {})))))]
+                        (throw (ex-info "random corpus digest mismatch" {})))))
+      batched-read (fn []
+                     (let [outputs (object-array (count selected))
+                           digest (sha)]
+                       (doseq [{:keys [folder slots first-slot last-slot]} batches]
+                         (let [data (pack/read-range-verified-leaves
+                                      (nth handles folder) "data" (* 1024 first-slot)
+                                      (* 1024 (inc (- last-slot first-slot))))]
+                           (doseq [[position slot] slots]
+                             (let [offset (* 1024 (- slot first-slot))]
+                               (aset outputs position (Arrays/copyOfRange ^bytes data offset (+ offset 1024)))))))
+                       (doseq [piece outputs] (.update digest ^bytes piece))
+                       (when (not= expected-selected (hex (.digest digest)))
+                         (throw (ex-info "batched corpus digest mismatch" {})))))]
   (full-read)
   (random-read)
+  (batched-read)
   (let [full-timing (samples repeats full-read)
         random-timing (samples repeats random-read)
+        batched-timing (samples repeats batched-read)
         changes (sort-by key (group-by #(quot % 500) selected))
         updated (mapv (fn [[group-index members]]
                         (let [data (folder-content (nth groups group-index))]
@@ -87,5 +110,6 @@
              :results {:create create :recover recover
                        :read_all_sha256 full-timing
                        :read_1000_random_sha256 random-timing
+                       :read_1000_random_batched_sha256 batched-timing
                        :overwrite_1000_pack_transactions rewrite}}
             {:pretty true}))))
