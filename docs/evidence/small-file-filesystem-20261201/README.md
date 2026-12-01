@@ -63,3 +63,16 @@ To reproduce, pin the awai-os revision above, set the classpath to its storage `
 ## macOS image filesystem semantics
 
 Both scratch volumes use 4 KiB allocation units on the same Mac, with the default case-insensitive APFS profile. In a 12-file smoke, exFAT had 13 AppleDouble entries for 12 files and one directory. APFS had zero. The driver includes them in the filesystem enumeration cost and excludes them from the Git input. The same macOS exFAT driver resolved a local symlink and performed replacement successfully, but returned mode 0700 for a requested mode 0600 and rounded the chosen mtime down by 3,456,789 ns. APFS returned mode 0600 and the exact mtime. Interoperability of the symlink or permissions on another OS is unmeasured. See [probe output](macos-features.json), the [Microsoft exFAT specification](https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification), and the [Apple File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf).
+
+## 10,000-file read-only subset
+
+The 100,000-file exFAT preparation stopped when the owner changed the target to 10,000 files. The first 20 directories were complete and were independently verified after reattaching the exFAT image read-only. The same 10,000 paths on native APFS were checked against the expected prior edits. The contents have the same file sizes, and the APFS digest reflects the edits. These five-sample observations use a read-only exFAT image and a native writable APFS volume. See the [observations](exfat-readonly-prefix.json).
+
+| Operation | exFAT image | native APFS |
+|---|---:|---:|
+| Directories listed and all entries stat-ed | 130.3 ms | 43.1 ms |
+| Read and hash all 10,000 | 215.2 ms | 229.4 ms |
+| Read and hash 1,000 randomly selected files | 20.5 ms | 20.8 ms |
+| AppleDouble files inside the 20 selected directories | 10,000 | 0 |
+
+The exFAT metadata walk included twice as many physical entries. Payload read costs were close in this warm subset. A fresh matched pair of APFS and exFAT image runs measures the write and development-tool comparisons.
