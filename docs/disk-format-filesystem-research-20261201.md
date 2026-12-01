@@ -1,8 +1,8 @@
 # Disk Format / Filesystem 比較 research — Awai / Kotoba Disk Format の位置付け
 
 - Status: **research**（2026-12-01）。設計の正本ではない。実装・性能・耐久性・本番資格の主張をしない。測定していない値は `unknown` と書く。
-- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。追補 §8 は [KOTOBA-1002](https://linear.app/kotobalabs/issue/KOTOBA-1002)。追補 §9 は [KOTOBA-1003](https://linear.app/kotobalabs/issue/KOTOBA-1003)。追補 §10 は [KOTOBA-1004](https://linear.app/kotobalabs/issue/KOTOBA-1004)。
-- 入力: Awai 側の設計 [AWAI-3111](https://linear.app/kotobalabs/issue/AWAI-3111) / [AWAI-4107](https://linear.app/kotobalabs/issue/AWAI-4107) / [AWAI-4118](https://linear.app/kotobalabs/issue/AWAI-4118) / [AWAI-4142](https://linear.app/kotobalabs/issue/AWAI-4142)、Kotoba 側の先行ドラフト [kotoba#1375](https://github.com/kotoba-lang/kotoba/pull/1375)、Awai Format（`network-awai/awai-format` `specs/awai-file-format.md` / `docs/awai-fs-format-views.md` / `docs/awai-fs-ipld-domain-views.md`）、Ayatori（`kotoba-lang/kotoba` `lib/kotoba.ayatori`、`ADR-2608300200` / `ADR-2809041500`）、`awai-fs`（`network-awai/awai-fs` WNFS 0.3.0）、Palantir Foundry OSDK / MCP（OMCP・PMCP） / SuperRepo（`.mts`） / Media Sets / Time Series 一次資料（2026-12-01 取得）。
+- Tracking: [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)、親 [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993)（Kotoba FS / Kotoba Disk Format 正本 spec）。親計画 [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992)。追補 §8 は [KOTOBA-1002](https://linear.app/kotobalabs/issue/KOTOBA-1002)。追補 §9 は [KOTOBA-1003](https://linear.app/kotobalabs/issue/KOTOBA-1003)。追補 §10 は [KOTOBA-1004](https://linear.app/kotobalabs/issue/KOTOBA-1004)。追補 §11 は [KOTOBA-1005](https://linear.app/kotobalabs/issue/KOTOBA-1005)。
+- 入力: Awai 側の設計 [AWAI-3111](https://linear.app/kotobalabs/issue/AWAI-3111) / [AWAI-4107](https://linear.app/kotobalabs/issue/AWAI-4107) / [AWAI-4118](https://linear.app/kotobalabs/issue/AWAI-4118) / [AWAI-4142](https://linear.app/kotobalabs/issue/AWAI-4142)、Kotoba 側の先行ドラフト [kotoba#1375](https://github.com/kotoba-lang/kotoba/pull/1375)、Awai Format（`network-awai/awai-format` `specs/awai-file-format.md` / `docs/awai-fs-format-views.md` / `docs/awai-fs-ipld-domain-views.md`）、Ayatori（`kotoba-lang/kotoba` `lib/kotoba.ayatori`、`ADR-2608300200` / `ADR-2809041500`）、`awai-fs`（`network-awai/awai-fs` WNFS 0.3.0）、Palantir Foundry OSDK / MCP（OMCP・PMCP） / SuperRepo（`.mts`） / Media Sets / Time Series 一次資料（2026-12-01 取得）、ローカル実証証跡 [`docs/evidence/disk-format-research-20261201/`](evidence/disk-format-research-20261201/README.md)。
 - 目的: 「disk format も設計しているはず」という問いに対し、一般の disk format / filesystem と Awai / Kotoba Disk Format を同じ軸で比べ、KOTOBA-993 の正本 spec が引き継ぐべき点と、引き継いではいけない点を分ける。
 
 ## 1. 用語 — 4つの層を混ぜない
@@ -371,6 +371,122 @@ Kotoba / Awai での写像と境界は次の通りである。
 - [SuperRepo Overview](https://www.palantir.com/docs/foundry/superrepo/overview)
 - [Media Sets](https://www.palantir.com/docs/foundry/data-integration/media-sets)
 - [Time Series Overview](https://www.palantir.com/docs/foundry/time-series/time-series-overview)
+
+## 11. 追補 — 実証実験・定量測定・L5 SDK/MCP 最小 PoC（E1–E4、KOTOBA-1005）
+
+§1–§10 の設計仮説と未測定課題（§5-4, §8.4, §9.4, §10.4）を検証するため、決定論的合成データを用いた **4 本の再現可能実験（E1〜E4）** を実施し、スクリプト・生成物・生計測 JSON を [`docs/evidence/disk-format-research-20261201/`](evidence/disk-format-research-20261201/README.md) に固定した。
+
+- **計測環境**（[`environment.json`](evidence/disk-format-research-20261201/environment.json)）: Apple M1 Max / macOS 26.4 (arm64)、Node `v26.0.0`、Babashka `v1.12.218`、DuckDB `v1.5.1`、SQLite `3.51.0`、Zstd `v1.5.7`、Git `2.50.1`、`network-awai/awai-format`（`ba225f25`）。数値は **3 回試行の中央値**（`min–max` は JSON 側参照）。
+- **境界の明記**: すべて **hosted ローカル計測の観測値** であり、Kotoba / Amu Native（selfhost）資格、Android / WebView 実機性能、電源断耐久性、または本番 SLO ではない。E1 の Parquet / Git 計測にはサブプロセス起動費用が含まれ、E2 / E3 の AEAD は Node 組み込み `chacha20-poly1305`（12-byte IETF nonce、WNFS 本番は 24-byte XChaCha20-Poly1305）によるブロック境界近似である。
+
+### 11.1 E1 実測: L1 ファイル形式の定量比較（`.awai` / CARv2 vs 他形式）
+
+同一の決定論的 7 列テーブル（`id`, `name`, `category`, `active`, `score`, `parent_id`, `updated_at`、N = 100 / 1,000 / 10,000）を 7 形式で生成・検証した（[`e1-format-comparison.json`](evidence/disk-format-research-20261201/e1-format-comparison.json)）。N = 100 / 1,000 の Awai 形式は `awai-format` の実装 `awai.fs.document`（`encode` / `decode` / `csv` / `table-from-csv`）をそのまま呼び出している。
+
+#### N = 1,000 行（`corpus_json_sha256`: `18ef25d8...993f1`、一致件数 37 件）
+
+| 形式 | 非圧縮 / 原bytes | Zstd bytes | B / row（最小表現） | 書込 / 生成 (ms) | 条件検索 (`sensor` & `active`) (ms) |
+|---|---|---|---|---|---|
+| **Awai `.awai` (`awai.fs.document` v1)** | 109,762 B | 15,118 B | 15.12 B (Zstd) | 412.292 (`encode`) | 356.180 (`decode`) + 0.080 (filter) |
+| **JSON** | 143,561 B | 14,404 B | 14.40 B (Zstd) | 0.263 | 0.435 (parse + filter) |
+| **CSV** | 69,348 B | 12,809 B | 12.81 B (Zstd) | 0.952 | 0.371 (scan + filter) |
+| **SQLite 3**（B-tree 索引付き） | 118,784 B | — | 118.78 B | 3.201 | **0.346**（全件走査 1.351） |
+| **Parquet (DuckDB Zstd)** | **8,788 B** | （内蔵 Zstd） | **8.79 B** | 44.525（CLI 含む） | 22.776（CLI 含む） |
+| **RDF Turtle** | 166,398 B | 14,793 B | 14.79 B (Zstd) | 0.509 | 0.378 |
+| **Git Packfile**（`pack` + `.idx`） | 171,958 B (`142,802 + 29,156`) | — | 171.96 B | 69.590 | 8.520（1 object `cat-file`） |
+
+#### N = 10,000 行（`corpus_json_sha256`: `2ad246ad...09f6`、一致件数 517 件）と境界挙動
+
+- **v1 単一文書の上限拒否（負例）**: N = 10,000 を `awai.fs.document/encode` に渡すと期待どおり **`"row bound"`**（`max-rows = 1000`）で拒否された。
+- **チャンク分割 + `MultihashIndexSorted` 付き CARv2（`awai.fs.car`）**: 10 チャンク（カテゴリ分割）＋ manifest root で標準 CARv2 を構成したところ、非圧縮 **1,092,547 B**（JSON `1,442,984 B` より 24.3% 小）、Zstd **159,030 B**（15.90 B/row、Zstd JSON `149,924 B` の +6.1%、Parquet `75,828 B` の 2.10 倍）。
+- **CARv2 索引付き選択読みの効果**: 全 10 チャンクの検証復号・走査 **445.508 ms** に対し、CARv2 `MultihashIndexSorted` で `'sensor'` の 1 チャンクのみ選択復号・検索すると **43.406 ms**（**10.26 倍高速化**）。
+- **Projection 可逆性の実測**: N = 100 / 1,000 の両方で `encode → csv → table-from-csv → encode` の root CID (`basis`) が完全一致し（N=100: `bafyreib5ndk2vtnup7ytxcdhq6fps6hb4ey3ftqpvc4c43um2a5i32qlzi`、N=1,000: `bafyreifthvbuvzgxse4b4q3pwjs4amnbpadbxwyoc3wnybpmfczvmvsana`）、1 セル変更で `basis` が確実に変化することを確認した。
+- **ボトルネックの発見**: Babashka 上の `awai.fs.car` / `document`（整数ベクタ表現）では `encode` に 412 ms (1K) / 3,588 ms (10K) を要した。`awai-fs` 側が `Uint8Array` 化で約 36–100 倍高速化した事実（`awai-fs/bench/RESULTS-20261118.md`）と合わせ、**`awai-format` の L1 実装も整数ベクタから連続バイトバッファへ移す必要が定量的根拠付きで確定**した。
+
+### 11.2 E2 実測: E2EE クライアント検索 vs 公開索引検索の境界
+
+N = 1,000 / 10,000 / 50,000 エンティティ（5 地域・10 カテゴリ・親子エッジ付き）を 262,104 B 上限の暗号化ブロックへ詰め、**Q1（属性フィルタ・約 5% 選択率）** と **Q2（2-hop グラフ結合: `active` 子 → `active` 親 → `tokyo` 祖父母）** を比較した（[`e2-e2ee-query-boundary.json`](evidence/disk-format-research-20261201/e2-e2ee-query-boundary.json)）。
+
+| 規模 (N) | 暗号ブロック数 / 総 bytes | Mode A: 公開 SQLite 索引<br>Q1 / Q2 (ms) | Mode B: E2EE Cold 全復号<br>Q1 / Q2 (ms) | Mode C1: E2EE Warm 索引<br>Q1 / Q2 (ms) | Mode C2: 10% 暗号シャード<br>読込 bytes / Cold Q1 (ms) |
+|---|---|---|---|---|---|
+| **1,000** | 1 / 110,397 B | 0.104 / 0.296 | 0.970 / 1.089 | ~0.000 / 0.060 | 11,076 B (-89.97%) / 0.113 |
+| **10,000** | 5 / 1,104,125 B | 0.222 / 1.684 | 7.777 / 8.850 | ~0.000 / 0.576 | 110,462 B (-90.00%) / 0.582 |
+| **50,000** | 22 / 5,519,706 B | 0.172 / 13.878 | **34.715 / 40.393** | **0.003 / 2.146** | **551,999 B (-90.00%) / 3.970** |
+
+#### N = 50,000 の Cold 全復号コスト内訳（Mode B）
+
+| 処理段階 | 中央値 (ms) | 全体 (Cold Q1 `34.715 ms`) に対する比率 | 設計上の意味 |
+|---|---|---|---|
+| I/O 読込 (`io_read`) | 1.949 | 5.6% | ローカル disk 読込自体は小さい |
+| CID SHA-256 検証 | 2.507 | 7.2% | 全 22 ブロック検証は ~2.5 ms |
+| AEAD 復号 (`chacha20-poly1305`) | 4.050 | 11.7% | **暗号＋CID 検証の合計は 18.9% のみ** |
+| **JSON デコード (`json_decode`)** | **15.753** | **45.4%** | **最大のボトルネック（暗号の約 2.4 倍）** |
+| **Client datom 索引構築** | **8.283** | **23.9%** | `EAVT` / `AVET` / `VAET` 構築 |
+| Q1 / Q2 実行 | 0.000–0.003 / 5.679 | 0.01% / (Q2 時) | 索引構築後は高速 |
+
+- **発見 1（暗号ではなくデコードが支配）**: N = 50,000 の Cold E2EE 検索では、CID 検証＋AEAD 復号（`6.557 ms`）よりも **テキスト/JSON デコード＋索引構築（`24.036 ms`、約 70%）が支配的**だった。これは「計算の内側を連続バイナリ/列バッファに保つ」（`docs/lang/physical-model-and-ipld.ja.md` / `KOTOBA-984`）方針の定量的裏付けになる。
+- **発見 2（Warm 索引とパーティション暗号の効き）**: 一度クライアント側に datom 索引を乗せた **Mode C1** では、2-hop グラフ結合 Q2 が **2.146 ms** となり、SQLite の B-tree 2-hop JOIN（`13.878 ms`）より **6.47 倍高速** だった。またカテゴリ別 10% 暗号シャード（**Mode C2**）により、Cold 実行でも読込バイト数を **90.0% 削減**（`34.715 ms → 3.970 ms`、**8.74 倍高速化**）できた。
+- **負例（改竄拒否）**: 暗号ブロックの 1 bit を反転させると CID 検証（`cid-mismatch`）および独立の AEAD 認証（`aead-auth-failed`）の両方が 0 件出力で拒否することを確認した。
+
+### 11.3 E3 実測: Time Series チャンク粒度と Media Sets 二段読み
+
+[`e3-timeseries-media.json`](evidence/disk-format-research-20261201/e3-timeseries-media.json) より。
+
+#### Part 3A: Time Series 100,000 点（10 センサー × 10,000 点）と 1% 範囲検索（`s_03`, 1,000 点）
+
+| 配置方式 | ブロック数 | Manifest | 暗号化総容量 (B / point) | 1% 範囲検索 (読込チャンク / 復号量 / 時間) |
+|---|---|---|---|---|
+| **1 点 1 ブロック**（1K 点実測からの 100 倍線形外挿） | 100,000 (外挿) | ~10.10 MB (外挿) | ~9.50 MB (95.0 B/pt) | （ブロック・manifest 爆発により非現実的） |
+| **`L_small_100`**（100 点/ブロック, 非圧縮 JSON） | 1,000 | 191,838 B | 6,829,000 B (68.29 B/pt) | 10 chunks / 68,290 B / 1.260 ms |
+| **`L_json_1k_zstd`**（1,000 点/チャンク, JSON+Zstd） | **100** | **19,441 B** | **242,260 B (2.42 B/pt)** | **1 chunk / 2,258 B / 0.490 ms** |
+| **`L_json_10k_zstd`**（10,000 点/チャンク, JSON+Zstd） | 10 | 2,012 B | 137,435 B (1.37 B/pt) | 1 chunk / 13,748 B / 2.295 ms |
+| **`L_parquet_10k_zstd`**（10,000 点/チャンク, DuckDB Parquet） | 10 | 2,045 B | 167,469 B (1.67 B/pt) | 1 chunk / 16,752 B / 24.011 ms（DuckDB CLI 含む） |
+
+- **Time Series の設計示唆**: 100,000 点規模では **`1,000 点/チャンク + Zstd`** が容量（2.42 B/pt、1 点 1 ブロック外挿比 **約 39 倍小**・manifest 含め約 75 倍小）と 1% 部分範囲検索（**1 チャンク・2,258 B 復号・0.490 ms**）の最良バランスを示した。10,000 点 Parquet は小チャンクでは footer 分だけ Zstd JSON（137 KB）より大きく（167 KB）、より大規模・列射影中心のワークロード向けであることが明確になった。
+
+#### Part 3B: Media Sets 16 MiB（16,777,216 B、262,104 B 上限 × 65 ブロック）の二段読み
+
+| 操作 | 読込バイト数 | 実行時間 (ms) | 備考 / 検証結果 |
+|---|---|---|---|
+| **`fetchMetadata`（manifest のみ）** | **9,839 B** | **0.040 ms** | 本体読込比 **1,705 分の 1** の転送量 |
+| **`fetchContents` streaming（256 KiB 境界）** | 16,779,036 B | 31.088 ms (**514.67 MiB/s**) | 65 ブロック逐次 CID + AEAD 検証、元 SHA-256 完全一致。最終試行 `heapUsed` 増分 `222,704 B`（※単発 heap 増分は `--expose-gc` なしの参考値） |
+| **`fetchContents` 一括バッファ** | 16,779,036 B | 31.290 ms (511.35 MiB/s) | 全チャンク保持後に結合・検証 |
+| **負例（チャンク #32 を 1 byte 改竄）** | — | — | チャンク #32 で **`cid-mismatch`** により即時中断、`final_hash_emitted: false` |
+
+### 11.4 E4 実証: Schema CID 起点の `.kotoba` / `.mts` / MCP 決定的生成 PoC
+
+§10 の設計を検証するため、IPLD Schema DMT の正規化バイト列から算出した実 **CIDv1 SHA-256**（`bafyreiebrj5jzvewyau7xdzsgrpulwrcvdzyhrr6zvhcsltl3uoivcxyhq`）と `subset_policy_digest`（`18e9e893...7c42`）を入力に、4 つの成果物を決定的に生成し、T1〜T7 の全試験を通過した（[`run_e4_l5_sdk_mcp_poc.mjs`](evidence/disk-format-research-20261201/run_e4_l5_sdk_mcp_poc.mjs)、[`e4-l5-sdk-mcp-results.json`](evidence/disk-format-research-20261201/e4-l5-sdk-mcp-results.json)）。
+
+- **生成成果物（[`generated/`](evidence/disk-format-research-20261201/generated/)）**: [`client.kotoba`](evidence/disk-format-research-20261201/generated/client.kotoba) / [`client.mts`](evidence/disk-format-research-20261201/generated/client.mts) / [`builder-mcp.json`](evidence/disk-format-research-20261201/generated/builder-mcp.json) / [`consumer-mcp.json`](evidence/disk-format-research-20261201/generated/consumer-mcp.json)。
+
+| 試験 ID | 検証対象 | 結果・確認した挙動 |
+|---|---|---|
+| **T1** | 決定的生成 | 2 回連続実行で 4 ファイルの SHA-256 が完全一致 |
+| **T2** | Subset 刈り込み | 制限属性 `internalCost` は 3 つの consumer 生成物に一切現れず、実行時 filter 指定も `forbidden-field:internalCost` で拒否 |
+| **T3** | Schema CID ピン留め（負例） | 異なる Schema CID でのクエリ要求を `schema-cid-mismatch` で拒否 |
+| **T4** | Builder / Consumer MCP 分離（負例） | Builder MCP からの `exec_record_observation` を `capability-denied:builder-no-data-write`、Consumer MCP からの `propose_schema_change` を `capability-denied:consumer-no-schema-write` で拒否 |
+| **T5** | 二段 Ack 分離（§8.4 #2 負例） | 業務検証失敗 → `action-rejected`（`walWritten: false`）、WAL 後 Pack 封失敗 → `intent-durable`（`sealed: false`）、ローカル確定 → `local-durable`（`policySatisfied: false`）、旧 basis 競合 → `conflict:stale-basis`（`walWritten: false`） |
+| **T6** | Lens law と非単射ビュー拒否 | no-op 書き込みで隠し属性・`hiddenExtension` 不変、集計ビュー `AssetSummaryByCategory` への書き込みを `read-only:non-injective-view` で拒否 |
+| **T7** | `.mts` 実コード実行（Node 26） | `node --experimental-strip-types` で生成済み `client.mts` を直接 `import` し、`queryAssets` / `fetchMediaMetadata` / `execRecordObservation`（`local-durable` と 2 回目 `conflict:stale-basis`）の動作を確認 |
+
+### 11.5 実測から確定した設計結論（KOTOBA-993 / P2–P3 への定量的根拠）
+
+1. **L1 `awai-format` の `Uint8Array` / 連続バッファ移行は必須**: 実 `awai.fs.document` / `car` は機能・可逆性・CARv2 索引付き部分読込（10.26 倍高速化）で狙いどおり動作する一方、整数ベクタ表現のため 10K 行の encode に 3.59 s を要する。P2a でバッファ表現へ改める。
+2. **E2EE クライアント検索高速化の主戦場は「暗号」ではなく「デコード回避とシャード分割」**: N = 50,000 で暗号＋CID 検証は全体の 18.9% に過ぎず、JSON デコード＋索引構築が約 70% を占めた。バイナリ直読・クライアント内 Warm キャッシュ（Q2 で SQLite 比 6.47 倍速）・カテゴリ/時間窓シャード（読込 90% 減）が有効である。
+3. **Time Series は「datom 時間範囲索引＋1K〜数K 点 Zstd/列チャンク CID」の二層を採る**: 1 点 1 ブロック化は 10 万点で ~19.6 MB（manifest 含む）へ膨張するのに対し、1,000 点/チャンク + Zstd は 242 KB（manifest 19 KB）・1% 検索 0.490 ms に収まる。
+4. **Media Sets は manifest 先読み＋streaming 検証を標準契約にする**: `fetchMetadata`（9.8 KB / 0.04 ms）と 256 KiB 単位 streaming 検証（514.67 MiB/s、チャンク改竄で即時中断）により、メモリ膨張を抑えつつ改竄を確実に止められる。
+5. **L5 Schema CID 起点の二層 MCP・二段 Ack は最小構成で機械検証できる**: T1〜T7 により、同一 Schema CID から `.kotoba` / `.mts` / Builder・Consumer MCP を決定的に生成し、業務失敗・basis 競合・`intent-durable`・`local-durable` を混同せず返す契約が実装可能であることを確認した。
+
+### 11.6 残る未測定（`unknown`）
+
+以下は本追補の実験スコープ外であり、依然 **`unknown`** である（次段 P2–P3 で実機計測する）。
+
+- Android / WKWebView 上での JS/Wasm 復号・streaming・label 計算性能（特に `awai-fs` 側 `hash-to-prime` 並列化を含む）。
+- 実機 NVMe / SATA / HDD / USB における `FLUSH`/`FUA` 電源断耐性と v2 / raw R2 書込み増幅の実測。
+- R3 暗号仕様（AEAD 選定・keyslot・nonce 境界）の外部暗号レビュー。
+- Kotoba / Amu Native（selfhost）ビルドでの E1〜E4 同等計測。
+- Yataverse / Kura を跨ぐ実ネットワーク環境での分布配置・部分取得（Graphsync / Trustless Pathing）・repair 遅延。
+
 
 
 
