@@ -75,3 +75,16 @@ The [pinned Kotoba native gate](https://github.com/kotoba-lang/kotoba/blob/42a3d
 After one warmup, seven executions per binary gave median wall times of 40.55 ms for the positive suite and 40.80 ms for its wrong-digest control. These times include native process startup and the fixture suite, and are separate from individual range or mounted POSIX latency. The gate receipt flags both production and native I/O qualification as false. See the [runtime observations](native-forest-file-io.json).
 
 Reproduce with the upstream gate's --only forest_file_io selection. Use a fresh output directory on a Mac ARM64 host. For repetitions, give each program.macho its own case directory through FD 3 and as cwd, PATH=/nonexistent and LANG=C. Check exit 0 for the positive and exit 3 for the wrong-digest control, with no stdout or stderr.
+
+## Mounted POSIX mutation harness and native APFS control
+
+The same host exercised a 1 KiB file with a live descriptor. Each round trip renamed the file across two directories and back, checked the old name disappeared and the new path kept the inode, and verified the open descriptor still read the original bytes. A second metric added an fsync call on each directory after each rename. Hard-link count 2 → 1 → 0 and reading through the original descriptor after unlinking both names also passed.
+
+| Native APFS operation | Median of five samples |
+|---|---:|
+| 1,000 verified rename round trips | 121.65 ms |
+| 100 verified rename round trips, four directory fsync calls per trip | 13.75 ms |
+
+The harness waits for syscall return and verifies runtime semantics. Crash recovery and physical durability require separate controls. Native site compilation was active during the APFS run. See the [raw APFS observations](posix-apfs-mutations.json).
+
+To repeat on a candidate mount, call posix_mutations.py with the mount root, a fresh scratch directory basename and --expect-fstype set to the expected filesystem type. The script requires an actual mount root by default and rejects a mismatched filesystem type before creating scratch. The APFS run explicitly opted into --host-control inside the working filesystem. A negative run with an intentionally different filesystem type stopped before writing. Kotoba mounted timings remain pending a runnable mount.
