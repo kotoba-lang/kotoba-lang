@@ -98,9 +98,20 @@ python3 git_pack.py ../../../.agent-output/apfs-corpus ../../../.agent-output/gi
 
 The Git Pack driver validates pack integrity with Git fsck and checks the SHA-256 of every measured output. The path-to-object map is built before timing. Its pack-build timer starts from existing Git objects. Its measurements cover blob access and do not include a checkout.
 
-## Open measurements
+## Hosted WNFS private namespace check
 
-A separate WNFS namespace boundary check. End-to-end build of a real project, physical raw disk, cold caches, cross-OS exFAT and production Kotoba FS remain outside the synthetic run.
+Pinned [awai-fs c9a29ce](https://github.com/network-awai/awai-fs/tree/c9a29ce12597a3388aa4190ecd019ca31206c113), Node 26.0.0 and nbb 1.4.208. The driver uses the first 1,000 paths, the existing private tree writer and a directory-backed block store. One seal took 47.392 s and wrote 2,167 blocks. Opening the lazy forest took 2.639 ms. Resolving every path afresh, streaming the inline contents and hashing them took 156.132 s, with a matching corpus digest. The 1,001-path negative control produced no blocks, and a separate 10,000-path probe failed with the same tree-bound before storage. These are hosted private-namespace results, separate from packed payload I/O. See [raw observations](wnfs-small.json).
+
+Upstream Rust WNFS provides file byte-range reads in both [its public API](https://docs.rs/wnfs/0.3.0/wnfs/public/struct.PublicFile.html#method.read_at) and [private file code](https://github.com/wnfs-wg/rs-wnfs/blob/855b771fd2dc0deb376fa5eba21c13a71cbaa72c/wnfs/src/private/file.rs#L551). The pinned Awai private [stream-file implementation](https://github.com/network-awai/awai-fs/blob/c9a29ce12597a3388aa4190ecd019ca31206c113/src/awai/wnfs/private_node.cljc#L127) consumes every external shard from the start. The current private-tree writer admits 1,000 paths per call, while its lazy forest reader is path-local. The latter can open larger forests subject to their separate construction and format limits.
+
+To reproduce, stage the pinned awai-fs source in a fresh task-owned scratch directory, install its lockfile with npm ci --ignore-scripts, and run the included wnfs_small.cljs through that checkout's nbb with classpath src:bench. Pass a fresh store directory and 1000.
+
+## Interpretation for a development workspace
+
+- **Filesystem metadata and application payload are separate costs.** APFS created and enumerated the image-backed tree faster than exFAT. exFAT produced 10,020 AppleDouble files on this Mac. Its payload read and per-file fsync were faster within the image round. Native APFS fsync was much faster than either image. This supports measuring the actual stack before choosing a format.
+- **Pack locality helps bulk reads.** Git and Awai both improved the native APFS full scan in this workload. Coalescing verified Awai ranges made random reads faster within Awai, and higher per-request verification cost still matters for small edits and reads. A Pack-backed POSIX view must address path lookup, directory enumeration, invalidation, and request aggregation.
+- **Writable trees need a small-write strategy.** Treat immutable dependency and cache snapshots as a Pack candidate. A writable overlay or append-only delta, indexed separately and compacted later, is the design to test for source editing. The existing full Pack replacement measured here rewrites untouched contents and pays per-Pack publication costs. Comparable crash durability needs its own test.
+- **Raw and native Kotoba boundaries.** The raw R1 format is an unencrypted test-class object container with a 16,384-object limit and whole-checkpoint capacity constraints. [R2 acceptance](https://github.com/network-awai/network-awai-apex/blob/main/docs/awai-disk-format-r2-acceptance.md) is a draft with an R1-based harness, and [Kotoba FS and Disk Format specification](https://linear.app/kotobalabs/issue/KOTOBA-993) is in progress. This run did not benchmark a native Kotoba mount, raw devices, cold-cache runs, actual project compiler builds or exFAT on another OS. The Make workload is a verified synthetic dependency graph.
 
 ## Awai Otehon Pack on native APFS
 
