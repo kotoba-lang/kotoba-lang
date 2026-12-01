@@ -5,7 +5,7 @@ driver="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 mkdir "$2"
 out="$(cd "$2" && pwd)"
 volume="$out/mount"
-count="${3:-100000}"
+count="${3:-10000}"
 mkdir "$volume"
 
 detach() {

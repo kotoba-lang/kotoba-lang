@@ -2,7 +2,29 @@
 
 2026-12-01 JST. [KOTOBA-1008](https://linear.app/kotobalabs/issue/KOTOBA-1008), run 01a2312a-be5a-7713-9b88-8cf259fe49ae, baseline repo revision cc5f89dd123ac5eee009fdab5e008f5819cba6ee.
 
-## Native APFS baseline
+## 10,000-file APFS and exFAT on macOS
+
+The main comparison uses 10,000 unique 1 KiB files in 20 directories. One 1.5 GiB sparse image per filesystem, both hosted by the same Mac and using 4 KiB allocation units. The corpus SHA-256 matches between volumes. exFAT ran first and APFS second. Initial creation and initial Make each have one sample, and other entries are the median of five warm observations. The tools are POSIX Python, Git, ripgrep and GNU Make. Build outputs were on native APFS for both inputs. The Make targets concatenate their 500-file input package and verify the resulting bytes.
+
+| Operation | APFS image | exFAT image |
+|---|---:|---:|
+| Create 10,000 files | 6.424 s | 12.790 s |
+| Walk and stat all entries | 49.3 ms | 124.9 ms |
+| Read and hash all 10,000 | 537.6 ms | 266.6 ms |
+| Read and hash 1,000 random files | 47.0 ms | 26.8 ms |
+| Overwrite 1,000 files, buffered | 770.2 ms | 546.8 ms |
+| Overwrite 1,000 files, per-file fsync | 2.523 s | 1.198 s |
+| Git status, clean / changed | 41.4 / 64.9 ms | 38.8 / 97.7 ms |
+| ripgrep, list 10,000 matching files | 315.8 ms | 435.8 ms |
+| Make, initial / unchanged / after one edit | 2.970 / 2.995 / 2.477 s | 2.761 / 2.185 / 3.912 s |
+| AppleDouble entries under the tree | 0 | 10,020 |
+| Allocated host bytes, complete sparse image | 143,659,008 B | 225,447,936 B |
+
+In this image-backed round APFS needed about half the time to create the tree and 39% as much time to enumerate and stat it. exFAT needed about half the time for full reads and per-file fsync, while APFS finished the edit-and-Make case sooner. The two volumes ran in fixed order on a shared host. Image-layer caching and I/O scheduling are part of the measured results. Native APFS is a separate control. These data give no physical USB or cross-machine ranking. See [raw samples](macos-images-10k.json).
+
+Reproduce using the image harness with a fresh output directory: \`bash macos_images.sh posix_tree.py NEW_OUTPUT 10000\`.
+
+## Supplemental 100,000-file native APFS baseline
 
 MacBookPro18,4 arm64, macOS 26.4 (25E246), APFS on SSD, Git 2.50.1, Python 3.15.0. The synthetic tree has 100,000 unique, highly compressible 1 KiB files in 200 directories. The full logical corpus SHA-256 is recorded in [raw observations](apfs.json). Each read timing includes Python SHA-256. Preflight verifies all content and warms caches. Five samples per repeated action, uncontrolled OS caches and host load. Creation has one sample and includes byte generation. fsync timings overwrite the same bytes at the same paths and call POSIX fsync once per file. No power-loss claim.
 
