@@ -67,3 +67,11 @@ Both readers ran in one JVM. Five warm pairs alternated file-first and virtual-d
 These are medians of [paired samples](virtual-read.edn). The virtual device is backed by the same APFS file. This measures delivery through a block-device interface, with no dedicated physical-media or Kotoba native mount result.
 
 Run virtual_read.clj with the same JVM and pinned Awai sources as raw.clj. Before running, attach only the benchmark image as read-only, get the single device from hdiutil's attach plist and verify that diskutil reports virtual media and WritableMedia=false. Pass the image path, attached device and original sample index file. Check the image hash again and detach the task-owned attachment.
+
+## Kotoba native file I/O control
+
+The [pinned Kotoba native gate](https://github.com/kotoba-lang/kotoba/blob/42a3d723088152b075d580da710b6db6a05d4b0c/lib/kotoba.awaiFs/test/native_gate.py) ran its forest_file_io case on macOS ARM64 with the pinned Amu compiler and packager at ce982703375bedc0039b61b1a821407d228ea98a. The case recovered a verified 64 KiB block through the native file capability and checked the existing corruption, truncation, missing-block and other refusal cases. The separately built wrong-digest control returned its expected failure.
+
+After one warmup, seven executions per binary gave median wall times of 40.55 ms for the positive suite and 40.80 ms for its wrong-digest control. These times include native process startup and the fixture suite, and are separate from individual range or mounted POSIX latency. The gate receipt flags both production and native I/O qualification as false. See the [runtime observations](native-forest-file-io.json).
+
+Reproduce with the upstream gate's --only forest_file_io selection. Use a fresh output directory on a Mac ARM64 host. For repetitions, give each program.macho its own case directory through FD 3 and as cwd, PATH=/nonexistent and LANG=C. Check exit 0 for the positive and exit 3 for the wrong-digest control, with no stdout or stderr.
