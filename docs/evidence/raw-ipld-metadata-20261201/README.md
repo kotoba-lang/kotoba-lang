@@ -52,3 +52,39 @@ The existing [Awai query plan](https://github.com/network-awai/network-awai-apex
 ## Next integration measurement
 
 Use a real read-only mount first, on the same 10,000 paths and warmed and cold runs separately. Verify exact stat attributes, readdir and random paths, then compare bulk metadata query and mounted Git/ripgrep with native APFS. A writable round adds rename across directories, open-handle rename/unlink, chmod, overwrite, fsync, concurrent readers and recovery after interruption. Measure mount startup, metadata index rebuild, p50/p95, returned records, verified bytes and write amplification separately. Add raw-media runs once a qualified block-device adapter and dedicated test medium exist.
+
+## Read-only virtual block-device comparison
+
+The same 64 MiB R1 image was attached as a whole virtual block device on macOS with hdiutil attach -readonly -nomount. The device record confirmed virtual media, 512-byte sectors and WritableMedia=false. A research adapter opened its channel read-only and refused writes, flushes and trims. The image SHA-256 before and after matched (46c39dd2c579d72f65e077abd1c394905484e69b7b7307ff08d5dad5db9769f1). The upstream R1 verifier and fixture were unchanged.
+
+Both readers ran in one JVM. Five warm pairs alternated file-first and virtual-device-first. Each sample verified the 10,000-file digest or the same 1,000-range digest. The operations exclude reopening, cache eviction and writes. Native site compilation was active on the host during this paired run.
+
+| Access path | Full scan with SHA-256 | 1,000 random 1 KiB ranges with SHA-256 |
+|---|---:|---:|
+| Ordinary image file | 18.74 ms | 8.49 ms |
+| Read-only virtual block device | 18.72 ms | 9.27 ms |
+
+These are medians of [paired samples](virtual-read.edn). The virtual device is backed by the same APFS file. This measures delivery through a block-device interface, with no dedicated physical-media or Kotoba native mount result.
+
+Run virtual_read.clj with the same JVM and pinned Awai sources as raw.clj. Before running, attach only the benchmark image as read-only, get the single device from hdiutil's attach plist and verify that diskutil reports virtual media and WritableMedia=false. Pass the image path, attached device and original sample index file. Check the image hash again and detach the task-owned attachment.
+
+## Kotoba native file I/O control
+
+The [pinned Kotoba native gate](https://github.com/kotoba-lang/kotoba/blob/42a3d723088152b075d580da710b6db6a05d4b0c/lib/kotoba.awaiFs/test/native_gate.py) ran its forest_file_io case on macOS ARM64 with the pinned Amu compiler and packager at ce982703375bedc0039b61b1a821407d228ea98a. The case recovered a verified 64 KiB block through the native file capability and checked the existing corruption, truncation, missing-block and other refusal cases. The separately built wrong-digest control returned its expected failure.
+
+After one warmup, seven executions per binary gave median wall times of 40.55 ms for the positive suite and 40.80 ms for its wrong-digest control. These times include native process startup and the fixture suite, and are separate from individual range or mounted POSIX latency. The gate receipt flags both production and native I/O qualification as false. See the [runtime observations](native-forest-file-io.json).
+
+Reproduce with the upstream gate's --only forest_file_io selection. Use a fresh output directory on a Mac ARM64 host. For repetitions, give each program.macho its own case directory through FD 3 and as cwd, PATH=/nonexistent and LANG=C. Check exit 0 for the positive and exit 3 for the wrong-digest control, with no stdout or stderr.
+
+## Mounted POSIX mutation harness and native APFS control
+
+The same host exercised a 1 KiB file with a live descriptor. Each round trip renamed the file across two directories and back, checked the old name disappeared and the new path kept the inode, and verified the open descriptor still read the original bytes. A second metric added an fsync call on each directory after each rename. Hard-link count 2 → 1 → 0 and reading through the original descriptor after unlinking both names also passed.
+
+| Native APFS operation | Median of five samples |
+|---|---:|
+| 1,000 verified rename round trips | 121.65 ms |
+| 100 verified rename round trips, four directory fsync calls per trip | 13.75 ms |
+
+The harness waits for syscall return and verifies runtime semantics. Crash recovery and physical durability require separate controls. Native site compilation was active during the APFS run. See the [raw APFS observations](posix-apfs-mutations.json).
+
+To repeat on a candidate mount, call posix_mutations.py with the mount root, a fresh scratch directory basename and --expect-fstype set to the expected filesystem type. The script requires an actual mount root by default and rejects a mismatched filesystem type before creating scratch. The APFS run explicitly opted into --host-control inside the working filesystem. A negative run with an intentionally different filesystem type stopped before writing. Kotoba mounted timings remain pending a runnable mount.
