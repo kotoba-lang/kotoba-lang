@@ -72,14 +72,22 @@ def main():
     if before != expected.hexdigest():
         raise ValueError("corpus digest mismatch")
 
+    apple_double_files = 0
+
     def walk_stat():
+        nonlocal apple_double_files
         count = 0
+        sidecars = 0
         for folder, dirs, files in os.walk(root):
             if ".git" in dirs:
                 dirs.remove(".git")
             for name in files:
                 os.stat(os.path.join(folder, name))
-                count += 1
+                if name.startswith("._"):
+                    sidecars += 1
+                else:
+                    count += 1
+        apple_double_files = sidecars
         if count != len(paths):
             raise ValueError("wrong file count")
 
@@ -93,6 +101,8 @@ def main():
             return subprocess.check_output(["git", "-C", str(root), *arguments])
 
         git("init", "-q")
+        with (root / ".git/info/exclude").open("a") as excludes:
+            excludes.write("\n._*\n")
         git("add", ".")
         git("-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
             "commit", "-qm", "baseline")
@@ -110,7 +120,8 @@ def main():
         results["git_status_changed"] = measure(
             lambda: git("status", "--porcelain"), args.repeats
         )
-    print(json.dumps({"count": args.count, "corpus_sha256": before, "results": results},
+    print(json.dumps({"count": args.count, "corpus_sha256": before,
+                      "apple_double_files": apple_double_files, "results": results},
                      indent=2))
 
 
