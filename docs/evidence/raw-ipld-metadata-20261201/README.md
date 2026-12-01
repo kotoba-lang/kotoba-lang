@@ -52,3 +52,18 @@ The existing [Awai query plan](https://github.com/network-awai/network-awai-apex
 ## Next integration measurement
 
 Use a real read-only mount first, on the same 10,000 paths and warmed and cold runs separately. Verify exact stat attributes, readdir and random paths, then compare bulk metadata query and mounted Git/ripgrep with native APFS. A writable round adds rename across directories, open-handle rename/unlink, chmod, overwrite, fsync, concurrent readers and recovery after interruption. Measure mount startup, metadata index rebuild, p50/p95, returned records, verified bytes and write amplification separately. Add raw-media runs once a qualified block-device adapter and dedicated test medium exist.
+
+## Read-only virtual block-device comparison
+
+The same 64 MiB R1 image was attached as a whole virtual block device on macOS with hdiutil attach -readonly -nomount. The device record confirmed virtual media, 512-byte sectors and WritableMedia=false. A research adapter opened its channel read-only and refused writes, flushes and trims. The image SHA-256 before and after matched (46c39dd2c579d72f65e077abd1c394905484e69b7b7307ff08d5dad5db9769f1). The upstream R1 verifier and fixture were unchanged.
+
+Both readers ran in one JVM. Five warm pairs alternated file-first and virtual-device-first. Each sample verified the 10,000-file digest or the same 1,000-range digest. The operations exclude reopening, cache eviction and writes. Native site compilation was active on the host during this paired run.
+
+| Access path | Full scan with SHA-256 | 1,000 random 1 KiB ranges with SHA-256 |
+|---|---:|---:|
+| Ordinary image file | 18.74 ms | 8.49 ms |
+| Read-only virtual block device | 18.72 ms | 9.27 ms |
+
+These are medians of [paired samples](virtual-read.edn). The virtual device is backed by the same APFS file. This measures delivery through a block-device interface, with no dedicated physical-media or Kotoba native mount result.
+
+Run virtual_read.clj with the same JVM and pinned Awai sources as raw.clj. Before running, attach only the benchmark image as read-only, get the single device from hdiutil's attach plist and verify that diskutil reports virtual media and WritableMedia=false. Pass the image path, attached device and original sample index file. Check the image hash again and detach the task-owned attachment.
