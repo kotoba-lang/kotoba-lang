@@ -43,3 +43,23 @@ The Git Pack driver validates pack integrity with Git fsck and checks the SHA-25
 ## Open measurements
 
 Awai indexed packs, Linux guest EROFS and Btrfs with a guest POSIX control, and real development commands on a representative tree. Compare single-file filesystem calls and packed batch reads with their call and durability scopes explicit.
+
+## Awai Otehon Pack on native APFS
+
+Babashka 1.12.218, [awai-os source dde9d91](https://github.com/network-awai/awai-os/tree/dde9d91fce93501d9e157409e21038091a3ae2dd/nixos/otehon/storage), including its checked-in Awai codec. This hosted test uses the product Pack API, with a benchmark-defined mapping of 500 files to each logical Pack and 200 independent stores. Both full and random read outputs match the generated corpus, and the full corpus digest is identical to APFS. The timed read uses recovered handles and verifies touched leaf hashes on every request. See [raw observations](awai-otehon.json).
+
+| Operation | Median or single observation |
+|---|---:|
+| Create 200 bounded stores and put 200 Packs | 133.834 s |
+| Recover and verify 200 stores | 67.811 s |
+| Read and hash all 100,000 files, one range per Pack | 1.218 s |
+| Read and hash 1,000 random files, one range per file | 447 ms |
+| Publish and replace the 196 Packs affected by 1,000 edits | 199.086 s |
+
+The warm sequential read is about 5.7× faster than the native APFS POSIX loop. The random read is about 15.4× slower. The driver requests 1 KiB at a time, with full verification of the touched 64 KiB leaf or shorter final leaf. Batching in Pack order or caching verified leaves within a stable snapshot would change this workload. Those variants need their own measurements. For writing, this API replaced 100,352,000 payload bytes in 196 independent transactions. This is 98× the size of 1,000 logical 1 KiB files, before CAR and transaction overhead. The APFS sample used in-place overwrites, so the timing does not isolate commit cost. These data describe the current bounded hosted API and layout, with no native Kotoba, raw device, WNFS namespace, POSIX bridge or power-loss claim.
+
+To reproduce, pin the awai-os revision above, set the classpath to its storage `src`, `vendor/apex/src`, and `vendor/apex-car/src` directories, and run `bb --classpath "$classpath" awai_otehon.clj NEW_STORE 100000 5 SAMPLE_FILE`. Use one line per index from Python `random.Random(1008).sample(range(100000), 1000)`. The store argument must be a fresh task-owned directory.
+
+## macOS image filesystem semantics
+
+Both scratch volumes use 4 KiB allocation units on the same Mac, with the default case-insensitive APFS profile. In a 12-file smoke, exFAT had 13 AppleDouble entries for 12 files and one directory. APFS had zero. The driver includes them in the filesystem enumeration cost and excludes them from the Git input. The same macOS exFAT driver resolved a local symlink and performed replacement successfully, but returned mode 0700 for a requested mode 0600 and rounded the chosen mtime down by 3,456,789 ns. APFS returned mode 0600 and the exact mtime. Interoperability of the symlink or permissions on another OS is unmeasured. See [probe output](macos-features.json), the [Microsoft exFAT specification](https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification), and the [Apple File System Reference](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf).
