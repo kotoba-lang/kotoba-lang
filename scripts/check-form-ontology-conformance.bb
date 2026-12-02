@@ -255,11 +255,16 @@
                 premises (mapv fact->triple premise)
                 result
                 (reduce
-                 (fn [{:keys [known] :as acc} [i {:keys [rule-ref step-premise step-conclusion]}]]
-                   (let [ps (mapv premises step-premise)
+                 (fn [{:keys [known concls] :as acc} [i {:keys [rule-ref step-premise step-conclusion]}]]
+                   (let [dangling (remove #(or (integer? %) (and (vector? %) (= :step (first %)) (< (second %) i)))
+                                          step-premise)
+                         ps (mapv #(if (integer? %) (premises %) (get concls (second %))) step-premise)
                          concl (fact->triple (if (= :conclusion step-conclusion) conclusion step-conclusion))
                          rule (rule-by-id rule-ref)]
                      (cond
+                       (seq dangling)
+                       (reduced {:verdict :reject :reason :derivation/step-premise-not-established :step i
+                                 :refs (vec dangling)})
                        (not-every? known ps)
                        (reduced {:verdict :reject :reason :derivation/premise-mismatch :step i
                                  :missing (vec (remove known ps))})
@@ -267,11 +272,14 @@
                        (reduced {:verdict :reject :reason :derivation/rule-not-in-rule-set :step i :rule-ref rule-ref})
                        (not= concl (apply-rule rule ps))
                        (reduced {:verdict :reject :reason :derivation/step-conclusion-mismatch :step i})
-                       :else (update acc :known conj concl))))
-                 {:known facts}
+                       :else (-> acc (update :known conj concl) (update :concls conj concl)))))
+                 {:known facts :concls []}
                  (map-indexed vector step))]
             (cond
               (:verdict result) result
+              (not= (fact->triple conclusion) (peek (:concls result)))
+              {:verdict :reject :reason :derivation/conclusion-not-reached-by-steps
+               :steps (count step)}
               (not-every? (:known result) premises)
               {:verdict :reject :reason :derivation/premise-mismatch
                :missing (vec (remove (:known result) premises))}
@@ -299,11 +307,12 @@
                              :reviewer (get r "reviewer")})))})
 
 (defn entries
-  "Decoded root as entry sequences; `order` permutes them to model an
+  "Decoded root as entry sequences. `order` is {:pv perm :review perm}: one
+   permutation per collection, applied independently, to model an
    implementation that sees the same data in a different order."
   [root order]
-  {:pvs (order (vec (get root "programVersions")))
-   :reviews (order (vec (vals (get root "reviews"))))})
+  {:pvs (mapv (vec (get root "programVersions")) (:pv order))
+   :reviews (mapv (vec (vals (get root "reviews"))) (:review order))})
 
 (def query-impls
   {:reference
@@ -335,6 +344,14 @@
        (vec (for [[k pv] pvs :when (= k definition-cid)]
               (pv-row (assoc pv "dependsOnDefinitionCid" (distinct deps))
                       (filter #(= definition-cid (link-cid (get % "reviewScope"))) reviews))))))
+
+   :zip-reviews-by-position
+   ;; Pairs the i-th version with the i-th review. Correct only while both
+   ;; collections happen to be in matching order.
+   (fn [root order {:keys [definition-cid]}]
+     (let [{:keys [pvs reviews]} (entries root order)]
+       (vec (for [[i [k pv]] (map-indexed vector pvs) :when (= k definition-cid)]
+              (pv-row pv [(nth reviews i)])))))
 
    :first-match-by-display-name
    (fn [root order {:keys [definition-cid]}]
@@ -382,12 +399,20 @@
         (vec (cons (xs i) p)))))
 
 (defn orders
-  "Every permutation of programVersion entries combined with every permutation
-   of review entries (2 x 2 here)."
+  "Every permutation of programVersion entries crossed with every permutation
+   of review entries (2 x 2 here). Each collection gets its own permutation;
+   nothing is chosen by collection size."
   [root]
   (let [npv (count (get root "programVersions")) nr (count (get root "reviews"))]
-    (for [pp (permutations (vec (range npv))) rp (permutations (vec (range nr)))]
-      (fn [xs] (mapv xs (if (= (count xs) npv) pp rp))))))
+    (vec (for [pp (permutations (vec (range npv))) rp (permutations (vec (range nr)))]
+           {:pv pp :review rp}))))
+
+(defn observed-order
+  "The entry order an implementation actually receives under `order`: DefCID
+   keys and evidence CIDs, in sequence."
+  [root order]
+  (let [{:keys [pvs reviews]} (entries root order)]
+    [(mapv first pvs) (mapv #(link-cid (get % "evidenceCid")) reviews)]))
 
 ;; ------------------------------------------------------------ AC2 projection
 (defn project [root]
@@ -445,8 +470,7 @@
   (let [expect (get-in manifest [:verifier-expectations :ac3])
         names (into {} (map (juxt :name :cid) (:blocks store)))
         cases (filter #(= :ac3-derivation-reverification (:acceptance %)) (:cases manifest))
-        pos-entry (first (filter #(= :accept (:kind %)) cases))
-        pos (load-case (:file pos-entry))]
+        by-id (into {} (map (juxt :id #(load-case (:file %))) cases))]
     (report! (and (= (:data-root-cid expect) (names :ac3/data-root))
                   (= (:rule-set-cid expect) (names :ac3/rule-set)))
              "ac3: manifest verifier expectation = CIDs of the stored :ac3/data-root and :ac3/rule-set blocks"
@@ -457,6 +481,10 @@
                        (str "ac3 " id ": bound to the shared manifest expectation :ac3"))
             _ (report! (not-any? #(contains? c %) [:data-root-cid :rule-set-cid :expected-data-root-cid])
                        (str "ac3 " id ": case carries no verifier-side CID of its own"))
+            pos (by-id (:base c))
+            _ (when (= kind :reject)
+                (report! (= :accept (get-in pos [:expect :verdict]))
+                         (str "ac3 " id ": base " (:base c) " is a positive case")))
             proof (if (= kind :accept) (:proof c) (:proof (apply-mutation pos (:mutation c))))
             r (verify-derivation expect proof store)]
         (if (= kind :accept)
@@ -485,6 +513,15 @@
              "ac1: data-root-cid is the stored :ac1/data-root block, fetched and checked" (select-keys rootb [:error :size]))
     (report! (= #{"acme/main"} (set (map #(get % "displayName") (vals (get root "programVersions")))))
              "ac1: both versions in the root carry the same display name")
+    (let [os (orders root)
+          observed (mapv #(observed-order root %) os)
+          ident (observed-order root {:pv (vec (range 2)) :review (vec (range 2))})
+          rev-pv [(vec (reverse (first ident))) (second ident)]
+          rev-review [(first ident) (vec (reverse (second ident)))]]
+      (report! (= (count os) (count (set observed)) 4)
+               "ac1: the 4 order runs feed 4 distinct (version order, review order) inputs" observed)
+      (report! (and (some #{rev-pv} observed) (some #{rev-review} observed))
+               "ac1: the runs include versions-only reversed and reviews-only reversed"))
     (doseq [q (:queries c)]
       (let [d (get-in q [:where :definition-cid])]
         (report! (= (sealed d) (get-in q [:expect :depends-on-definition-cids]))
@@ -504,7 +541,7 @@
       (report! (= (names :ac1/data-root) (get-in (build-store rev-src) [:names :ac1/data-root]))
                "ac1: root CID is the same when the source lists versions and reviews in reverse order"))
     (let [dn (:display-name-control c)
-          rows ((query-impls :select-by-display-name) root identity (:where dn))]
+          rows ((query-impls :select-by-display-name) root (first (orders root)) (:where dn))]
       (report! (= (:expect-count dn) (count rows))
                (str "ac1 control: selecting by display name alone returns " (count rows) " versions")))
     (doseq [{:keys [impl query reason]} (:negative-controls c)]
@@ -521,20 +558,67 @@
                       :else (first verdicts))]
         (report! (and (not (:ok verdict)) (= reason (:reason verdict)))
                  (str "ac1 negative control " impl " on " query " -> " reason) verdict)))
-    (let [rs (map :reason (:negative-controls c))]
-      (report! (= (count rs) (count (set rs))) "ac1: negative controls fail for distinct reasons" (vec rs)))))
+    (let [rs (map :reason (remove #(= :query/order-dependent (:reason %)) (:negative-controls c)))]
+      (report! (= (count rs) (count (set rs)) 3)
+               "ac1: display-name selection, foreign evidence and foreign dependency controls fail for distinct reasons" (vec rs)))
+    (report! (= #{:first-match-by-display-name :zip-reviews-by-position}
+                (set (map :impl (filter #(= :query/order-dependent (:reason %)) (:negative-controls c)))))
+             "ac1: one version-order-dependent and one review-order-dependent control")))
+
+(def kotoba-valid-to "https://kotoba-lang.org/ns/kotoba#validTo")
+
+(defn verify-update
+  "AC2 update contract (lang/form-ontology.edn :projection :update-check).
+   Fetch and check both roots, rebuild both fact sets, and accept only if the
+   new root links the old one, the old fact set has no expected revocation,
+   the new fact set has it, no other version gains a validTo, and the update
+   changes nothing but that one row. First failure wins."
+  [store old-cid new-cid revocation]
+  (let [old (get-block store old-cid) new (get-block store new-cid)]
+    (cond
+      (:error old) {:verdict :reject :reason (:error old) :at :old-root}
+      (:error new) {:verdict :reject :reason (:error new) :at :new-root}
+      (not= old-cid (link-cid (get (:value new) "previousRoot")))
+      {:verdict :reject :reason :update/previous-root-mismatch}
+      :else
+      (let [f-old (project (:value old)) f-new (project (:value new))
+            valid-to (fn [fs] (set (filter #(= kotoba-valid-to (second %)) fs)))]
+        (cond
+          (contains? f-old revocation) {:verdict :reject :reason :update/revocation-in-old-root}
+          (some #(not= (first revocation) (first %)) (valid-to f-new))
+          {:verdict :reject :reason :update/revocation-on-other-version
+           :rows (vec (remove #(= (first revocation) (first %)) (valid-to f-new)))}
+          (not (contains? f-new revocation)) {:verdict :reject :reason :update/revocation-missing}
+          (not= #{revocation} (set (remove f-old f-new)))
+          {:verdict :reject :reason :update/unexpected-change :added (vec (remove f-old f-new))}
+          (seq (remove f-new f-old))
+          {:verdict :reject :reason :update/unexpected-change :removed (vec (remove f-new f-old))}
+          :else {:verdict :accept :old-facts (count f-old) :new-facts (count f-new)
+                 :added [revocation]})))))
 
 (defn check-ac2 [manifest store]
-  (let [entry (first (filter #(= :ac2-deterministic-rebuild (:acceptance %)) (:cases manifest)))
-        c (load-case (:file entry))
-        old (get-block store (:data-root-cid c))
-        new (get-block store (get-in c [:update :new-root-cid]))]
-    (report! (and (:value old) (:value new)) "ac2: old and new roots are stored blocks that fetch and check")
-    (report! (= (project (:value old)) (project (:value (get-block store (:data-root-cid c)))))
+  (let [cases (filter #(= :ac2-deterministic-rebuild (:acceptance %)) (:cases manifest))
+        pos (load-case (:file (first (filter #(= :accept (:kind %)) cases))))
+        old-cid (:data-root-cid pos)
+        names (into {} (map (juxt :name :cid) (:blocks store)))
+        revocation (get-in pos [:expect :revocation])
+        old (get-block store old-cid)]
+    (report! (= old-cid (names :ac1/data-root)) "ac2: old root is the stored :ac1/data-root block")
+    (report! (= (project (:value old)) (project (:value (get-block store old-cid))))
              "ac2: rebuilding from the same root gives the same fact set" (count (project (:value old))))
-    (report! (not= (project (:value old)) (project (:value new))) "ac2: the update root rebuilds to a different fact set")
-    (report! (= (:data-root-cid c) (link-cid (get (:value new) "previousRoot")))
-             "ac2: update root links the old root, which stays rebuildable")))
+    (report! (= revocation ["bafyreiarrzdga4uwvk6miw6rdndih4z56xgtd4qz25tb3gxld7toolyaiu" kotoba-valid-to "2026-11-30"])
+             "ac2: expected revocation row is fixed to [DefCID B, validTo, 2026-11-30]")
+    (doseq [{:keys [file kind expected-reason id]} cases]
+      (let [c (load-case file)
+            new-cid (get-in c [:update :new-root-cid])
+            r (verify-update store old-cid new-cid revocation)]
+        (report! (= old-cid (:data-root-cid c)) (str "ac2 " id ": same old root as the positive case"))
+        (if (= kind :accept)
+          (report! (= :accept (:verdict r)) (str "ac2 " id ": accept; rebuilt new facts add exactly the revocation row") r)
+          (report! (and (= :reject (:verdict r)) (= expected-reason (:reason r) (get-in c [:expect :reason])))
+                   (str "ac2 " id ": reject " expected-reason) r))))
+    (let [rs (map :expected-reason (filter #(= :reject (:kind %)) cases))]
+      (report! (= (count rs) (count (set rs))) "ac2: negatives fail for distinct reasons" (vec rs)))))
 
 (defn export! [out]
   (let [store (load-store)]

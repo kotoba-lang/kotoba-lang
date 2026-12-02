@@ -104,14 +104,24 @@ The verifier fetches both blocks by the **expected** CIDs, checks that the
 sha2-256 of the bytes gives the CID, decodes the DAG-CBOR and checks that it
 re-encodes to the same bytes. It then recomputes the derivation. Every premise
 must be a fetched fact or the conclusion of an earlier step. Every `ruleRef`
-must be an `id` in the fetched rule set. Each step must re-apply. Independent
-saturation of the fetched facts under the fetched rules must contain the
-conclusion. The checks run in the fixed order of
+must be an `id` in the fetched rule set. Each step must re-apply. A step cites
+an earlier step's conclusion as `[:step i]`, and `i` must be smaller than its
+own index.
+
+**The submitted steps must reach the conclusion.** There must be at least one
+step, and the last submitted step must conclude the Derivation's conclusion
+(`:derivation :steps-reach-conclusion`). Independent saturation of the fetched
+facts under the fetched rules must also contain the conclusion. It is a second
+check, never a substitute: a proof whose steps do not reach the conclusion is
+rejected even when the conclusion is derivable. The checks run in the fixed order of
 `:derivation :rejection-order` and stop at the first failure, so each
 rejection has one reason.
 
-The AC3 negatives are the positive proof with exactly one prover-side field
-changed (`:mutation`). The verifier side stays the same, and each change is
+There are two AC3 positives. `positive/type_inheritance_derivation.edn` has one
+step (x type Artifact). `positive/type_inheritance_two_step.edn` reaches x type
+Resource through x type Artifact. The AC3 negatives are a positive proof with
+exactly one prover-side field changed (`:mutation`, with `:base` naming the
+positive). The verifier side stays the same, and each change is
 rejected with its own reason:
 
 | Case | Changed field | Reason |
@@ -121,6 +131,8 @@ rejected with its own reason:
 | `negative/swapped_premise.edn` | premise 1 → `ProgramVersion subClassOf Document` | `:derivation/premise-mismatch` |
 | `negative/unknown_proof_format.edn` | `proofFormatVersion` → `kotoba/derivation/v2` | `:derivation/unknown-proof-format` |
 | `negative/rule_outside_rule_set.edn` | step 0 `ruleRef` → `type-inheritance/v2` | `:derivation/rule-not-in-rule-set` |
+| `negative/empty_steps.edn` | one-step positive, `step` → `[]` (conclusion still derivable) | `:derivation/conclusion-not-reached-by-steps` |
+| `negative/missing_middle_step.edn` | two-step positive, step 0 removed; the remaining step cites `[:step 0]`, itself | `:derivation/step-premise-not-established` |
 
 ### Block store and how the CIDs were made
 
@@ -129,10 +141,10 @@ bytes are strict DAG-CBOR: map keys sorted by encoded length, then bytewise;
 minimal integer heads; links as tag 42. The hash is sha2-256 and the CID is
 CIDv1 in lowercase base32. `bb scripts/check-form-ontology-conformance.bb gen`
 encodes `blocks-source.edn` and writes `blocks.edn`, and `check` regenerates it
-and requires byte equality. On 2026-12-01 Kubo 0.41.0 cross-checked all 8 blocks
+and requires byte equality. On 2026-12-02 Kubo 0.41.0 cross-checked all 11 blocks
 independently by two routes: `ipfs block put` on the raw bytes, and
 `ipfs dag put` re-encoding the dag-json view. Both gave the same CID for every
-block (`lang/form-ontology-conformance/evidence-20261201.edn`). Definition CIDs are
+block (`lang/form-ontology-conformance/evidence-20261201.edn`, `:revision-20261202`). Definition CIDs are
 frozen payload-v2 vectors from `lang/code-identity-vectors.edn`. They are cited,
 not fetched.
 
@@ -165,18 +177,36 @@ spec does not claim that binding yet.
   DefCID B is the `:pure-const` vector and has none. Each has its own review
   evidence block, with a different CID, path and scope. A query by each DefCID
   returns only that version's dependencies and the reviews scoped to it. The
-  result is the same under every entry order. The root keys versions by
+  result is the same under every entry order. Version entries and review
+  entries are permuted independently, which gives 4 runs. The checker confirms
+  the 4 runs feed 4 distinct inputs, including versions-only reversed and
+  reviews-only reversed. The root keys versions by
   DefCID and reviews by evidence CID, so its CID does not depend on the order
   in the source. Each evidence path resolves inside its evidence block to a
-  statement scoped to that DefCID. Four deliberately wrong queries each fail
-  for their own reason:
+  statement scoped to that DefCID. Five deliberately wrong queries are caught.
   - selecting by display name alone returns 2 rows: `:query/ambiguous-selection`
   - joining reviews by display name: `:query/foreign-review-evidence`
   - joining dependencies by display name: `:query/foreign-dependency`
-  - taking the first display-name match: `:query/order-dependent`
-- **AC2 deterministic rebuild**: `positive/deterministic_rebuild.edn`.
+  - taking the first display-name match (depends on version order): `:query/order-dependent`
+  - pairing the i-th version with the i-th review (depends on review order
+    relative to version order, so only independent permutations expose it):
+    `:query/order-dependent`
+- **AC2 deterministic rebuild and revocation**: `positive/deterministic_rebuild.edn`.
+  Rebuilding the same root gives the same fact set. The update root
+  `:ac2/update-root` is accepted through `:projection :update-check`. The
+  expected revocation row is pinned to `[DefCID B, kotoba:validTo, 2026-11-30]`.
+  The rebuilt new facts must contain it. The old facts must not contain it, no
+  other DefCID may gain a `validTo`, and the update may change nothing else. A
+  fact set that merely differs is not a revocation. Three stored update roots,
+  each linking the old root, are rejected:
+  - B only renamed: `:update/revocation-missing` (`negative/update_rename_only.edn`)
+  - the `validTo` lands on A: `:update/revocation-on-other-version`
+    (`negative/update_revokes_other_version.edn`)
+  - B revoked and renamed: `:update/unexpected-change`
+    (`negative/update_revoke_and_rename.edn`)
 - **AC3 derivation re-verification**: `positive/type_inheritance_derivation.edn`
-  plus the five negatives in the table above, all bound to
+  and `positive/type_inheritance_two_step.edn`, plus the seven negatives in the
+  table above, all bound to
   `:verifier-expectations :ac3`.
 - **AC4 layer/guarantee record**: `lang/form-ontology.edn`
   `:verification-layers` and `:boundary`, and this note.
