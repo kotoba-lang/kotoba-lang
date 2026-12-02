@@ -41,7 +41,7 @@ Human-readable specifications and the [conformance vector requirements](../lang/
 
 ### 2. Zero Binary / CID Fork Invariant
 
-Unifying specification ownership under `Kotoba FS` and `Kotoba Disk Format` MUST NOT fork any existing wire identifier, on-disk magic byte sequence, schema string, or cryptographic domain-separation string. Existing identifiers remain verbatim byte-for-byte. Legacy `AWVZ003` identifies the Zstd-3 overlay; Portable-USB v3’s outer format stays with PF1.
+Unifying specification ownership under `Kotoba FS` and `Kotoba Disk Format` MUST NOT fork any existing wire identifier, on-disk magic byte sequence, schema string, or cryptographic domain-separation string. Existing identifiers remain verbatim byte-for-byte. Legacy `AWVZ003\n` identifies the Zstd-3 overlay; Portable-USB v3’s outer format stays with PF1.
 
 - Logical file format tag: `"awai.logical-file"` (`version: 1`).
 - WNFS owner-root custody schema: `"awai.wnfs.owner-root.v1"`.
@@ -83,7 +83,7 @@ Shared implementation code for Kotoba FS, WNFS compatibility, and Kotoba Disk Fo
 Per [`ADR-post-quantum-cryptography-boundaries.md`](ADR-post-quantum-cryptography-boundaries.md) and [`../../security/cryptographic-boundaries.edn`](../../security/cryptographic-boundaries.edn):
 
 - **External compatibility exception**: The WNFS 0.3.0 RSA-2048 `NameAccumulator` is classified as `:external` (`pq-required false`) strictly for byte-level wire interoperability with `wnfs 0.3.0`. No client holds private RSA factors.
-- **Kotoba-managed outer boundaries**: All Kotoba-managed confidentiality envelopes wrapping owner roots, Portable-USB keyslots, and sealed storage require hybrid post-quantum suites (`:x25519+ml-kem-768+aes-256-gcm`), and Kotoba-managed signatures/approvals/manifests require `:ed25519+ml-dsa-65`, with classical-only downgrade rejected fail-closed.
+- **Kotoba-managed outer boundaries**: Kotoba-managed outer owner-root and sealed-storage custody, including E2EE custody and device transfer, requires the hybrid confidentiality suite `:x25519+ml-kem-768+aes-256-gcm`. Kotoba-managed signatures, approvals and manifests require `:ed25519+ml-dsa-65`. Reject downgrade at those managed boundaries. Portable-USB media keyslots use the distinct R0/PF1 wrap contract.
 - **Non-inheritance of weak legacy sector encryption**: Legacy weak kernel sector ciphers (fixed/predictable IVs, unauthenticated ECB/CBC/XTS-without-integrity, or non-AEAD sector schemes) are explicitly rejected and MUST NOT be inherited by Kotoba Disk Format R3 or Portable-USB v3.
 
 ### 7. Normative vs Draft Status Boundary

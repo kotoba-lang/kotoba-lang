@@ -63,7 +63,7 @@ All WNFS internal key and segment derivations use BLAKE3 `derive_key(context, ke
 
 - `modulus`: 256-byte big-endian unsigned integer; MUST satisfy `MSB >= 128` (exact 2048-bit modulus) and odd (`LSB & 1 == 1`).
 - `generator` (`u`): 256-byte big-endian unsigned integer; MUST satisfy `1 < u < modulus` and `gcd(u, modulus) == 1`.
-- `hash-prime(segment)`: hashes `segment || u32_le(counter)` for `counter in 0..=65535`, forces odd (`| 1`), runs 64 primality rounds, and emits a 32-byte big-endian prime; failure after `65535` attempts rejects (`:wnfs/hash-prime-exhausted`).
+- **Hash-to-prime**: Use BLAKE3 derive-key with the context for the calling operation. Append a `u32_le` counter starting at zero to the input. Interpret the XOF output as a big-endian integer and set its low bit before primality testing. Name segments use 32 XOF bytes and the caller’s domain context. The PoKE* challenge `l` uses 16 XOF bytes and `L_HASH_DSI`. Both Rust backends pass 20 to their probable-prime test. Conformance vectors cover both uses and the PoKE* proof counter. [Pinned derivation](https://github.com/wnfs-wg/rs-wnfs/blob/80d542827f742274aed2d7103c3385a104b299f6/wnfs-nameaccumulator/src/fns.rs#L50-L74) · [Pinned call sites](https://github.com/wnfs-wg/rs-wnfs/blob/80d542827f742274aed2d7103c3385a104b299f6/wnfs-nameaccumulator/src/name.rs#L248-L249) · [Pinned primality backends](https://github.com/wnfs-wg/rs-wnfs/blob/80d542827f742274aed2d7103c3385a104b299f6/wnfs-nameaccumulator/src/traits.rs#L162-L164)
 - **No client private RSA factors**: Clients never generate or retain private factors `(p, q)`; accumulator setup uses public parameters only.
 - **Threat-model boundary**: Knowledge of a parent accumulator and candidate child name segments permits testing candidate membership against observed forest labels; confidentiality of directory structure therefore depends on unguessable high-entropy `inumber`/name segments, not accumulator secrecy alone.
 
@@ -103,6 +103,7 @@ Aligned with [`../adr/ADR-post-quantum-cryptography-boundaries.md`](../adr/ADR-p
 2. **Kotoba-managed outer custody**:
    - Confidentiality of owner roots and sealed custody envelopes: `:x25519+ml-kem-768+aes-256-gcm` (hybrid PQ; classical downgrade rejected).
    - Signatures on OOB handshakes, approvals, `set-closure` lists, and manifests: `:ed25519+ml-dsa-65` (hybrid PQ; classical downgrade rejected).
+   - The outer custody policy covers managed E2EE custody and device transfer. The [Portable-USB media keyslot](kotoba-disk-format.md#74-portable-usb-v3--non-inheritance-of-weak-legacy-sector-ciphers) wrap stays under R0/PF1.
 3. **Five mandatory crypto-agility hooks**:
    - Authenticated suite IDs inside every outer envelope header (downgrade rejected fail-closed).
    - Variable-length KEM ciphertext slots in keyslot wrap formats (no fixed 32-byte DH slot assumption).

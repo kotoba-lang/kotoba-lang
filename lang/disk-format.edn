@@ -1,11 +1,11 @@
 ;; KOTOBA-993 Canonical Specification: Kotoba Disk Format (v1 proposed).
 ;;
 ;; Machine-readable authority for Otehon hosted-file v1, Raw-v1 (TEST unencrypted),
-;; Raw R2 (draft1 CoW B+tree + dual WAL ring defense + Candidate B+D requestId/bind),
+;; Raw R2 (draft1 CoW B+tree and dual WAL ring defense), provisional R2-2 request binding,
 ;; Local-Meta v2 (draft), Portable-USB v3 (draft), and gated Raw Encryption R3.
 ;;
 ;; Design/specification authority only; claims no runtime qualification.
-;; Zero binary/CID fork invariant: all magics, prefixes, and endianness rules are frozen.
+;; Preserve upstream wire identifiers by profile. Draft wire decisions remain provisional.
 
 {:kotoba.lang.disk-format/version 1
  :kotoba.lang.disk-format/status :proposed
@@ -53,7 +53,8 @@
    :class "test-plain"
    :reserved-product-class "product-sealed"
    :encrypted false
-   :test-case-count 202
+   :upstream-corpus {:revision "f6a1387070bb461bed7832c9132bd91df011071e"
+                     :test-case-count 233}
    :independent-rule-count 49
    :forward-compat-to-r2 false}}
 
@@ -66,7 +67,7 @@
    :node-bytes 4096
    :tree-kind :cow-bplus-tree
    :dual-used-eq-w-defense true
-   :wal-reqs-bind-candidate :b-plus-d
+   :wal-request-fields :absent-in-current-bytes
    :freeze-gate :pending-df1-and-r3-exit}
   :local-meta-v2
   {:status :draft
@@ -79,20 +80,47 @@
    :profile-discriminator "portable-usb"
    :keyslot-aad-encoding :restricted-canonical-dag-cbor-mandatory
    :oob-possession-proof-required true
-   :outer-layout-and-data-nonce :open-pf1}
+   :media-keyslot-policy
+   {:required {:recovery-key-bits 256}
+    :optional #{:argon2id-passphrase :passkey}
+    :wrap-gate :r0-pf1}
+   :keyslot-aad
+   {:exclude [:wrapped-key :tag]
+    :bind ["format" "profile" "v" "lineageId" "slot" "kdf" "wrap" "minWriterVersion"]
+    :slot-identity [:index :kind]
+    :kdf-fields ["alg" "m" "t" "p" "salt"]
+    :wrap-fields ["alg" "nonce"]
+    :key-epoch-wrap-bind [:lineage :epoch :format-version]
+    :reject #{:raw-profile :version-downgrade :kdf-downgrade :authentication-failure}
+    :canonical-bytes-gate :r0
+    :corpus-platforms #{:macos :windows :linux}}
+   :open-order
+   [{:when :unknown-or-unreadable-outer-version :outcome :stopped}
+    {:when :authenticated-region-unreadable-or-invalid :outcome :stopped}
+    {:when :authenticated-min-writer-newer :outcome :read-only :writes 0}
+    {:when :otherwise :outcome :normal-open}]
+   :sidecar {:authority :hint-only :fields-gate :df1}
+   :pending
+   {:r0 #{:media-crypto :read-only-torn-slot-recovery}
+    :pf1 #{:outer-format-string :outer-layout :data-encryption-unit :data-key-input
+           :data-nonce :data-aad :volume-count :wal-b-plus-d-adoption :lease-placement
+           :media-closure-encoding :media-closure-limits}}
+   :implementation-gate :pf2-after-r3-implementation
+   :freeze-gate :after-r3-exit}
   :raw-r3-crypto
   {:status :blocked-gated
    :class "product-sealed"
    :gate-sequence [:r0-lock :external-crypto-review :r3-impl :r3-exit :r2-freeze]
+   :external-review-scope #{:r0-locked-specification :negative-crypto-corpus :portable-usb-pf1}
    :legacy-g3-weak-sector-cipher :explicitly-forbidden}}
 
  :immutable-wire-identifiers
  {:magics {:label "AWAIDSKL"
-           :container "AWAIDSKC"
-           :object "AWAIDSKO"
+           :checkpoint-slot "AWAIDSKC"
+           :orphan-record "AWAIDSKO"
            :wal-frame "AWWL"
            :r2-node "AWAIDSKN"
-           :legacy-zstd3-overlay "AWVZ003"
+           :legacy-zstd3-overlay "AWVZ003\n"
            :local-meta-v2 "AWAI-DISK"}
   :aiueos-distinct-formats ["AIUEENC1" "AIUEFS1"]
   :endianness {:default :little-endian
@@ -100,12 +128,9 @@
   :envelope-layout {:header-bytes 16 :trailer-sha256-bytes 32}
   :wal-frame-layout {:header-bytes 58 :max-payload-bytes 16384 :trailer-sha256-bytes 32}
   :r2-node-layout {:header-bytes 96 :body-bytes 3968 :tail-bytes 32 :total-bytes 4096}
-  :placement-digest {:prefix-byte 2 :hash :sha2-256}
-  :commit-request-bind
-  {:domain-prefix "awai/v1/commit-request-bind\u0000"
-   :length-encoding :u32-be
-   :formula "SHA-256(\"awai/v1/commit-request-bind\\0\" || u32_be(len(clientId)) || clientId || u32_be(len(requestId)) || requestId)"
-   :output-bytes 32}}
+  :placement-digest
+  {:prefix-byte 2 :hash :sha2-256
+   :raw-v1-source "https://github.com/network-awai/network-awai-apex/blob/f6a1387070bb461bed7832c9132bd91df011071e/oracle/awai-disk-format/raw-v1/SPEC.md#L589-L610"}}
 
  :cbor-subset
  {:profile :disk-envelope
@@ -148,34 +173,63 @@
    :exact-full-outcome :ring-full
    :exact-full-is-stop-error false
    :exact-full-backward-search false
-   :exact-full-dropped-tail-min 1
+   :exact-full-incomplete-tail
+   {:count :accepted-frames-in-incomplete-group :discard-when-positive true
+    :orphan-reason :ring-full}
    :overrun-condition "used + span > W (digest match)"
    :overrun-outcome :ring-overrun
    :overrun-is-stop-error true}
   :additional-recovery
-  {:unit-boundary-outcomes #{:wal-gap :later}
+  {:scan-different-later-group :wal-gap
+   :later-evidence :count-valid-successor-frames-of-expected-next-group
    :counter-max 9007199254740991
-   :counter-exhausted-refusal :counter-exhausted
-   :label-a-invalid-fallback :tail-4096-bytes
+   :reader-accepts-counter-max true
+   :writer-increment-overflow-refusal :counter-exhausted
+   :one-valid-label {:normal-open :label-damaged
+                     :diagnostic-modes #{:ro-degraded :fsck}
+                     :diagnostics-report :label-damaged
+                     :if-a-invalid :read-b-at-last-4096-byte-unit
+                     :stop-diagnostics-on #{:size-mismatch :partition-mismatch}}
    :multi-slot-stop-priority :ascending-slot-index}}
 
  :wal-request-id
  {:status :draft
-  :enters-profile :raw-r2-draft
-  :excluded-from-profile :raw-v1-test
+  :adoption-stage :r2-2
+  :wire-frozen false
+  :excluded-from-profiles #{:raw-v1-test :raw-r2-draft-current-bytes}
+  :current-r2-complete-group-frame-field-counts {:batch 7 :extent-seal 12}
+  :fixture-scope :separate-versioned-r2-2
   :min-bytes 16
   :max-bytes 32
   :source :host-client-csprng
-  :recorded-request-value :preserve
   :raw-rid-field :open
-  :hosted-v2-v3-adoption :open
+  :hosted-adoption {:v2 :open-df1 :v3 :open-pf1}
+  :host-intake-retention :open
   :reuse-across-restart :forbidden
-  :missing-field-outcome #{:unknown :commit-unknown}
+  :missing-field-without-host-result :unknown
+  :unknown-detail :commit-unknown
   :zero-fill-or-guess :forbidden
   :synthesize-failed-from-wal :forbidden
-  :candidate-b {:last-frame-reqs-required true :empty-spelling []}
-  :candidate-d {:bind-bytes 32 :duplicate-in-chain-refusal :bad-op}
-  :reconciliation-order [:stage-1 :stage-1-prime :stage-2 :stage-3 :stage-4 :stage-5]}
+  :candidate-b {:scope :last-frame-of-complete-wal-group
+                :frame-kinds #{:batch :extent-seal}
+                :reqs-required true :empty-spelling []}
+  :candidate-d {:input [:authenticated-client-id :request-id]
+                :compare :complete-groups-in-readable-chain
+                :duplicate-in-chain-refusal :bad-op}
+  :commit-request-bind
+  {:domain-prefix "awai/v1/commit-request-bind\u0000"
+   :length-encoding :u32-be
+   :formula "SHA-256(\"awai/v1/commit-request-bind\\0\" || u32_be(len(clientId)) || clientId || u32_be(len(requestId)) || requestId)"
+   :output-bytes 32}
+  :reconciliation-order
+  [{:when :valid-persisted-host-result :return :host-result}
+   {:when :known-host-expiry-or-eviction :return :unknown :consult-wal false}
+   {:when :frame-version-lacks-request-field :return :unknown}
+   {:when :matching-complete-group
+    :requires-one-of #{:matching-intake-record :never-recorded-distinguishable-from-expired}
+    :return :committed}
+   {:when :missing-or-dropped-tail-evidence :return :unknown}]
+  :failed-requires :persisted-host-refusal-before-wal-write}
 
  :session-and-key-hierarchy
  {:session-id-bytes 16
@@ -191,9 +245,8 @@
 
  :lease-and-closure
  {:lease-digest :b-prime
-  :closure-dir "closure/"
-  :closure-entry-bytes 36
-  :closure-order :sorted-unique-cids
+  :reference-closure {:dir "closure/" :entry-bytes 36 :order :sorted-unique-cids}
+  :portable-media-encoding-and-bounds :open-pf1
   :evict-referenced-or-dirty-blocks :forbidden}
 
  :safe-eject-and-cas
@@ -212,7 +265,7 @@
   :ring-full :ring-full
   :ring-overrun :ring-overrun
   :wal-gap :wal-gap
-  :later :later
+  :label-damaged :label-damaged
   :counter-exhausted :counter-exhausted
   :copy-mismatch :copy-mismatch
   :conflict :conflict
@@ -258,8 +311,8 @@
  :acceptance-criteria
  {:DISK1 {:summary "Normative profiles (otehon-v1, raw-v1-test) and provisional profiles (r2-draft1, local-meta-v2, portable-usb-v3, raw-r3) are explicitly separated."
           :spec-key-paths [[:normative-profiles :otehon-v1] [:normative-profiles :raw-v1-test] [:provisional-profiles :raw-r2-draft]]}
-  :DISK2 {:summary "All on-disk magics, frame sizes, placement digest 0x02, and u32_be commit-request-bind are frozen verbatim."
-          :spec-key-paths [[:immutable-wire-identifiers :magics] [:immutable-wire-identifiers :commit-request-bind]]}
+  :DISK2 {:summary "Preserve the applicable profile magics, frame sizes and placement digest prefix. R2-2 request binding remains provisional."
+          :spec-key-paths [[:immutable-wire-identifiers :magics] [:immutable-wire-identifiers :placement-digest] [:wal-request-id :commit-request-bind]]}
   :DISK3 {:summary "Restricted DAG-CBOR envelope profile rejects tag 42, any CBOR tag, negative ints, floats, and depth 65 as :non-canonical."
           :spec-key-paths [[:cbor-subset :reject-tag-42] [:cbor-subset :max-depth] [:cbor-subset :depth-65-refusal]]}
   :DISK4 {:summary "D1 forbids sharing container bytes or conformance corpora between hosted-file and raw containers."
@@ -267,10 +320,10 @@
   :DISK5 {:summary "R2 draft dual used==W defense anchors writer to oldest valid slot (used+span<=W-4096) and reader to chosen slot (ring-full vs ring-overrun)."
           :spec-key-paths [[:r2-ring-dual-defense :writer] [:r2-ring-dual-defense :reader]]}
   :DISK6 {:summary "WAL requestId (16..32B CSPRNG) and Candidate B+D reqs/bind reject missing-field synthesis and duplicate bind."
-          :spec-key-paths [[:wal-request-id :missing-field-outcome] [:wal-request-id :candidate-b] [:wal-request-id :candidate-d]]}
+          :spec-key-paths [[:wal-request-id :missing-field-without-host-result] [:wal-request-id :reconciliation-order] [:wal-request-id :candidate-b] [:wal-request-id :candidate-d]]}
   :DISK7 {:summary "Dual 16B session IDs, R2 diagnostic node tail, U8 replay floor, and zero-write ro/fsck prevent silent corruption or replay."
           :spec-key-paths [[:session-and-key-hierarchy :distinct-session-ids] [:session-and-key-hierarchy :r2-node-tail] [:session-and-key-hierarchy :zero-write-modes]]}
   :DISK8 {:summary "Lease/closure pin sets, 3-stage safe eject, CAS manifest-stale, and no-space floor preserve durability invariants."
-          :spec-key-paths [[:lease-and-closure :closure-entry-bytes] [:safe-eject-and-cas :safe-eject-stages] [:safe-eject-and-cas :stale-cas-refusal]]}
+          :spec-key-paths [[:lease-and-closure :reference-closure :entry-bytes] [:lease-and-closure :portable-media-encoding-and-bounds] [:safe-eject-and-cas :safe-eject-stages] [:safe-eject-and-cas :stale-cas-refusal]]}
   :DISK9 {:summary "Portable-USB v3 requires canonical DAG-CBOR keyslot AAD and OOB proof; legacy weak G3 sector encryption is explicitly rejected."
-          :spec-key-paths [[:provisional-profiles :portable-usb-v3 :keyslot-aad-encoding] [:provisional-profiles :raw-r3-crypto :legacy-g3-weak-sector-cipher]]}}}
+          :spec-key-paths [[:provisional-profiles :portable-usb-v3 :keyslot-aad] [:provisional-profiles :portable-usb-v3 :open-order] [:provisional-profiles :raw-r3-crypto :legacy-g3-weak-sector-cipher]]}}}
