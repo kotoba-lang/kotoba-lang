@@ -62,7 +62,7 @@ Every serialized structure MUST declare or unambiguously map to one of four prof
 ### Encoding Isolation Rules
 
 1. **Full DAG-CBOR vs Restricted Disk-Envelope DAG-CBOR**: Full IPLD DAG-CBOR admits tag 42 CID links. Restricted Disk-Envelope DAG-CBOR admits only unsigned integers `0..2^53-1`, UTF-8 text strings, byte strings, arrays, text-keyed maps, `null`, and booleans, with maximum nesting depth `64` (root = `0`, depth `65` rejected as `:non-canonical`), re-encode byte equality, and rejection of tag 42, all other CBOR tags, negative integers, and floats.
-2. **Endianness Rule**: All fixed binary Disk Format structures are little-endian (`LE`), with one explicit, frozen exception: `commit-request-bind` hashes `u32_be(len(clientId)) || clientId || u32_be(len(requestId)) || requestId`.
+2. **Endianness Rule**: Fixed binary Disk Format structures use little-endian integers. The proposed R2-2 `commit-request-bind` uses two big-endian length prefixes in its digest input.
 3. **Otehon Hosted-File JSON v1**: Otehon v1 metadata uses canonical UTF-8 JSON bound by SHA-256 alongside indexless CARv2 (`data-offset=51`, `index-offset=0`).
 
 ## 3. Core Cross-Layer Invariants (D1, D2, D3)
@@ -107,7 +107,7 @@ Implementers targeting selfhosted Amu native binaries and AIUEOS MUST design cod
 ## 7. Open Upstream Gates
 
 - **Raw encryption R3 freeze**: The sequence is R0 lock → external crypto review → R3 implementation → verification of review findings at R3 exit → R2 freeze. The external review covers the R0 locked specification, negative cryptographic fixtures and Portable-USB PF1. PF2 implementation follows R3 implementation. Portable-USB v3 freezes after R3 exit.
-- **Provisional profile finalization**: `r2-draft1` (`DF1`), Local-Meta v2 JSON vs DAG-CBOR (`R0b`), and Portable-USB v3 outer layout / data nonce (`PF1`) remain `:draft` until finalized in follow-up slices.
+- **Provisional profile finalization**: Raw R2 freezes after R3 exit, and the R2-2 request binding has a provisional field layout. DF1 governs hosted v2 record bytes and WAL adoption, including the remaining Local-Meta v2 encoding decision (`R0b`). PF1 governs Portable-USB v3 format decisions.
 - **Native host capability gaps**: macOS `:entropy/draw`, Wire 35 `pwrite`/`ftruncate`/`fdatasync`, Wire 34 `getdents64`, and AIUEOS `:block/read`/`:block/write` remain explicit capability prerequisites tracked outside this specification PR.
 
 ## 8. Conformance Vector Boundaries
@@ -119,6 +119,6 @@ Each fixture must identify its profile and version, the pinned source revision, 
 | Logical FS (KOTOBA-994) | Empty file and fixed-size chunk boundaries, canonical DAG-CBOR and tag 42, leaf and manifest CID parity, CAR transport round trips, and confinement refusals. Repack identical input blocks and assert preserved logical bytes and CIDs. |
 | WNFS interoperability (KOTOBA-994/996) | Pinned Rust and WNFS-cljc source parity for private forest reads and writes, SHA-256 and BLAKE3 read verification, eager and streaming-lazy load parity (including the 1–4 GiB gate), and negative root, authentication and index cases. |
 | Hosted disk (KOTOBA-995) | Otehon v1 metadata and indexless pack, independent from all raw-frame fixtures. Assert byte equality and malformed-envelope refusal. |
-| Raw/USB disk (KOTOBA-995/996) | R0 golden bytes, R1 image-backed crash and recovery, versioned R2 ring and separate future R2-2 request-binding vectors. Keep the Portable-USB v3 AAD corpus separate from raw fixtures. Cover ring-full and overrun boundaries, missing request identity, byte equality of AAD across macOS/Windows/Linux, tampering and downgrade rejection. |
+| Raw/USB disk (KOTOBA-995/996) | R0 golden bytes, R1 image-backed crash and recovery, versioned R2 ring and separate future R2-2 request-binding vectors. Keep the Portable-USB v3 AAD corpus separate from raw fixtures. Cover ring-full and overrun boundaries, missing request identity, byte equality of AAD across macOS/Windows/Linux, tampering and downgrade rejection, including sidecar MAC failure and writer-floor downgrade. |
 
 [Research and E1–E4](../disk-format-filesystem-research-20261201.md) document hosted measurements and prototypes. Executable corpora, native acceptance, physical media testing and the R3 crypto review belong to their respective follow-up gates.
