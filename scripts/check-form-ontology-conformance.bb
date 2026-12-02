@@ -502,6 +502,49 @@
     (let [reasons (map :expected-reason (filter #(= :reject (:kind %)) cases))]
       (report! (= (count reasons) (count (set reasons))) "ac3: every negative has a distinct rejection reason" (vec reasons)))))
 
+(defn check-definition-identity [verified-defcid form-cid candidate]
+  (cond
+    (and form-cid (= form-cid (:definition-cid candidate)))
+    {:verdict :reject :reason :identity/form-cid-as-defcid}
+    (and verified-defcid (= verified-defcid (:definition-cid candidate)))
+    {:verdict :accept}
+    :else
+    {:verdict :reject :reason :identity/unverified-definition-cid}))
+
+(defn check-identity-boundary [manifest vectors]
+  (let [entries (filter #(= :boundary-check (:acceptance %)) (:cases manifest))
+        {:keys [id kind type file expected-reason]} (first entries)
+        fixture (when file
+                  (with-open [reader (java.io.PushbackReader. (io/reader (path file)))]
+                    (let [value (edn/read {:eof ::eof} reader)]
+                      (when-not (= ::eof (edn/read {:eof ::eof} reader))
+                        (throw (ex-info "Trailing EDN in identity-boundary fixture" {:file file})))
+                      value)))
+        {:keys [source-form candidate expect]} fixture
+        form-cid (when (integer? source-form) (cid-of (encode source-form)))
+        {:keys [definition-cid canonical-hex]} (some #(when (= :pure-const (:id %)) %) (:vectors vectors))
+        verified-defcid (when (and (= 2 (:payload-version vectors))
+                                   canonical-hex
+                                   (= definition-cid (cid-of (unhex canonical-hex))))
+                          definition-cid)]
+    (report! (and (= 1 (count entries))
+                  (= :negative-form-cid-as-defcid id (:kotoba.lang.form-ontology.case/id fixture))
+                  (= :reject kind (:kotoba.lang.form-ontology.case/kind fixture) (:verdict expect))
+                  (= :identity-boundary type)
+                  (= :boundary-check (:kotoba.lang.form-ontology.case/acceptance fixture))
+                  (= :identity/form-cid-as-defcid expected-reason (:expected-reason fixture) (:reason expect))
+                  form-cid
+                  (= form-cid (:data-root-cid fixture) (:source-block-cid candidate) (:definition-cid candidate))
+                  (= :pure-form (:source-kind candidate)))
+             "identity boundary: manifest fixture binds the candidate to the computed Form block CID")
+    (let [result (check-definition-identity verified-defcid form-cid candidate)]
+      (report! (= {:verdict :reject :reason :identity/form-cid-as-defcid} result)
+               "identity boundary: Form block CID rejected as a definition CID" result))
+    (let [result (check-definition-identity verified-defcid form-cid
+                                            (assoc candidate :definition-cid definition-cid))]
+      (report! (and verified-defcid (= {:verdict :accept} result))
+               "identity boundary: verified payload-v2 DefCID accepted with the same source CID" result))))
+
 (defn check-ac1 [manifest store vectors]
   (let [entry (first (filter #(= :ac1-program-version-review-query (:acceptance %)) (:cases manifest)))
         c (load-case (:file entry))
@@ -652,6 +695,7 @@
               (check-ac1 manifest store vectors)
               (check-ac2 manifest store)
               (check-ac3 manifest store)
+              (check-identity-boundary manifest vectors)
               (println)
               (if (seq @failures)
                 (do (println (count @failures) "FAILED") (System/exit 1))
