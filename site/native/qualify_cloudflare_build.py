@@ -24,7 +24,10 @@ HARD_CEILING_SECONDS = 1200.0
 DEFAULT_STAGE_BUDGETS = {
     'fetch': 60.0,
     'closure_compilation': 300.0,
-    'locale_generation': 600.0,
+    # Stopgap (Dev decision 2026-11-22, reversible): the stage measured 600-1015s on
+    # main and on unrelated branches, so 600s failed every run. The real fix
+    # (cache or runner size) is JUN-1443: https://linear.app/kotobalabs/issue/JUN-1443
+    'locale_generation': 900.0,
     'docs_generation': 180.0,
     'post_qualification': 180.0,
 }
@@ -141,8 +144,44 @@ def capture_resources(cgroup_root=Path('/sys/fs/cgroup'), membership=Path('/proc
         raise ValueError('FAIL_CLOUDFLARE_RESOURCE_UNAVAILABLE: cannot read bounded cgroup v2 controls') from error
 
 
-def qualify_candidate_budget(build_path, budget_seconds=HARD_CEILING_SECONDS, stage_budgets=None):
-    """Verify build integrity, stage budgets, and ceiling constraints."""
+def check_timing(build_path, budget_seconds=HARD_CEILING_SECONDS, stage_budgets=None):
+    """Verify the monotonic wall clock against the 1200s ceiling and the stage budgets.
+
+    Owner decision 2026-12-05 (KOTOBA-1023 D1): this timing verdict is reported
+    apart from the functional qualification, because the runner's speed alone
+    moves it (every stage about 1.65x slower on some runners).
+    """
+    build_path = Path(build_path).resolve(strict=True)
+    budgets = stage_budgets or DEFAULT_STAGE_BUDGETS
+    timing_path = build_path / 'timing.json'
+    if not timing_path.is_file():
+        raise ValueError('FAIL_CLOUDFLARE_TIMING_UNAVAILABLE: missing timing.json')
+    timing = json.loads(timing_path.read_text())
+    total_seconds = timing.get('totalSeconds') if isinstance(timing, dict) else None
+    if (total_seconds is None or timing.get('clock') != 'monotonic'
+            or not valid_seconds(total_seconds)):
+        raise ValueError('FAIL_CLOUDFLARE_TIMING_UNAVAILABLE: invalid monotonic wall-clock measurement')
+    stage_times = timing.get('stageSeconds')
+    if (not isinstance(stage_times, dict) or set(stage_times) != set(DEFAULT_STAGE_BUDGETS)
+            or not all(valid_seconds(seconds) for seconds in stage_times.values())
+            or sum(stage_times.values()) > total_seconds):
+        raise ValueError('FAIL_CLOUDFLARE_TIMING_UNAVAILABLE: invalid monotonic stage measurements')
+
+    if total_seconds > budget_seconds:
+        raise ValueError(f'FAIL_CLOUDFLARE_20M_TIMEOUT_EXCEEDED: build duration {total_seconds:.1f}s '
+                         f'exceeds budget {budget_seconds:.1f}s')
+
+    for stage_name, limit in budgets.items():
+        actual = stage_times[stage_name]
+        if actual > limit:
+            raise ValueError(f'FAIL_STAGE_BUDGET_EXCEEDED: stage {stage_name} took {actual:.1f}s '
+                             f'(budget {limit:.1f}s)')
+    return total_seconds, stage_times, budgets
+
+
+def qualify_candidate_budget(build_path, budget_seconds=HARD_CEILING_SECONDS, stage_budgets=None,
+                             timing=True):
+    """Verify build integrity, resources and, unless timing is False, the time budgets."""
     build_path = Path(build_path).resolve(strict=True)
     candidate = build_path / 'candidate'
     if not candidate.is_dir():
@@ -168,31 +207,13 @@ def qualify_candidate_budget(build_path, budget_seconds=HARD_CEILING_SECONDS, st
         if mismatched:
             raise ValueError(f'candidate files differ from baseline: {mismatched[:5]}')
 
-    budgets = stage_budgets or DEFAULT_STAGE_BUDGETS
     # Process timings overlap on parallel builds and are diagnostics only.
-    timing_path = build_path / 'timing.json'
-    if not timing_path.is_file():
-        raise ValueError('FAIL_CLOUDFLARE_TIMING_UNAVAILABLE: missing timing.json')
-    timing = json.loads(timing_path.read_text())
-    total_seconds = timing.get('totalSeconds') if isinstance(timing, dict) else None
-    if (total_seconds is None or timing.get('clock') != 'monotonic'
-            or not valid_seconds(total_seconds)):
-        raise ValueError('FAIL_CLOUDFLARE_TIMING_UNAVAILABLE: invalid monotonic wall-clock measurement')
-    stage_times = timing.get('stageSeconds')
-    if (not isinstance(stage_times, dict) or set(stage_times) != set(DEFAULT_STAGE_BUDGETS)
-            or not all(valid_seconds(seconds) for seconds in stage_times.values())
-            or sum(stage_times.values()) > total_seconds):
-        raise ValueError('FAIL_CLOUDFLARE_TIMING_UNAVAILABLE: invalid monotonic stage measurements')
-
-    if total_seconds > budget_seconds:
-        raise ValueError(f'FAIL_CLOUDFLARE_20M_TIMEOUT_EXCEEDED: build duration {total_seconds:.1f}s '
-                         f'exceeds budget {budget_seconds:.1f}s')
-
-    for stage_name, limit in budgets.items():
-        actual = stage_times[stage_name]
-        if actual > limit:
-            raise ValueError(f'FAIL_STAGE_BUDGET_EXCEEDED: stage {stage_name} took {actual:.1f}s '
-                             f'(budget {limit:.1f}s)')
+    if timing:
+        total_seconds, stage_times, budgets = check_timing(build_path, budget_seconds, stage_budgets)
+    else:
+        # The measurements must still exist and be valid; only the budgets are skipped.
+        total_seconds, stage_times, budgets = check_timing(
+            build_path, math.inf, {name: math.inf for name in DEFAULT_STAGE_BUDGETS})
 
     snapshots = []
     for name in ('environment-start.json', 'environment.json'):
@@ -209,7 +230,8 @@ def qualify_candidate_budget(build_path, budget_seconds=HARD_CEILING_SECONDS, st
 
     process_seconds, total_calls = aggregate_stage_seconds(build_path)
     result = {
-        'status': 'PASS_CLOUDFLARE_20M_QUALIFICATION',
+        'status': 'PASS_CLOUDFLARE_20M_QUALIFICATION' if timing else 'PASS_CLOUDFLARE_FUNCTIONAL_QUALIFICATION',
+        'timingChecked': timing,
         'buildReceiptSha256': sha(receipt_path),
         'files': len(candidate_files),
         'hardCeilingSeconds': budget_seconds,
@@ -236,7 +258,7 @@ def exercise_negative_controls():
          'FAIL_CLOUDFLARE_20M_TIMEOUT_EXCEEDED'),
         ('timeout-refusal-historical-overrun-1850s', 1850.0, 2.0, MAX_MEMORY_BYTES,
          'FAIL_CLOUDFLARE_20M_TIMEOUT_EXCEEDED'),
-        ('stage-budget-refusal', 700.0, DEFAULT_STAGE_BUDGETS['locale_generation'] + 1.0,
+        ('stage-budget-refusal', 1000.0, DEFAULT_STAGE_BUDGETS['locale_generation'] + 1.0,
          MAX_MEMORY_BYTES, 'FAIL_STAGE_BUDGET_EXCEEDED'),
         ('memory-ceiling-refusal', 500.0, 2.0, MAX_MEMORY_BYTES * 2,
          'FAIL_CLOUDFLARE_MEMORY_EXCEEDED'),
@@ -280,6 +302,26 @@ def exercise_negative_controls():
                 passed = str(error).startswith(expected + ':')
             controls.append({'name': name, 'passed': passed, 'exit': 7 if passed else 0})
 
+        # KOTOBA-1023 D1: with timing=False an over-budget build still passes the
+        # functional qualification, the timing check alone refuses it, and a
+        # memory violation is refused either way.
+        write_measurements(1850.0, DEFAULT_STAGE_BUDGETS['locale_generation'] + 1.0, MAX_MEMORY_BYTES)
+        functional = qualify_candidate_budget(build_path, timing=False)['status'] == 'PASS_CLOUDFLARE_FUNCTIONAL_QUALIFICATION'
+        try:
+            check_timing(build_path)
+            timing_refused = False
+        except ValueError as error:
+            timing_refused = str(error).startswith('FAIL_CLOUDFLARE_20M_TIMEOUT_EXCEEDED:')
+        write_measurements(500.0, 2.0, MAX_MEMORY_BYTES * 2)
+        try:
+            qualify_candidate_budget(build_path, timing=False)
+            memory_refused = False
+        except ValueError as error:
+            memory_refused = str(error).startswith('FAIL_CLOUDFLARE_MEMORY_EXCEEDED:')
+        controls.append({'name': 'functional-qualification-without-timing',
+                         'passed': functional and timing_refused and memory_refused,
+                         'exit': 7 if functional and timing_refused and memory_refused else 0})
+
     # Control 4: Linux publication guard refusal
     passed_pub = False
     publish_script = ROOT / 'site/native/publish_site.py'
@@ -303,7 +345,18 @@ def main():
     p.add_argument('--budget', type=float, default=HARD_CEILING_SECONDS, help='Build timeout in seconds (default: 1200.0)')
     p.add_argument('--test-controls', action='store_true', help='Run negative refusal controls')
     p.add_argument('--capture-environment', type=Path, help='Record this process cgroup v2 controls and peak')
+    p.add_argument('--skip-timing', action='store_true',
+                   help='With --build: functional qualification only; the time budgets are checked '
+                        'separately with --timing-only (KOTOBA-1023 D1)')
+    p.add_argument('--timing-only', type=Path,
+                   help='Check only timing.json in this directory against the 1200s ceiling and stage budgets')
     a = p.parse_args()
+
+    if a.timing_only:
+        total, stages, budgets = check_timing(a.timing_only, budget_seconds=a.budget)
+        print('PASS_CLOUDFLARE_20M_TIMING', f'total={total:.1f}s',
+              ' '.join(f'{k}={v:.1f}s/{budgets[k]:.0f}s' for k, v in stages.items()))
+        return
 
     if a.capture_environment:
         environment = capture_resources()
@@ -315,7 +368,7 @@ def main():
     print(f'Exercised {len(controls)} negative refusal controls: all PASS')
 
     if a.build:
-        result = qualify_candidate_budget(a.build, budget_seconds=a.budget)
+        result = qualify_candidate_budget(a.build, budget_seconds=a.budget, timing=not a.skip_timing)
         print(result['status'], f"total={result['totalElapsedSeconds']:.1f}s", f"files={result['files']}")
     else:
         print('Cloudflare 20-minute qualification controls verified.')

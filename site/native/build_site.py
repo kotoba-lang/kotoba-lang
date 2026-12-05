@@ -87,7 +87,7 @@ def main():
  else:
   if not a.packager:raise ValueError('macOS profile requires --packager')
   b=Build(a.output,a.compiler,a.packager,a.libraries,a.grammar)
- with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
+ with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs if a.linux_inputs else 1) as pool:
   for _ in pool.map(b.compile,b.recipes):pass
  closures_done=time.monotonic()
  (b.output/'data.json').write_text(json.dumps({n:str(p) for n,p in b.data.items()},indent=2)+'\n')
@@ -138,6 +138,8 @@ def main():
  site_done=time.monotonic()
  from docs_build import extend
  extend(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs)
+ from research_build import extend as extend_research
+ extend_research(b.output)
  (b.output/'builder-timing.json').write_text(json.dumps({
   'closure_compilation':closures_done-start_time,
   'locale_generation':site_done-closures_done,
