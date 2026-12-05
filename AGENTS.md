@@ -214,3 +214,12 @@ Full Linux rendering, the native controller, locale/catalog and byte parity
 remain explicit qualification requirements before automatic release. There
 is no production deploy step, npm install or CLJK fallback in this diagnostic;
 the existing local CLJK build/source/dependencies must remain intact.
+
+CI checks on `main` (owner decision 2026-12-05, KOTOBA-1023 D1 and D2):
+`site-release-observation` (`.github/workflows/native-site-release-observation.yml`)
+and `native-typed` run on every pull request and are required checks.
+`linux-native-observation (current-source)` stays path-filtered and not
+required. Its Cloudflare 20-minute timing verdict is the separate,
+non-required `cloudflare-20m-timing` job, because runner speed alone moves
+it. Treating a slow runner's timing as inconclusive, and shortening
+`locale_generation` itself, are tracked in JUN-1443.

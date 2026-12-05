@@ -197,6 +197,7 @@ Cloudflare Workers Builds enforces a [20-minute build limit](https://developers.
 - Native runner executable hashes are cached across invocations, eliminating 680 redundant 2MB file hashing passes.
 - Locales are scheduled with the heavier English and Japanese articles first (LPT scheduling), keeping all four workers saturated.
 - `qualify_cloudflare_build.py` requires monotonic elapsed measurements for the 1200s total ceiling and the individual stages (fetch 60s, compile 300s, locales and site assembly 900s (stopgap, JUN-1443), docs 180s, qualification 180s). Cumulative native subprocess durations are reported separately.
+- In CI the functional qualification (`--build --skip-timing`) and the timing verdict (`--timing-only`, job `cloudflare-20m-timing`) are reported separately (owner decision 2026-12-05, KOTOBA-1023 D1). A local `--build` without `--skip-timing` still checks both.
 - The Linux workflow runs generation and verification in a cgroup with at most 8 GiB RAM, zero swap, and a four-CPU quota. The gate requires start and end snapshots of the same limits, including peak memory and OOM counters.
 - Negative controls exercise timeout refusal (both marginal 1200.5s and historical 1850s), stage budget refusal, memory limit refusal, and candidate drift.
 - Linux candidates remain observation-only; `publish_site.py` refuses Linux publication. The active Mac native deployment remains live in production. No Workers Builds production trigger is created by this slice. The explicit local CLJK route remains unchanged.
