@@ -144,3 +144,37 @@ amu の repository（kotoba-lang/amu）への issue の候補。出すかどう�
 
 `:document-depth` の上限 8 を上げるかどうかは osaho ADR 0025 の決定で、この文書の範囲外。
 W1 は上限に依存しない形にしたので、上げなくても困らない。
+
+## 6. 追記: set と map の等価判定が要素の順序に依存する（AC11）
+
+slice 4（#931）の作業中に見つけた制約。probe は `probes/c11-set-equal-order/e.kotoba`。
+条件ごとに重みを足し、Clojure の `=` ならすべて成り立って 255 になるように作った。
+
+| amu | check | run |
+|---|---|---|
+| 82e89490（CLI sha256 `deecbca942e01cfc…`） | ok | 99 |
+| 04777a0d（CLI sha256 `004246a40cdee7ca…`） | ok | 99 |
+
+99 = 1 + 2 + 32 + 64。成り立たなかったのは次の 4 条件:
+
+- 4: `#{:b :a}` を読んだ set と `(document-set :a :b)` が等しい。
+- 8: `#{:b :a}` を読んだ set と `#{:a :b}` を読んだ set が等しい。
+- 16: `{:b 1 :a 2}` を読んだ map と、`document-map` で作った同じ map が等しい。
+- 128: `#{:b :a}` を読んで印字すると `#{:a :b}` になる。
+
+ここから分かること:
+
+- `document-set`、`document-map`、`document-assoc` は要素を並べ替えて持つ。
+- `document-edn-read` はテキストの順のまま持つ。
+- `document-equal?` は持っている順に比べる。
+- `document-set-contains?` は、読んだ set でも正しく答える。
+
+#931 の時点の Linear comment と PR 本文には「map は順序に関係なく等しい」と書いたが、これは誤り。
+map も set と同じく、読み込んだときの順序に依存する。
+`kotoba.lang.incidence` は map を `document-equal?` で比べていないので、影響はない。
+set は数と `document-set-contains?` で比べるように直した（#931）。
+
+## 7. 起票した issue
+
+- §5 の 1〜4: kotoba-lang/amu#1911、#1912、#1913、#1914。
+- AC11: 本 PR と同時に起票（番号は Linear KOTOBA-1017 に記録）。
