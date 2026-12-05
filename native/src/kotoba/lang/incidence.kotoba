@@ -7,14 +7,17 @@
 ;; Slice 3: the known-kind checks (organization and dataspace kinds).
 ;; Slice 4: the :missing and :unknown sets of the :incidence/fields diagnostic.
 ;; Slice 5: the datom plane (projectable?, datoms, from-datoms).
-;; Not yet ported: addressed envelopes, admission and projection.
+;; Slice 6: addressed envelopes and admission (addressed, verify-addressed,
+;; admit-append).
+;; Not yet ported: projection.
 ;;
 ;; A diagnostic is a :document map {:problem KEYWORD ...}; no problem is
 ;; (document-null), the native spelling of nil.
 (ns kotoba.lang.incidence
   (:export [payload-version typed-ref ref? cid? incidence incidence-error ok? problem
             identity-payload canonical-bytes canonical-hex incidence-cid
-            canonical-error projectable? datoms from-datoms])
+            canonical-error projectable? datoms from-datoms
+            addressed verify-addressed admit-append])
   (:require [multiformats.cid :as cid] [multiformats.sha256 :as sha]))
 
 (defn payload-version [] :i64 1)
@@ -910,3 +913,83 @@
                       (kw :incidence/parents) (structural mine :incidence/parents)
                       (kw :incidence/evidence) (structural mine :incidence/evidence)
                       (kw :incidence/policies) (structural mine :incidence/policies))))))
+
+;; ── addressed envelopes and admission ──────────────────────────────────────
+;;
+;; The reference is addressed / verify-addressed / admit-append in
+;; incidence.cljk. An envelope is {:incidence/cid cid :incidence/block block}.
+;; The reference catches the exception canonical-bytes throws and reports its
+;; data as :error; here the block is checked first and nothing is thrown, so
+;; :error is the incidence-error diagnostic, or {:problem
+;; :incidence/uncanonical-value} (the reference also names a :cause, which
+;; the native check does not compute).
+
+;; Why BLOCK has no CID, or nil when it has one.
+(defn- block-problem [block :document] :document
+  (let [e (incidence-error block)]
+    (if (not (ok? e))
+      e
+      (if (canonical-value? (identity-payload block))
+        (document-null)
+        (problem-map :incidence/uncanonical-value)))))
+
+;; The CID of a block block-problem admits.
+(defn- cid-of-valid [block :document] :string
+  (cid/cidv1 113 (sha/digest-hex (encode-into (vector-i64) (identity-payload block)))))
+
+;; Throws canonical-error's keyword for a block with no CID, as incidence-cid.
+(defn addressed [block :document] :document
+  (document-map (kw :incidence/cid) (document-string (incidence-cid block))
+                (kw :incidence/block) block))
+
+(defn- refusal [reason :keyword] :document
+  (document-map (kw :ok?) (document-bool false) (kw :reason) (kw reason)))
+
+(defn- block-invalid [e :document] :document
+  (document-assoc (refusal :incidence/block-invalid) (kw :error) e))
+
+(defn verify-addressed [entry :document] :document
+  (let [claimed (if (kind-is? entry :map) (at entry :incidence/cid) (document-null))]
+    (if (not (cid? claimed))
+      (refusal :incidence/cid-invalid)
+      (let [block (at entry :incidence/block)
+            e (block-problem block)]
+        (if (not (ok? e))
+          (block-invalid e)
+          (let [actual (document-string (cid-of-valid block))]
+            (if (document-equal? claimed actual)
+              (document-map (kw :ok?) (document-bool true) (kw :cid) actual (kw :block) block)
+              (document-assoc (document-assoc (refusal :incidence/hash-mismatch)
+                                              (kw :claimed) claimed)
+                              (kw :actual) actual))))))))
+
+(defn- in-vector? [v :document x :document i :i64] :bool
+  (if (>= i (document-count v))
+    false
+    (if (document-equal? x (member-at v i)) true (in-vector? v x (+ i 1)))))
+
+;; KNOWN is a set or a vector of CIDs (the reference takes any collection).
+(defn- known? [known :document x :document] :bool
+  (if (kind-is? known :set)
+    (document-set-contains? known x)
+    (and (kind-is? known :vector) (in-vector? known x 0))))
+
+(defn- unknown-parents-from [known :document ps :document i :i64 acc :document] :document
+  (if (>= i (document-count ps))
+    acc
+    (unknown-parents-from known ps (+ i 1)
+                  (if (known? known (member-at ps i)) acc (document-vector-conj acc (member-at ps i))))))
+
+;; Structural admission only: every parent must be in KNOWN. Never returns a
+;; capability.
+(defn admit-append [known :document block :document] :document
+  (let [e (block-problem block)]
+    (if (not (ok? e))
+      (block-invalid e)
+      (let [missing (unknown-parents-from known (members (at block :incidence/parents)) 0 (document-vector))]
+        (if (> (document-count missing) 0)
+          (document-assoc (refusal :incidence/unknown-parent) (kw :missing) (set-of missing))
+          (document-map (kw :ok?) (document-bool true)
+                        (kw :entry) (document-map (kw :incidence/cid)
+                                                  (document-string (cid-of-valid block))
+                                                  (kw :incidence/block) block)))))))
