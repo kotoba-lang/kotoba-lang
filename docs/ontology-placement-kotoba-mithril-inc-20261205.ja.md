@@ -223,6 +223,18 @@ OSDK の object を incidence の正本に直接書き戻させない。
 - これにより、業務の画面には個体・動詞・現在状態の語彙を出しつつ、基盤は関係先行・不変・分岐可能のままにできる。
   個体先行の読み方が必要な場面では、その条件（合同、選択規則、frontier 規則）を明示した上で使う。
 
+### 6.4 実装（KOTOBA-1013、2026-12-05）
+
+この節の view と、その下の基盤・kinetic・dynamic を、純粋関数と契約 EDN として実装した。言語への統合（`perform` / `handle`）と native の `.kotoba` twin は KOTOBA-1017。
+
+| 層 | 契約 | 実装 | 内容 |
+|---|---|---|---|
+| 基盤（Inc） | `lang/inc.edn` | `src/kotoba/lang/inc.cljk` | incidence を有限 Inc モデルとして読む。approxEq、最大 bisimulation、selection の健全性、関数性、結合性、商の合同と厳密降下、写像の保存・反射 |
+| semantic | `lang/ripo.edn` | `src/kotoba/lang/ripo.cljk` | RIPO の型付き関係（about / valid-at / transition / observes / supports / continues）、個体 view・二項 link view・単一正本 view、単射のときだけの write-back |
+| kinetic・dynamic | `lang/ripo-kinetic.edn` | `src/kotoba/lang/ripo_kinetic.cljk` | action = resonance のモード選択（proposal → admission → enactment の 3 incidence、権限は注入した検査）、handler（commit / validate-only / return-edits / scenario / replay） |
+
+incidence の payload と CID は変えていない。sign と multiplicity は facts の `:inc/signs` / `:inc/mults` から読む（§7 の 3 の決定待ち）。
+
 ## 7. owner 決定が要る点
 
 1. **C 案を採るか**（Kotoba は関係の基盤、オントロジーの語彙と推論は Mithril、OSDK は Mithril の interop profile）。
