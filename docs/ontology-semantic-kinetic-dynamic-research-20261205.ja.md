@@ -3,6 +3,8 @@
 Status: **research（:proposed）** · 2026-12-05 · KOTOBA-1011。設計の調査と提案であり、実装・qualification・
 正本 spec の変更のいずれも意味しない。文書の変更を実装の移行と数えない。
 
+> **追補（KOTOBA-1012）**: §5.1 の `(:ontology {:object-types ...})` を Kotoba core に入れる案は撤回し、semantic の基盤を incidence に、語彙と推論を Mithril に置く案（C）に改めた。§5.2・§5.3 は定義を改めて残す。[ontology-placement-kotoba-mithril-inc-20261205.ja.md](ontology-placement-kotoba-mithril-inc-20261205.ja.md) §5 を参照。
+
 前提として読む既存 research: [disk-format-filesystem-research-20261201.md](disk-format-filesystem-research-20261201.md)
 §8–§11（KOTOBA-1002〜1005。Foundry OSDK を L5 として読む、5 つの Identity、E4 PoC）。本書はそれを
 **データ層（L5）から言語・compiler・OS の層へ広げる**もので、同書の結論を書き換えない。
