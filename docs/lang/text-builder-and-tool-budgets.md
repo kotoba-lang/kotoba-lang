@@ -65,8 +65,8 @@ PR #897 の調査および `AmuSpec` との 3 リポジトリ横断監査で確�
 
 1. **トラップ優先順位（4 段階厳守）**:
    1. ハンドル／コンテキスト ABI 妥当性（`:trap/invalid-handle`）
-   2. 引数ドメイン・範囲・UTF-8 妥当性（`:text-builder/invalid-limit`, `:text-builder/limit-exceeded`, `:text-builder/invalid-chunk-size`, `:substring/bounds`, `:substring/code-point-boundary`, `:utf8/*`）
-   3. **ビルダー論理上限**（`(+ used add-len) > max-bytes` → `:text-builder/overflow`）：ホストのプール残量より**必ず先**に検査し、全バックエンドで同一入力に対し同一トラップを保証する
+   2. 引数ドメイン・範囲・UTF-8 妥当性（`:text-builder/invalid-limit`, `:text-builder/limit-exceeded`, `:text-builder/invalid-chunk-size`, `:substring/bounds`, `:substring/code-point-boundary`, `:utf8/*`）。`:text-builder/invalid-chunk-size` の下限は操作ごとに異なる（`text-builder-finish-chunks` は 4、`text-builder-finish-bytes-chunks` は 1）
+   3. **ビルダー論理上限**（`(+ used add-len) > max-bytes` → `:text-builder/overflow`）：ホストのプール残量より**必ず先**に検査し、全バックエンドで同一入力に対し同一トラップを保証する。ビルダー上限とホストの `:bytes` 予算の両方を超える追記は `:text-builder/overflow`、ビルダー内でホスト予算だけを超える追記は第4段階の `:budget/bytes` になる
    4. ホスト資源予算（`:string/too-large`, `:budget/bytes`, `:budget/cells`, `:budget/fuel`）— `kotoba.osaho` (`kir.cljk:4181-4182,4213-4215`) のような `bounded-string!` / `charge-bytes!` 迂回を禁止する。
 2. **計算量・中間割当独立性**:
    - `K` 回の追記で `N` バイト生成時の総計算量と総コピー量は `O(K + N)` 償却。幾何倍増時コピー係数 `<= 3.0`、チャンクリスト確定時は `<= 1.0`。
