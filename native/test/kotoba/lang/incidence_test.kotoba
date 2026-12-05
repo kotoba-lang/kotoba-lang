@@ -1,4 +1,4 @@
-;; Native checks for kotoba.lang.incidence slices 1-3 (KOTOBA-1017).
+;; Native checks for kotoba.lang.incidence slices 1-7 (KOTOBA-1017).
 ;; `main` returns the number of failed checks; 0 is a pass. Every refusal is
 ;; the admitted block with one change.
 (ns kotoba.lang.incidence-test
@@ -128,6 +128,10 @@
 (defn- ref-b [] :document (i/typed-ref :cid (b-text)))
 (defn- bob [] :document (i/typed-ref :did "did:key:z6Mkbob"))
 (defn- one [x :document] :document (document-set x))
+
+;; The set of two CID strings, read from EDN text in the order given.
+(defn- read-set [x :string y :string] :document
+  (document-edn-read (string-concat (string-concat (string-concat "#{\"" x) (string-concat "\" \"" y)) "\"}")))
 (defn- none [] :document (document-set))
 
 (defn- field [b :document k :keyword] :document
@@ -229,6 +233,9 @@
      ;; the policy and the payload may be one CID
      (admitted (with (with (proposal) :incidence/facts (proposal-facts (ca) (ca)))
                      :incidence/parents (one (ca))))
+     ;; a set read from EDN keeps its text order; either order is admitted
+     (admitted (with (proposal) :incidence/parents (read-set (cid-text) (b-text))))
+     (admitted (with (proposal) :incidence/parents (read-set (b-text) (cid-text))))
      (refused (with-fact (proposal) :governance/conflict-key (document-string " \t")))
      (refused (with-fact (proposal) :governance/conflict-key (document-string "")))
      (refused (with-fact (proposal) :governance/action (document-string "org/admit")))
@@ -334,6 +341,264 @@
   (+ (constitution-checks) (membership-checks) (policy-checks) (proposal-checks)
      (decision-checks) (dataspace-checks)))
 
+;; ── the :incidence/fields detail (slice 4) ─────────────────────────────────
+
+(defn- fields-of [b :document] :document (i/incidence-error b))
+
+(defn- detail-is? [b :document missing :document unknown :document] :i64
+  (let [d (fields-of b)]
+    (check (and (= :incidence/fields (i/problem d))
+                (document-equal? missing (field d :missing))
+                (document-equal? unknown (field d :unknown))
+                (= 3 (document-count d))))))
+
+(defn- fields-checks [] :i64
+  (+ (detail-is? (document-dissoc (block) (kw :incidence/evidence))
+                 (one (kw :incidence/evidence)) (none))
+     (detail-is? (with (block) :incidence/extra (document-null))
+                 (none) (one (kw :incidence/extra)))
+     ;; both at once, and keys that are not keywords
+     (detail-is? (with (document-dissoc (document-dissoc (block) (kw :incidence/kind))
+                                        (kw :incidence/policies))
+                       :kind (kw :organization/constitution))
+                 (document-set (kw :incidence/kind) (kw :incidence/policies))
+                 (one (kw :kind)))
+     (detail-is? (document-assoc (document-dissoc (block) (kw :incidence/roles))
+                                 (document-string "incidence/roles") (document-null))
+                 (one (kw :incidence/roles)) (one (document-string "incidence/roles")))
+     ;; every field missing
+     (detail-is? (document-map)
+                 (document-set (kw :incidence/kind) (kw :incidence/roles) (kw :incidence/facts)
+                               (kw :incidence/parents) (kw :incidence/evidence)
+                               (kw :incidence/policies))
+                 (none))
+     ;; a non-map has no field detail
+     (check (= 1 (document-count (fields-of (document-vector)))))))
+
+;; ── the datom plane (slice 5) ──────────────────────────────────────────────
+;; After test/kotoba/lang/incidence_datoms_test.cljk.
+
+(defn- round-trips [b :document] :i64
+  (let [c (cid-of b)]
+    (check (and (not (= c "")) (document-equal? b (i/from-datoms c (i/datoms c b)))))))
+
+;; The triples of B (addressed by its CID) whose :p is P, as a vector.
+(defn- with-p [b :document p :document] :document
+  (let [ts (document-edn-read
+            (let [t (document-edn-print (i/datoms (cid-of b) b))]
+              (string-concat "[" (string-concat (string-substring t 2 (- (string-byte-length t) 1)) "]"))))]
+    (with-p-from ts p 0 (document-vector))))
+
+(defn- with-p-from [ts :document p :document i :i64 acc :document] :document
+  (if (>= i (document-count ts))
+    acc
+    (let [t (option-value-of [:option :document] (document-vector-at ts i) (document-null))]
+      (with-p-from ts p (+ i 1)
+                   (if (document-equal? p (field t :p)) (document-vector-conj acc t) acc)))))
+
+(defn- objects [ts :document i :i64 acc :document] :document
+  (if (>= i (document-count ts))
+    acc
+    (objects ts (+ i 1)
+             (document-vector-conj acc (field (option-value-of [:option :document]
+                                                               (document-vector-at ts i)
+                                                               (document-null))
+                                              :o)))))
+
+(defn- every-about? [ts :document s :string i :i64] :bool
+  (if (>= i (document-count ts))
+    true
+    (if (document-equal? (document-string s)
+                         (field (option-value-of [:option :document] (document-vector-at ts i)
+                                                 (document-null))
+                                :s))
+      (every-about? ts s (+ i 1))
+      false)))
+
+(defn- two-constituents [] :document
+  (with (block) :incidence/roles
+        (document-map (kw :organization/constituent) (document-set (alice) (bob)))))
+
+;; The triple text of a block that is not this one.
+(defn- noise-text [] :string
+  " {:s \"bafyOTHER\" :p :incidence/kind :o :something/else} {:s \"bafyOTHER\" :p :organization/constituent :o {:ref/type :did :ref/value \"did:key:z6Mkbob\"}}")
+
+;; The triples of B and the noise, read from EDN text (not in sorted order).
+(defn- with-noise [b :document] :document
+  (let [t (document-edn-print (i/datoms (cid-of b) b))]
+    (document-edn-read
+     (string-concat (string-concat (string-substring t 0 (- (string-byte-length t) 1)) (noise-text)) "}"))))
+
+(defn- reserved-refused [role :keyword] :i64
+  (let [b (with (block) :incidence/roles (document-map (kw role) (one (alice))))]
+    (+ (check (not (i/projectable? b)))
+       (check (document-equal? (document-null) (i/datoms (cid-text) b))))))
+
+(defn- datom-checks [] :i64
+  (+ (round-trips (block))
+     (check (= 4 (document-count (i/datoms (cid-of (block)) (block)))))
+     (round-trips (two-constituents))
+     (round-trips (added))
+     (round-trips (with (with (with (block) :incidence/parents (one (ca)))
+                             :incidence/evidence (one (ca)))
+                       :incidence/policies (one (ca))))
+     ;; facts are qualified, so a fact key equal to a structural predicate or a role stays distinct
+     (round-trips (with (block) :incidence/facts
+                        (document-map (kw :organization/name) (document-string "Alice")
+                                      (kw :organization/kind) (kw :person)
+                                      (kw :incidence/kind) (kw :not-the-kind)
+                                      (kw :organization/constituent) (document-string "not the role"))))
+     (let [b (with-fact (block) :incidence/kind (kw :not-the-kind))]
+       (check (= 1 (document-count (with-p b (kw :incidence/kind))))))
+     ;; a role that would collide is refused, not flattened
+     (reserved-refused :incidence/kind) (reserved-refused :incidence/parents)
+     (reserved-refused :incidence/evidence) (reserved-refused :incidence/policies)
+     ;; roles are the joinable form
+     (let [os (objects (with-p (two-constituents) (kw :organization/constituent)) 0 (document-vector))]
+       (check (and (= 2 (document-count os))
+                   (document-equal? (document-set (alice) (bob))
+                                    (document-set (option-value-of [:option :document] (document-vector-at os 0) (document-null))
+                                                  (option-value-of [:option :document] (document-vector-at os 1) (document-null)))))))
+     (check (every-about? (with-p (two-constituents) (kw :organization/constituent))
+                          (cid-of (two-constituents)) 0))
+     ;; from-datoms refuses what is not a projection
+     (check (document-equal? (document-null) (i/from-datoms (cid-text) (none))))
+     (check (document-equal? (document-null)
+                             (i/from-datoms (cid-text)
+                                            (document-set (document-map (kw :s) (ca) (kw :p) (kw :incidence/kind) (kw :o) (kw :a))
+                                                          (document-map (kw :s) (ca) (kw :p) (kw :incidence/kind) (kw :o) (kw :b))))))
+     ;; triples about other incidences are ignored, and EDN order does not matter
+     (check (document-equal? (block) (i/from-datoms (cid-of (block)) (with-noise (block)))))
+     (check (document-equal? (two-constituents)
+                             (i/from-datoms (cid-of (two-constituents)) (with-noise (two-constituents)))))))
+
+;; ── addressed envelopes and admission (slice 6) ───────────────────────────
+;; After append-requires-known-parents-and-addressed-projection-verifies-hash
+;; in test/kotoba/lang/incidence_test.cljk.
+
+;; addressed throws for a block with no CID.
+(defn- addressed-of [b :document] :document
+  (try (i/addressed b) (catch :keyword e (document-null))))
+
+(defn- child [] :document
+  (i/incidence :relation/child (document-map (kw :subject) (one (alice)))
+               (document-map) (one (ca)) (none) (none)))
+
+(defn- ok-of [r :document] :bool
+  (document-equal? (document-bool true) (field r :ok?)))
+
+(defn- reason-is [r :document k :keyword] :i64
+  (check (and (document-equal? (document-bool false) (field r :ok?))
+              (document-equal? (kw k) (field r :reason)))))
+
+(defn- error-is [r :document k :keyword] :i64
+  (check (and (document-equal? (kw :incidence/block-invalid) (field r :reason))
+              (= k (i/problem (field r :error))))))
+
+(defn- admission-checks [] :i64
+  (let [root (addressed-of (block))
+        admitted (i/admit-append (one (ca)) (child))]
+    (+ ;; the envelope: the block and its CID
+       (check (document-equal? (ca) (field root :incidence/cid)))
+       (check (document-equal? (block) (field root :incidence/block)))
+       (check (document-equal? (document-null) (addressed-of (document-dissoc (block) (kw :incidence/kind)))))
+       ;; every parent must already be known
+       (check (ok-of admitted))
+       (check (document-equal? (addressed-of (child)) (field admitted :entry)))
+       (check (ok-of (i/admit-append (document-vector (cb) (ca)) (child))))
+       (reason-is (i/admit-append (none) (child)) :incidence/unknown-parent)
+       (check (document-equal? (one (ca)) (field (i/admit-append (one (cb)) (child)) :missing)))
+       (check (document-equal? (document-set (ca) (cb))
+                               (field (i/admit-append (none) (with (child) :incidence/parents
+                                                                     (read-set (b-text) (cid-text))))
+                                      :missing)))
+       (check (ok-of (i/admit-append (none) (block))))
+       (error-is (i/admit-append (one (ca)) (document-dissoc (child) (kw :incidence/facts)))
+                 :incidence/fields)
+       (error-is (i/admit-append (none) (with-fact (block) :organization/weight (document-f64 1.5)))
+                 :incidence/uncanonical-value)
+       ;; verify-addressed
+       (check (ok-of (i/verify-addressed root)))
+       (check (document-equal? (ca) (field (i/verify-addressed root) :cid)))
+       (check (document-equal? (block) (field (i/verify-addressed root) :block)))
+       (check (ok-of (i/verify-addressed (field admitted :entry))))
+       (let [swapped (with root :incidence/block (with-fact (block) :organization/name
+                                                            (document-string "Substituted")))
+             r (i/verify-addressed swapped)]
+         (+ (reason-is r :incidence/hash-mismatch)
+            (check (document-equal? (ca) (field r :claimed)))
+            (check (document-equal? (document-string (cid-of (field swapped :incidence/block)))
+                                    (field r :actual)))))
+       (reason-is (i/verify-addressed (with root :incidence/cid (document-string "x")))
+                  :incidence/cid-invalid)
+       (reason-is (i/verify-addressed (document-dissoc root (kw :incidence/cid))) :incidence/cid-invalid)
+       (reason-is (i/verify-addressed (document-vector)) :incidence/cid-invalid)
+       (error-is (i/verify-addressed (with root :incidence/block (with-fact (block) :organization/kind (kw :robot))))
+                 :organization/constitution)
+       (error-is (i/verify-addressed (document-dissoc root (kw :incidence/block)))
+                 :incidence/not-a-map))))
+
+;; ── projection (slice 7) ───────────────────────────────────────────────────
+;; After append-requires-known-parents-and-addressed-projection-verifies-hash
+;; and cid-and-delegation-shaped-data-never-mint-authority.
+
+(defn- child-2 [] :document (with-fact (child) :note (document-string "second")))
+
+(defn- cid-doc [b :document] :document (document-string (cid-of b)))
+
+(defn- field-at [m :document k :document] :document
+  (option-value-of [:option :document] (document-get m k) (document-null)))
+
+(defn- in-index [p :document index :keyword k :document] :document
+  (field-at (field p index) k))
+
+(defn- projection-checks [] :i64
+  (let [root (addressed-of (block))
+        kid (addressed-of (child))
+        kid-2 (addressed-of (child-2))
+        p (i/project (document-vector root kid kid-2))]
+    (+ (check (ok-of p))
+       (check (= 3 (document-count (field p :blocks))))
+       (check (document-equal? (block) (field-at (field p :blocks) (ca))))
+       (check (document-equal? (one (ca)) (in-index p :by-kind (kw :organization/constitution))))
+       (check (document-equal? (document-set (cid-doc (child)) (cid-doc (child-2)))
+                               (in-index p :by-kind (kw :relation/child))))
+       (check (document-equal? (document-set (cid-doc (child)) (cid-doc (child-2)))
+                               (field-at (in-index p :by-role (kw :subject)) (alice))))
+       (check (document-equal? (one (ca))
+                               (field-at (in-index p :by-role (kw :organization/constituent)) (alice))))
+       ;; the order of entries does not matter, nor a repeated entry
+       (check (document-equal? p (i/project (document-vector kid-2 kid root))))
+       (check (document-equal? p (i/project (document-vector root kid root kid-2 kid))))
+       (check (document-equal? p (i/project (document-set root kid kid-2))))
+       ;; a parent no entry supplies refuses the whole projection, named once
+       (reason-is (i/project (document-vector kid kid-2)) :incidence/incomplete-history)
+       (check (document-equal? (one (ca)) (field (i/project (document-vector kid kid-2)) :missing)))
+       ;; the first refused entry is the answer
+       (reason-is (i/project (document-vector root
+                                              (with root :incidence/block
+                                                    (with-fact (block) :organization/name
+                                                               (document-string "Substituted")))))
+                  :incidence/hash-mismatch)
+       (reason-is (i/project (document-vector (with kid :incidence/cid (document-string "x")) root))
+                  :incidence/cid-invalid)
+       ;; no entries is an empty projection
+       (check (and (ok-of (i/project (document-vector)))
+                   (= 0 (document-count (field (i/project (document-vector)) :blocks)))))
+       ;; indexing never mints a capability
+       (let [delegation (i/incidence :capability/delegation
+                                     (document-map (kw :grantor) (one (alice)) (kw :grantee) (one (bob))
+                                                   (kw :resource) (one (i/typed-ref :uri "https://example.test")))
+                                     (document-map (kw :actions) (one (kw :read)))
+                                     (none) (none) (none))
+             q (i/project (document-vector (addressed-of delegation)))]
+         (+ (check (ok-of q))
+            (check (document-equal? (one (cid-doc delegation))
+                                    (in-index q :by-kind (kw :capability/delegation))))
+            (check (= 4 (document-count q)))
+            (check (not (document-contains q (kw :capability)))))))))
+
 (defn main [] :i64
   (+ (shape-checks) (vector-checks) (order-checks) (change-checks) (refusal-checks)
-     (known-kind-checks)))
+     (known-kind-checks) (fields-checks) (datom-checks)
+     (admission-checks) (projection-checks)))

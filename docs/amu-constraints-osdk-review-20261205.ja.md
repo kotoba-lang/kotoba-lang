@@ -144,3 +144,72 @@ amu の repository（kotoba-lang/amu）への issue の候補。出すかどう�
 
 `:document-depth` の上限 8 を上げるかどうかは osaho ADR 0025 の決定で、この文書の範囲外。
 W1 は上限に依存しない形にしたので、上げなくても困らない。
+
+## 6. 追記: set と map の等価判定が要素の順序に依存する（AC11）
+
+slice 4（#931）の作業中に見つけた制約。probe は `probes/c11-set-equal-order/e.kotoba`。
+条件ごとに重みを足し、Clojure の `=` ならすべて成り立って 255 になるように作った。
+
+| amu | check | run |
+|---|---|---|
+| 82e89490（CLI sha256 `deecbca942e01cfc…`） | ok | 99 |
+| 04777a0d（CLI sha256 `004246a40cdee7ca…`） | ok | 99 |
+
+99 = 1 + 2 + 32 + 64。成り立たなかったのは次の 4 条件:
+
+- 4: `#{:b :a}` を読んだ set と `(document-set :a :b)` が等しい。
+- 8: `#{:b :a}` を読んだ set と `#{:a :b}` を読んだ set が等しい。
+- 16: `{:b 1 :a 2}` を読んだ map と、`document-map` で作った同じ map が等しい。
+- 128: `#{:b :a}` を読んで印字すると `#{:a :b}` になる。
+
+ここから分かること:
+
+- `document-set`、`document-map`、`document-assoc` は要素を並べ替えて持つ。
+- `document-edn-read` はテキストの順のまま持つ。
+- `document-equal?` は持っている順に比べる。
+- `document-set-contains?` は、読んだ set でも正しく答える。
+
+#931 の時点の Linear comment と PR 本文には「map は順序に関係なく等しい」と書いたが、これは誤り。
+map も set と同じく、読み込んだときの順序に依存する。
+`kotoba.lang.incidence` は map を `document-equal?` で比べていないので、影響はない。
+set は数と `document-set-contains?` で比べるように直した（#931）。
+
+## 7. 起票した issue
+
+- §5 の 1〜4: kotoba-lang/amu#1911、#1912、#1913、#1914。
+- AC11: kotoba-lang/amu#1915。
+
+## 8. 追記: `run` の 5 秒の上限が測っているもの（AC12）
+
+2026-12-05、amu 82e89490 の macOS CLI（`seed/bootstrap/aarch64-macos/amu-cli.macho`）で確かめた。
+手順と script は `docs/amu-constraints-osdk/probes/c12-run-deadline/` にある。
+
+結論:
+
+- 上限は、コンパイル後のプログラム（プロセス名 `amu-program`）の実行だけに掛かる。
+  コンパイル、抽出、packaging、署名は含まない。
+- 測っているのは壁時計の時間で、CPU 時間ではない。
+
+根拠:
+
+- `seed/macos-cli.kotoba`（82e89490）で、ETIME を出すのはゲストを起動する `hc-spawn 0` の結果が 124 のときだけ。
+  コンパイルなどの子プロセスは `hc-spawn 1` で起動し、124 を ETIME に変えていない。
+  amu の `seed/tests/macos-cli-host-timeout.kotoba` は、期限切れの子が 124 とシグナル 14（SIGALRM）で終わることを確かめている。
+- 無限ループ（`loop.kotoba`）: ゲストの開始から 4.96 秒で ETIME。CPU 時間は 4.87 秒。
+- 同じループを開始 0.5 秒後に SIGSTOP で止めた: CPU 時間 0.59〜0.70 秒のまま、止めている間に ETIME で終わった。
+  CPU 時間の上限なら、この子は終わらない。
+- コンパイル中の `amu-bootstrap compile` を 12 秒止めても終わらず、プログラムは 0 を返した。
+- `incidence_test` の内訳（負荷 load1 = 3、3 回）: 全体 2.22〜2.27 秒のうち、コンパイルが約 1.5 秒、
+  ゲストの実行は 0.23〜0.25 秒。
+
+これまでの記録の訂正:
+
+- KOTOBA-1017 に「`incidence_test` は CPU 約 2 秒、負荷の高いときは壁時計で最大 4.4 秒で、5 秒の上限に近い」と書いた。
+  この数字は CLI 全体（ほとんどがコンパイル）の時間で、上限の対象ではない。
+  上限に掛かるゲストの実行は約 0.25 秒で、上限まで約 20 倍の余裕がある。
+- 一度だけ出た ETIME（2026-12-05 06:49、known-kind の負の対照の実行中）の原因は分からない。
+  上限は壁時計なので、機械の負荷が高いと、ゲストの CPU が少なくても期限を越えうる。
+  ただ、0.25 秒のゲストが 5 秒を越えるには 20 倍の遅れが要り、負荷だけで説明できるとは言えない。
+
+module を分ける理由は、この上限からは出てこない。
+上限に近づくのはゲストの実行が重くなったときで、その時はゲスト側の時間を見る。
