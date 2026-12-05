@@ -5,8 +5,8 @@
 ;; src/kotoba/lang/incidence.cljk; the normative shape is lang/incidence.edn.
 ;; Slice 2: canonical bytes and the CID, byte for byte with the reference.
 ;; Slice 3: the known-kind checks (organization and dataspace kinds).
-;; Not yet ported: the :missing/:unknown detail of :incidence/fields, datoms,
-;; admission and projection.
+;; Slice 4: the :missing and :unknown sets of the :incidence/fields diagnostic.
+;; Not yet ported: datoms, admission and projection.
 ;;
 ;; A diagnostic is a :document map {:problem KEYWORD ...}; no problem is
 ;; (document-null), the native spelling of nil.
@@ -155,6 +155,51 @@
 (defn- closed-fields? [block :document] :bool
   (and (= 6 (document-count block)) (fields-from? block 0)))
 
+;; The :missing and :unknown sets of an :incidence/fields diagnostic, as in
+;; the reference: (set-difference required-fields actual) and the reverse.
+;; There is no set constructor that grows on native, so a set is built as a
+;; vector and read back through its EDN text (as kotoba.lang.coll/set-of).
+;; Map keys are distinct, so the text never repeats a member. The reader keeps
+;; text order, so the vector is sorted first: the set is then stored in the
+;; order document-set uses, and document-equal? agrees with a constructed set.
+
+(defn- required-fields [] :document
+  (document-vector (kw :incidence/kind) (kw :incidence/roles) (kw :incidence/facts)
+                   (kw :incidence/parents) (kw :incidence/evidence) (kw :incidence/policies)))
+
+(defn- items-text [v :document i :i64 acc :string] :string
+  (if (>= i (document-count v))
+    acc
+    (items-text v (+ i 1)
+                (string-concat (string-concat acc (if (= i 0) "" " "))
+                               (document-edn-print (member-at v i))))))
+
+(defn- set-of [v :document] :document
+  (document-edn-read
+   (string-concat (string-concat "#{" (items-text (document-vector-sort v) 0 "")) "}")))
+
+(defn- missing-from [block :document req :document i :i64 acc :document] :document
+  (if (>= i (document-count req))
+    acc
+    (missing-from block req (+ i 1)
+                  (if (document-contains block (member-at req i))
+                    acc
+                    (document-vector-conj acc (member-at req i))))))
+
+(defn- unknown-from [block :document i :i64 acc :document] :document
+  (if (>= i (document-count block))
+    acc
+    (let [k (entry-key (entry-at block i))]
+      (unknown-from block (+ i 1)
+                    (if (and (kind-is? k :keyword) (required-field? (keyword-of k)))
+                      acc
+                      (document-vector-conj acc k))))))
+
+(defn- fields-problem [block :document] :document
+  (document-map (kw :problem) (kw :incidence/fields)
+                (kw :missing) (set-of (missing-from block (required-fields) 0 (document-vector)))
+                (kw :unknown) (set-of (unknown-from block 0 (document-vector)))))
+
 (defn- refs-from? [s :document i :i64] :bool
   (if (>= i (document-count s))
     true
@@ -249,11 +294,17 @@
 ;; Every member of the set A is in the set B.
 (defn- subset? [a :document b :document] :bool (within-from? (members a) b 0))
 
-(defn- is-one? [s :document x :document] :bool (document-equal? s (document-set x)))
+;; Set equality by count and membership. document-equal? compares set members
+;; in stored order at amu 82e89490, and a set read from EDN keeps its text
+;; order while document-set sorts, so two equal sets can compare unequal.
+(defn- is-one? [s :document x :document] :bool
+  (and (= 1 (document-count s)) (document-set-contains? s x)))
 
 ;; S is the set of X and Y (one member when they are equal).
 (defn- is-pair? [s :document x :document y :document] :bool
-  (if (document-equal? x y) (is-one? s x) (document-equal? s (document-set x y))))
+  (if (document-equal? x y)
+    (is-one? s x)
+    (and (= 2 (document-count s)) (document-set-contains? s x) (document-set-contains? s y))))
 
 (defn- empty-set? [s :document] :bool (= 0 (document-count s)))
 
@@ -436,7 +487,7 @@
   (if (not (kind-is? block :map))
     (problem-map :incidence/not-a-map)
     (if (not (closed-fields? block))
-      (problem-map :incidence/fields)
+      (fields-problem block)
       (if (not (kind-is? (at block :incidence/kind) :keyword))
         (problem-map :incidence/kind)
         (if (not (roles? (at block :incidence/roles)))
