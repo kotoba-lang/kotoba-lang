@@ -1,4 +1,4 @@
-;; Native checks for kotoba.lang.incidence slices 1-4 (KOTOBA-1017).
+;; Native checks for kotoba.lang.incidence slices 1-5 (KOTOBA-1017).
 ;; `main` returns the number of failed checks; 0 is a pass. Every refusal is
 ;; the admitted block with one change.
 (ns kotoba.lang.incidence-test
@@ -375,6 +375,103 @@
      ;; a non-map has no field detail
      (check (= 1 (document-count (fields-of (document-vector)))))))
 
+;; ── the datom plane (slice 5) ──────────────────────────────────────────────
+;; After test/kotoba/lang/incidence_datoms_test.cljk.
+
+(defn- round-trips [b :document] :i64
+  (let [c (cid-of b)]
+    (check (and (not (= c "")) (document-equal? b (i/from-datoms c (i/datoms c b)))))))
+
+;; The triples of B (addressed by its CID) whose :p is P, as a vector.
+(defn- with-p [b :document p :document] :document
+  (let [ts (document-edn-read
+            (let [t (document-edn-print (i/datoms (cid-of b) b))]
+              (string-concat "[" (string-concat (string-substring t 2 (- (string-byte-length t) 1)) "]"))))]
+    (with-p-from ts p 0 (document-vector))))
+
+(defn- with-p-from [ts :document p :document i :i64 acc :document] :document
+  (if (>= i (document-count ts))
+    acc
+    (let [t (option-value-of [:option :document] (document-vector-at ts i) (document-null))]
+      (with-p-from ts p (+ i 1)
+                   (if (document-equal? p (field t :p)) (document-vector-conj acc t) acc)))))
+
+(defn- objects [ts :document i :i64 acc :document] :document
+  (if (>= i (document-count ts))
+    acc
+    (objects ts (+ i 1)
+             (document-vector-conj acc (field (option-value-of [:option :document]
+                                                               (document-vector-at ts i)
+                                                               (document-null))
+                                              :o)))))
+
+(defn- every-about? [ts :document s :string i :i64] :bool
+  (if (>= i (document-count ts))
+    true
+    (if (document-equal? (document-string s)
+                         (field (option-value-of [:option :document] (document-vector-at ts i)
+                                                 (document-null))
+                                :s))
+      (every-about? ts s (+ i 1))
+      false)))
+
+(defn- two-constituents [] :document
+  (with (block) :incidence/roles
+        (document-map (kw :organization/constituent) (document-set (alice) (bob)))))
+
+;; The triple text of a block that is not this one.
+(defn- noise-text [] :string
+  " {:s \"bafyOTHER\" :p :incidence/kind :o :something/else} {:s \"bafyOTHER\" :p :organization/constituent :o {:ref/type :did :ref/value \"did:key:z6Mkbob\"}}")
+
+;; The triples of B and the noise, read from EDN text (not in sorted order).
+(defn- with-noise [b :document] :document
+  (let [t (document-edn-print (i/datoms (cid-of b) b))]
+    (document-edn-read
+     (string-concat (string-concat (string-substring t 0 (- (string-byte-length t) 1)) (noise-text)) "}"))))
+
+(defn- reserved-refused [role :keyword] :i64
+  (let [b (with (block) :incidence/roles (document-map (kw role) (one (alice))))]
+    (+ (check (not (i/projectable? b)))
+       (check (document-equal? (document-null) (i/datoms (cid-text) b))))))
+
+(defn- datom-checks [] :i64
+  (+ (round-trips (block))
+     (check (= 4 (document-count (i/datoms (cid-of (block)) (block)))))
+     (round-trips (two-constituents))
+     (round-trips (added))
+     (round-trips (with (with (with (block) :incidence/parents (one (ca)))
+                             :incidence/evidence (one (ca)))
+                       :incidence/policies (one (ca))))
+     ;; facts are qualified, so a fact key equal to a structural predicate or a role stays distinct
+     (round-trips (with (block) :incidence/facts
+                        (document-map (kw :organization/name) (document-string "Alice")
+                                      (kw :organization/kind) (kw :person)
+                                      (kw :incidence/kind) (kw :not-the-kind)
+                                      (kw :organization/constituent) (document-string "not the role"))))
+     (let [b (with-fact (block) :incidence/kind (kw :not-the-kind))]
+       (check (= 1 (document-count (with-p b (kw :incidence/kind))))))
+     ;; a role that would collide is refused, not flattened
+     (reserved-refused :incidence/kind) (reserved-refused :incidence/parents)
+     (reserved-refused :incidence/evidence) (reserved-refused :incidence/policies)
+     ;; roles are the joinable form
+     (let [os (objects (with-p (two-constituents) (kw :organization/constituent)) 0 (document-vector))]
+       (check (and (= 2 (document-count os))
+                   (document-equal? (document-set (alice) (bob))
+                                    (document-set (option-value-of [:option :document] (document-vector-at os 0) (document-null))
+                                                  (option-value-of [:option :document] (document-vector-at os 1) (document-null)))))))
+     (check (every-about? (with-p (two-constituents) (kw :organization/constituent))
+                          (cid-of (two-constituents)) 0))
+     ;; from-datoms refuses what is not a projection
+     (check (document-equal? (document-null) (i/from-datoms (cid-text) (none))))
+     (check (document-equal? (document-null)
+                             (i/from-datoms (cid-text)
+                                            (document-set (document-map (kw :s) (ca) (kw :p) (kw :incidence/kind) (kw :o) (kw :a))
+                                                          (document-map (kw :s) (ca) (kw :p) (kw :incidence/kind) (kw :o) (kw :b))))))
+     ;; triples about other incidences are ignored, and EDN order does not matter
+     (check (document-equal? (block) (i/from-datoms (cid-of (block)) (with-noise (block)))))
+     (check (document-equal? (two-constituents)
+                             (i/from-datoms (cid-of (two-constituents)) (with-noise (two-constituents)))))))
+
 (defn main [] :i64
   (+ (shape-checks) (vector-checks) (order-checks) (change-checks) (refusal-checks)
-     (known-kind-checks) (fields-checks)))
+     (known-kind-checks) (fields-checks) (datom-checks)))

@@ -6,14 +6,15 @@
 ;; Slice 2: canonical bytes and the CID, byte for byte with the reference.
 ;; Slice 3: the known-kind checks (organization and dataspace kinds).
 ;; Slice 4: the :missing and :unknown sets of the :incidence/fields diagnostic.
-;; Not yet ported: datoms, admission and projection.
+;; Slice 5: the datom plane (projectable?, datoms, from-datoms).
+;; Not yet ported: addressed envelopes, admission and projection.
 ;;
 ;; A diagnostic is a :document map {:problem KEYWORD ...}; no problem is
 ;; (document-null), the native spelling of nil.
 (ns kotoba.lang.incidence
   (:export [payload-version typed-ref ref? cid? incidence incidence-error ok? problem
             identity-payload canonical-bytes canonical-hex incidence-cid
-            canonical-error])
+            canonical-error projectable? datoms from-datoms])
   (:require [multiformats.cid :as cid] [multiformats.sha256 :as sha]))
 
 (defn payload-version [] :i64 1)
@@ -159,7 +160,8 @@
 ;; the reference: (set-difference required-fields actual) and the reverse.
 ;; There is no set constructor that grows on native, so a set is built as a
 ;; vector and read back through its EDN text (as kotoba.lang.coll/set-of).
-;; Map keys are distinct, so the text never repeats a member. The reader keeps
+;; The caller passes distinct members (map keys, or the triples of one block),
+;; so the text never repeats a member. The reader keeps
 ;; text order, so the vector is sorted first: the set is then stored in the
 ;; order document-set uses, and document-equal? agrees with a constructed set.
 
@@ -758,3 +760,153 @@
 
 (defn incidence-cid [block :document] :string
   (cid/cidv1 113 (sha/digest-hex (canonical-bytes block))))
+
+;; ── the datom plane ────────────────────────────────────────────────────────
+;;
+;; The reference is datoms / from-datoms in incidence.cljk: a block addressed
+;; by CID is the set of {:s cid :p predicate :o value} triples -- the kind, one
+;; triple per role participant (the role keyword is the predicate), one per
+;; fact (predicate [:incidence/fact k]) and one per parent, evidence and
+;; policy CID -- and from-datoms reads the block back. A block whose role key
+;; is a structural predicate, or a vector, is not projectable and has no
+;; triples (nil).
+;;
+;; Native differences: a block, roles or facts that is not a map has no
+;; triples here (the reference throws), and a set of triples is built through
+;; its sorted EDN text (set-of above).
+
+(defn- reserved? [p :document] :bool
+  (and (kind-is? p :keyword)
+       (let [k (keyword-of p)]
+         (or (= k :incidence/kind) (= k :incidence/parents) (= k :incidence/evidence)
+             (= k :incidence/policies)))))
+
+(defn- role-keys-from? [roles :document i :i64] :bool
+  (if (>= i (document-count roles))
+    true
+    (let [k (entry-key (entry-at roles i))]
+      (if (or (reserved? k) (kind-is? k :vector)) false (role-keys-from? roles (+ i 1))))))
+
+(defn projectable? [block :document] :bool
+  (and (kind-is? block :map)
+       (kind-is? (at block :incidence/roles) :map)
+       (role-keys-from? (at block :incidence/roles) 0)))
+
+(defn- triple [s :document p :document o :document] :document
+  (document-map (kw :s) s (kw :p) p (kw :o) o))
+
+(defn- fact-predicate [k :document] :document (document-vector (kw :incidence/fact) k))
+
+(defn- fact-predicate? [p :document] :bool
+  (and (kind-is? p :vector) (= 2 (document-count p))
+       (document-equal? (member-at p 0) (kw :incidence/fact))))
+
+;; ACC with one triple (S P member) per member of the vector MS.
+(defn- member-triples [acc :document s :document p :document ms :document i :i64] :document
+  (if (>= i (document-count ms))
+    acc
+    (member-triples (document-vector-conj acc (triple s p (member-at ms i))) s p ms (+ i 1))))
+
+(defn- set-triples [acc :document s :document p :document xs :document] :document
+  (if (kind-is? xs :set) (member-triples acc s p (members xs) 0) acc))
+
+(defn- role-triples [acc :document s :document roles :document i :i64] :document
+  (if (>= i (document-count roles))
+    acc
+    (let [e (entry-at roles i)]
+      (role-triples (set-triples acc s (entry-key e) (entry-val e)) s roles (+ i 1)))))
+
+(defn- fact-triples [acc :document s :document facts :document i :i64] :document
+  (if (>= i (document-count facts))
+    acc
+    (let [e (entry-at facts i)]
+      (fact-triples (document-vector-conj acc (triple s (fact-predicate (entry-key e)) (entry-val e)))
+                    s facts (+ i 1)))))
+
+(defn- field-triples [acc :document s :document block :document f :keyword] :document
+  (set-triples acc s (kw f) (at block f)))
+
+(defn datoms [cid :string block :document] :document
+  (if (not (and (projectable? block) (kind-is? (at block :incidence/facts) :map)))
+    (document-null)
+    (let [s (document-string cid)
+          v0 (document-vector (triple s (kw :incidence/kind) (at block :incidence/kind)))
+          v1 (role-triples v0 s (at block :incidence/roles) 0)
+          v2 (fact-triples v1 s (at block :incidence/facts) 0)
+          v3 (field-triples v2 s block :incidence/parents)
+          v4 (field-triples v3 s block :incidence/evidence)
+          v5 (field-triples v4 s block :incidence/policies)]
+      (set-of v5))))
+
+;; The triples of TS (a vector) whose :s is S.
+(defn- mine-from [ts :document s :document i :i64 acc :document] :document
+  (if (>= i (document-count ts))
+    acc
+    (let [t (member-at ts i)]
+      (mine-from ts s (+ i 1)
+                 (if (and (kind-is? t :map) (document-equal? s (at t :s)))
+                   (document-vector-conj acc t)
+                   acc)))))
+
+;; The :o of every triple in MINE whose :p is P.
+(defn- objects-of [mine :document p :document i :i64 acc :document] :document
+  (if (>= i (document-count mine))
+    acc
+    (let [t (member-at mine i)]
+      (objects-of mine p (+ i 1)
+                  (if (document-equal? p (at t :p)) (document-vector-conj acc (at t :o)) acc)))))
+
+(defn- all-equal-from? [v :document x :document i :i64] :bool
+  (if (>= i (document-count v))
+    true
+    (if (document-equal? x (member-at v i)) (all-equal-from? v x (+ i 1)) false)))
+
+;; Exactly one distinct value in V.
+(defn- one-distinct? [v :document] :bool
+  (and (> (document-count v) 0) (all-equal-from? v (member-at v 0) 1)))
+
+(defn- vector-of [m :document k :document] :document
+  (option-value-of [:option :document] (document-get m k) (document-vector)))
+
+;; Role -> vector of participants, from the triples that are neither
+;; structural nor facts.
+(defn- role-vectors [mine :document i :i64 acc :document] :document
+  (if (>= i (document-count mine))
+    acc
+    (let [t (member-at mine i)
+          p (at t :p)]
+      (role-vectors mine (+ i 1)
+                    (if (or (reserved? p) (fact-predicate? p))
+                      acc
+                      (document-assoc acc p (document-vector-conj (vector-of acc p) (at t :o))))))))
+
+(defn- role-sets [vs :document i :i64 acc :document] :document
+  (if (>= i (document-count vs))
+    acc
+    (let [e (entry-at vs i)]
+      (role-sets vs (+ i 1) (document-assoc acc (entry-key e) (set-of (entry-val e)))))))
+
+(defn- facts-from [mine :document i :i64 acc :document] :document
+  (if (>= i (document-count mine))
+    acc
+    (let [t (member-at mine i)
+          p (at t :p)]
+      (facts-from mine (+ i 1)
+                  (if (fact-predicate? p) (document-assoc acc (member-at p 1) (at t :o)) acc)))))
+
+(defn- structural [mine :document f :keyword] :document
+  (set-of (objects-of mine (kw f) 0 (document-vector))))
+
+(defn from-datoms [cid :string triples :document] :document
+  (if (not (kind-is? triples :set))
+    (document-null)
+    (let [mine (mine-from (members triples) (document-string cid) 0 (document-vector))
+          kinds (objects-of mine (kw :incidence/kind) 0 (document-vector))]
+      (if (not (one-distinct? kinds))
+        (document-null)
+        (document-map (kw :incidence/kind) (member-at kinds 0)
+                      (kw :incidence/roles) (role-sets (role-vectors mine 0 (document-map)) 0 (document-map))
+                      (kw :incidence/facts) (facts-from mine 0 (document-map))
+                      (kw :incidence/parents) (structural mine :incidence/parents)
+                      (kw :incidence/evidence) (structural mine :incidence/evidence)
+                      (kw :incidence/policies) (structural mine :incidence/policies))))))
