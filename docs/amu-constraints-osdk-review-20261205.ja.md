@@ -177,4 +177,4 @@ set は数と `document-set-contains?` で比べるように直した（#931）�
 ## 7. 起票した issue
 
 - §5 の 1〜4: kotoba-lang/amu#1911、#1912、#1913、#1914。
-- AC11: 本 PR と同時に起票（番号は Linear KOTOBA-1017 に記録）。
+- AC11: kotoba-lang/amu#1915。
