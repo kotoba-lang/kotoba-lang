@@ -22,6 +22,7 @@ def main():
  refuse('home_command',['hero','../ja'])
  refuse('aiueos_body',['en'],'aiueos-release.edn')
  refuse('aiueos_body',['fr'])
+ refuse('article_page',['research','fr'])
  refuse('publication_json',[],'library-publication.edn')
  # The native article head is emitted before an invalid section is refused.
  # Job.run must reject that stdout before any publishable fragment is staged.
