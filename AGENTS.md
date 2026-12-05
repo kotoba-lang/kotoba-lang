@@ -50,12 +50,22 @@ hosted runtime permissions in the earlier whole-component Q9 contract.
   per pair. Native entry so far (amu#1848): a lone `check FILE.cljk` and
   `definition-cids FILE.cljk`; compile, run, lock and project routes are
   `.kotoba` only, and `.edn` has no native entry yet.
+  Dated measurement evidence under `docs/evidence/` may keep the reproduction
+  scripts it was measured with, including `.clj` and `.cljs`: they are
+  evidence, not source, and never enter a build, test, packaging or runtime
+  closure (owner decision 2026-12-05, KOTOBA-1023 D3).
 - Every target uses the qualified Amu selfhost-built Kotoba and Amu CLI for
   source checks, project builds, packaging and execution. `--jvm-free` alone
   does not qualify the compiler or exclude Node/NBB/C.
 - Build, test, parity and soak closures must not depend on NBB, KBB,
   Clojure, Java/JVM, GraalVM, Node, a C compiler/loader/runtime, or wrappers
   invoking them. Record actual process traces and compiler generations.
+  `package.json` scripts that call such tools are oracle routes and are named
+  `oracle:*` (owner decision 2026-12-05, KOTOBA-1023 D4). `site:build:cljk`
+  keeps its name as the owner-retained comparison build below. Any other case
+  is listed with its reason in `native/repo-layout-exceptions.edn`. amu checks
+  this rule and the `oracle/` rule above in the `native-typed` job
+  (`native/src/kotoba/lang/repo_layout.kotoba`).
 - Port oracle behavior to Kotoba/native or selfhost-produced Wasm, retaining
   content-addressed golden vectors and historical observations as evidence.
   Do not retain a hosted oracle as a required comparison route.
@@ -90,10 +100,12 @@ CIDs, outputs) when porting a construct or checking cljk/edn-sugar vs pure
 
 - Record the exact command, tool versions, inputs and outputs as data
   (evidence, with the date); keep downloads minimal and say what was fetched.
-- It never appears in CI, a gate script, a workflow, a build, packaging or a
-  runtime path, and is never a fallback or a required comparison route. The
-  CDCI ban on JVM/nbb is unchanged; a native result must not silently fall
-  back to it.
+- It never enters a gate verdict, a build, packaging or a runtime path, and
+  is never a fallback or a required comparison route; a native result must
+  not silently fall back to it. In CI it may run only as described in the
+  CI-exception and hosted-tooling items below (oracle jobs for `.cljc`
+  languages; hosted tooling for the listed languages). The CDCI ban on
+  JVM/nbb (JUN-290) was withdrawn on 2026-11-17.
 - A reference value is evidence of the reference's behavior. It is not proof
   that a native implementation is correct, and a mismatch is reported, not
   forced to agree.
@@ -101,7 +113,10 @@ CIDs, outputs) when porting a construct or checking cljk/edn-sugar vs pure
   2026-11-06; Hy replaced by Basilisp 2026-11-07): the old reference implementations and
   prototypes in those languages. The same rules apply
   to every use, including a Workflow subagent running one on a developer machine: one-off,
-  dated evidence, never in CI, gates, builds or runtime paths.
+  dated evidence, never in gate verdicts, builds or runtime paths. As an oracle job in CI,
+  only the `.cljc` languages below are allowed; C, Python and Fennel are local-only as an
+  oracle and may appear in CI only as hosted tooling (canonical: the language-by-context
+  table in `com-junkawasaki/root/AGENTS.md`).
 - Every language that supports `.cljc` is also an oracle language (owner decision 2026-11-07), for
   example Clojure, ClojureScript, ClojureCLR, Babashka, Squint, Cherry, ClojureDart, jank, Clojerl, Lokke
   and Phel. The unverified candidate table is `docs/oracle-cljc-dialects-20261107.md`; confirm the tool
@@ -161,11 +176,19 @@ not restore JVM/NBB in CI or change other products' native-only contracts.
 The site's default build is the explicit macOS ARM64 native builder documented
 in `site/native/BUILD.md`; source/data pins and negative controls are required.
 The previous Workers Builds Node/NBB automatic build/deploy trigger is removed
-for the native cutover. There is no qualified Linux CI replacement yet; the
+for the native cutover. There is no qualified Linux CI replacement yet (the
+Linux workflow below generates a full candidate but is a non-required
+diagnostic and never deploys); the
 local native build, route/DOM observer and refusal controls cover this release,
 while automated cloud rebuilding and other native targets remain unqualified.
 Keep the owner's explicitly retained local `site:build:cljk` route independent.
 Neither generation nor publication may silently select it as a fallback.
+
+Site deploys (`site:deploy`, `site/native/publish_site.py`) run only on the
+owner's explicit instruction (owner decision 2026-12-05, KOTOBA-1023 D6). The
+global instruction to deploy after a merge when a repository has a deploy step
+does not apply to this site: a merge that changes site inputs stays undeployed
+until the owner asks.
 
 ## Linux site observation (KOTOBA-160, 2026-11-05)
 
@@ -173,7 +196,30 @@ The Linux workflow is a bounded native diagnostic: immutable static Amu ELF,
 native execution/refusals and actual producer-source compilation. It neither
 reinstates the retired hosted build nor claims a qualified native release
 controller. Python only stages bytes and observes the native processes.
+
+As of 2026-12-05 (KOTOBA-1019) `.github/workflows/native-site-linux.yml` runs
+two matrix profiles. `release-source` observes native verdicts and refusals.
+`current-source` also generates the complete Linux site candidate in a cgroup
+(4 CPUs, 8 GiB, no swap) and runs the hosted check scripts `check_docs.py`,
+`verify_site.py`, `compare_native_candidate.py`, `qualify_linux.py`,
+`check_release_failures.py` and `qualify_cloudflare_build.py` (the 1200 s
+Cloudflare budget and the stage budgets in `site/native/BUILD.md`). Neither is
+a required check, and neither deploys. While `current-source` is a
+diagnostic and not a required check, these hosted scripts may decide its
+pass/fail. Before it becomes a required check, its verdicts move to Kotoba /
+Amu native tools, as JUN-974 requires for gates (owner decision 2026-12-05,
+KOTOBA-1023 D5).
+
 Full Linux rendering, the native controller, locale/catalog and byte parity
 remain explicit qualification requirements before automatic release. There
 is no production deploy step, npm install or CLJK fallback in this diagnostic;
 the existing local CLJK build/source/dependencies must remain intact.
+
+CI checks on `main` (owner decision 2026-12-05, KOTOBA-1023 D1 and D2):
+`site-release-observation` (`.github/workflows/native-site-release-observation.yml`)
+and `native-typed` run on every pull request and are required checks.
+`linux-native-observation (current-source)` stays path-filtered and not
+required. Its Cloudflare 20-minute timing verdict is the separate,
+non-required `cloudflare-20m-timing` job, because runner speed alone moves
+it. Treating a slow runner's timing as inconclusive, and shortening
+`locale_generation` itself, are tracked in JUN-1443.
