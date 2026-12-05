@@ -23,9 +23,11 @@ The palette is declared once in `preview.css` under `:root` and adapts via
 | `--ink` | `#172c29` | `#f0f5ee` | Primary text |
 | `--muted` | `#415e57` | `#b4c8bf` | Secondary text, descriptions, disabled labels |
 | `--action` | `#00655b` | `#8ee0c5` | Deep green primary action and link color |
+| `--action-hover` | `#005047` | `#a9eedd` | Hover color for links and primary buttons (darker in light, lighter in dark) |
 | `--on-action` | `#fffdf7` | `#0d241d` | Text and icons placed on `--action` |
 | `--focus` | `#8e381e` | `#ffac84` | Warm accent for the focus ring and error emphasis |
-| `--line` | `#71867e` | `#899e94` | Hairline borders, rules, and the fine hero texture |
+| `--line` | `#71867e` | `#899e94` | Hairline borders and rules; the base color of `--rule` |
+| `--rule` | `--line` at 22% (`color-mix`) | `--line` at 22% (`color-mix`) | Decorative ruled-paper lines in the hero texture only; never used for a boundary that carries meaning, such as a control edge, focus or error |
 | `--radius` | `.875rem` | `.875rem` | Corner radius for panels, cards, and controls |
 
 `color-scheme: light dark` lets the browser render form controls and
@@ -62,11 +64,16 @@ interactive examples keep `min-block-size: 44px` with no fixed text heights.
 This preview is documentation only; it changes no runtime behavior. For the
 normative migration register, the working rules are:
 
+- Scope (AWAI-4144): these rules apply to new surfaces, surfaces being
+  modified, and release candidates.
 - Freeze new dependencies on `jp-go-dds`; do not add new imports or build
   edges to it.
-- Existing compatibility APIs stay explicitly available until their
-  consumers and their replacements are verified; do not remove or silently
-  re-scope them ahead of that verification.
+- Existing references to `jp-go-dds` and its compatibility APIs are
+  migration debt scheduled for removal, not a supported long-term surface.
+  They stay available only until their consumers and replacements are
+  verified; do not remove or silently re-scope them ahead of that
+  verification.
+- Gate G2 cannot exempt a surface in scope from these rules.
 - Preserve semantic operations across the migration: consent flows,
   Content-Security-Policy behavior, locale handling, and native build
   behavior must remain unchanged.
