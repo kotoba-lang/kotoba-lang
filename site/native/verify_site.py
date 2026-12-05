@@ -6,7 +6,7 @@ explicit, and records the reference hashes; it is not a native-build fallback.
 """
 import argparse,hashlib,json,re,xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin,urlsplit
 from check_footers import Tree,normalize
 from build_support import sha
 STAMPS={'site/native/'+n+'.kotoba' for n in ['home_body_shell','library_body_shell','article_body','blog_body','legal_body','sponsor_body','start_card_body','aiueos_body']}
@@ -105,7 +105,7 @@ def observe(build,reference=None,port_reference=None):
  if sha(build/'inputs.json')!=receipt['inputsSha256']:raise ValueError('input manifest drift')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')
  files={str(p.relative_to(root)):sha(p) for p in root.rglob('*') if p.is_file()}
- if files!=receipt['files'] or len(files)!=189+len(receipt.get('docsFiles',[])):raise ValueError('candidate file/hash drift')
+ if files!=receipt['files'] or len(files)!=189+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[])):raise ValueError('candidate file/hash drift')
  sitemap=ET.parse(root/'sitemap.xml');canonical_urls=set();json.loads((root/'.well-known/kotoba-libraries.json').read_text())
  report={'status':'PASS_NATIVE_SITE_OBSERVATION','buildReceiptSha256':sha(build/'receipt.json'),'files':files,'reference':{},'differences':{},'generatorStampNormalization':sorted(STAMPS),'published':False,'reviewedPortDifferences':{},'normalizationRules':['URL resolution','explicit native generator stamps','head metadata field order (style/script order retained)','equivalent hreflang aria-current true/page','LTR English source islands']}
  programs={}
@@ -168,6 +168,29 @@ def observe(build,reference=None,port_reference=None):
  if receipt.get('docsFiles'):
   from check_docs import observe_pages
   report['docs']=observe_pages(build)
+ if receipt.get('researchFiles'):
+  expected_research=['research/disk-format-filesystem-20261201/index.html','ja/research/disk-format-filesystem-20261201/index.html']
+  if receipt.get('researchPages')!=expected_research or receipt.get('researchFiles')!=expected_research:raise ValueError('research route set mismatch')
+  for tag,rel_path in (('en',expected_research[0]),('ja',expected_research[1])):
+   canonical='https://kotoba-lang.org/'+('' if tag=='en' else 'ja/')+'research/disk-format-filesystem-20261201/'
+   page_node=dom((root/rel_path).read_bytes(),canonical,True)
+   if dict(one(page_node,'html')[1]).get('lang')!=tag:raise ValueError('research lang '+rel_path)
+   one(page_node,'h1')
+   head_links=[dict(n[1]) for n in find(one(page_node,'head'),'link')]
+   if [l.get('href') for l in head_links if l.get('rel')=='canonical']!=[canonical]:raise ValueError('research canonical '+rel_path)
+   for lang,exp_url in (('en','https://kotoba-lang.org/research/disk-format-filesystem-20261201/'),('ja','https://kotoba-lang.org/ja/research/disk-format-filesystem-20261201/')):
+    if not any(l.get('rel')=='alternate' and l.get('hreflang')==lang and l.get('href')==exp_url for l in head_links):raise ValueError('research alternate '+rel_path)
+   anchors=[dict(n[1]) for n in find(page_node,'a')]
+   for lang,exp_url in (('en','https://kotoba-lang.org/research/disk-format-filesystem-20261201/'),('ja','https://kotoba-lang.org/ja/research/disk-format-filesystem-20261201/')):
+    if not any(a.get('hreflang')==lang and a.get('href')==exp_url for a in anchors):raise ValueError('research switcher '+rel_path)
+   docs_expected='https://kotoba-lang.org/'+('ja/' if tag=='ja' else '')+'docs/amu/'
+   if not any(a.get('href')==docs_expected for a in anchors):raise ValueError('research docs link '+rel_path)
+   for a in anchors:
+    href=a.get('href','')
+    if href.startswith('https://kotoba-lang.org/'):
+     sp=urlsplit(href).path
+     if sp!='/' and sp.lstrip('/') not in files and (sp.rstrip('/')+'/index.html').lstrip('/') not in files:raise ValueError(('research broken route',rel_path,href))
+  report['research']={'pages':len(expected_research),'languages':['en','ja'],'sameOriginNavigation':True}
  if report['differences']:report['status']='NATIVE_SITE_DIFFERENCES_REVIEW_REQUIRED'
  (build/'observation.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
  return report

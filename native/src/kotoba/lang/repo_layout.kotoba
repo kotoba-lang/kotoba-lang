@@ -1,0 +1,198 @@
+;; Repository layout and closure rules, native typed check (KOTOBA-1019 P5).
+;;
+;; AGENTS.md: `.clj`, `.cljc` and `.cljs` may remain only under a project-root
+;; `oracle/` holding an `ORACLE.edn`, or as dated evidence under
+;; `docs/evidence/` (KOTOBA-1023 D3). Build and test closures must not depend
+;; on NBB, KBB, Clojure, Java/JVM, GraalVM or Node; a package.json script that
+;; calls such a tool is an oracle route and is named `oracle:*` (KOTOBA-1023
+;; D4). Both were prose only; this module decides them over data that a hosted
+;; driver stages without judging:
+;;
+;;   {:paths-text "tracked/path\ntracked/path\n..."   ; one path per line
+;;    :scripts    [["package.json script name" "command"] ...]
+;;    :exceptions {:paths   [["path" "reason"] ...]
+;;                 :scripts [["name" "reason"] ...]}}
+;;
+;; An exception excuses a current violation only. An exception that no longer
+;; matches a violation, or that has an empty reason, is itself a violation, so
+;; the list cannot go stale silently.
+;;
+;; first-violation encodes KIND * 1000000 + INDEX, or -1 when clean. INDEX
+;; points into the list the kind names, so a driver can echo the item:
+;;   1 line of :paths-text     2 script in :scripts
+;;   3 entry of :exceptions :paths   4 entry of :exceptions :scripts
+;;   5 line of :paths-text: a Clojure source under oracle/ with no oracle/ORACLE.edn
+;;
+;; The paths are one string, not a vector, because document-vector-at costs
+;; O(index) at amu 82e89490 and amu run allows 5 seconds; a single pass over
+;; the text keeps the check linear.
+(ns kotoba.lang.repo-layout
+  (:export [path-problem script-problem violation-count first-violation]))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+
+;; document-get traps on a non-map at amu 82e89490, so check the kind first.
+(defn- at [m :document k :keyword] :document
+  (if (= :map (document-kind m))
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+
+(defn- text [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- size [v :document] :i64
+  (if (= :vector (document-kind v)) (document-count v) 0))
+
+;; ── text predicates ─────────────────────────────────────────────────────────
+
+(defn- ends-with? [s :string suffix :string] :bool
+  (let [n (string-byte-length s) m (string-byte-length suffix)]
+    (and (>= n m) (= suffix (string-substring s (- n m) n)))))
+
+(defn- starts-with? [s :string prefix :string] :bool
+  (= 0 (string-index-of s prefix)))
+
+(defn- clojure-source? [p :string] :bool
+  (or (ends-with? p ".clj") (ends-with? p ".cljc") (ends-with? p ".cljs")))
+
+;; A word starts at the beginning, after a blank, `/`, `(` or a shell
+;; separator, and ends at the end, before a blank, `)` or a shell separator.
+(defn- separator? [c :i64] :bool
+  (or (= c 32) (= c 9) (= c 38) (= c 59) (= c 124)))
+
+(defn- boundary-before? [s :string i :i64] :bool
+  (if (= i 0)
+    true
+    (let [c (string-code-point-at s (- i 1))]
+      (or (separator? c) (= c 47) (= c 40)))))
+
+(defn- boundary-after? [s :string j :i64] :bool
+  (if (>= j (string-byte-length s))
+    true
+    (let [c (string-code-point-at s j)]
+      (or (separator? c) (= c 41)))))
+
+(defn- word-from? [s :string w :string from :i64] :bool
+  (let [i (string-index-of-from s w from)]
+    (if (< i 0)
+      false
+      (if (and (boundary-before? s i) (boundary-after? s (+ i (string-byte-length w))))
+        true
+        (word-from? s w (+ i 1))))))
+
+(defn- word? [s :string w :string] :bool (word-from? s w 0))
+
+;; ── the two rules ───────────────────────────────────────────────────────────
+
+(defn path-problem [p :string] :keyword
+  (if (and (clojure-source? p) (not (starts-with? p "oracle/"))
+           (not (starts-with? p "docs/evidence/")))
+    :layout/clojure-source-outside-oracle
+    :none))
+
+(defn script-problem [command :string] :keyword
+  (if (or (word? command "kbb") (word? command "nbb") (word? command "bb")
+          (word? command "java") (word? command "clojure") (word? command "clj")
+          (word? command "node") (word? command "npx") (word? command "native-image"))
+    :closure/hosted-tool
+    :none))
+
+;; ── over the staged input ───────────────────────────────────────────────────
+;; Each list is looked up once and passed down; amu run allows 5 seconds.
+
+(defn- key-at [entries :document i :i64] :string (text (nth-doc (nth-doc entries i) 0)))
+(defn- val-at [entries :document i :i64] :string (text (nth-doc (nth-doc entries i) 1)))
+
+(defn- listed? [entries :document key :string] :bool
+  (let [n (size entries)]
+    (loop [i 0]
+      (if (>= i n) false (if (= key (key-at entries i)) true (recur (+ i 1)))))))
+
+(defn- line-end [s :string from :i64] :i64
+  (let [i (string-index-of-from s "\n" from)]
+    (if (< i 0) (string-byte-length s) i)))
+
+;; What a path line means for one kind: 1 an unexcused path violation,
+;; 5 an oracle Clojure source while the manifest is missing.
+(defn- path-hit? [p :string pe :document manifest :bool kind :i64] :bool
+  (if (= kind 1)
+    (and (not (= :none (path-problem p))) (not (listed? pe p)))
+    (and (not manifest) (clojure-source? p) (starts-with? p "oracle/"))))
+
+;; Count of path lines that hit, or with `first` the line index of the first
+;; one (-1 when none).
+(defn- scan-paths [ps :string pe :document manifest :bool kind :i64 first :bool] :i64
+  (let [n (string-byte-length ps)]
+    (loop [pos 0 line 0 c 0]
+      (if (>= pos n)
+        (if first -1 c)
+        (let [end (line-end ps pos)
+              p (string-substring ps pos end)]
+          (if (and (> (string-byte-length p) 0) (path-hit? p pe manifest kind))
+            (if first line (recur (+ end 1) (+ line 1) (+ c 1)))
+            (recur (+ end 1) (+ line 1) c)))))))
+
+(defn- framed [ps :string] :string (string-concat "\n" (string-concat ps "\n")))
+
+;; Is `key` one whole line of the paths? `hay` is (framed paths): one search,
+;; no per-line work.
+(defn- has-line? [hay :string key :string] :bool
+  (>= (string-index-of hay (string-concat "\n" (string-concat key "\n"))) 0))
+
+;; A script named oracle:* may call hosted tools (AGENTS.md, KOTOBA-1023 D4).
+(defn- oracle-script? [name :string] :bool (starts-with? name "oracle:"))
+
+(defn- violating-script? [ss :document key :string] :bool
+  (let [n (size ss)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (if (and (= key (key-at ss i)) (not (oracle-script? key))
+                 (not (= :none (script-problem (val-at ss i)))))
+          true
+          (recur (+ i 1)))))))
+
+(defn- entry-hit? [hay :string ss :document pe :document se :document kind :i64 i :i64] :bool
+  (if (= kind 2)
+    (and (not (= :none (script-problem (val-at ss i)))) (not (oracle-script? (key-at ss i)))
+         (not (listed? se (key-at ss i))))
+    (if (= kind 3)
+      (let [k (key-at pe i)]
+        (or (= 0 (string-byte-length (val-at pe i))) (not (has-line? hay k))
+            (= :none (path-problem k))))
+      (or (= 0 (string-byte-length (val-at se i))) (not (violating-script? ss (key-at se i)))))))
+
+(defn- scan-entries [hay :string ss :document pe :document se :document kind :i64
+                     first :bool] :i64
+  (let [n (if (= kind 2) (size ss) (if (= kind 3) (size pe) (size se)))]
+    (loop [i 0 c 0]
+      (if (>= i n)
+        (if first -1 c)
+        (if (entry-hit? hay ss pe se kind i)
+          (if first i (recur (+ i 1) (+ c 1)))
+          (recur (+ i 1) c))))))
+
+(defn- scan [input :document kind :i64 first :bool] :i64
+  (let [ps (text (at input :paths-text)) ss (at input :scripts)
+        ex (at input :exceptions) pe (at ex :paths) se (at ex :scripts)]
+    (if (= kind 1)
+      (scan-paths ps pe true kind first)
+      (if (= kind 5)
+        (if (has-line? (framed ps) "oracle/ORACLE.edn")
+          (if first -1 0)
+          (scan-paths ps pe false kind first))
+        (scan-entries (framed ps) ss pe se kind first)))))
+
+(defn violation-count [input :document] :i64
+  (+ (scan input 1 false) (scan input 2 false) (scan input 3 false)
+     (scan input 4 false) (scan input 5 false)))
+
+(defn first-violation [input :document] :i64
+  (loop [kind 1]
+    (if (> kind 5)
+      -1
+      (let [i (scan input kind true)]
+        (if (>= i 0) (+ (* kind 1000000) i) (recur (+ kind 1)))))))
