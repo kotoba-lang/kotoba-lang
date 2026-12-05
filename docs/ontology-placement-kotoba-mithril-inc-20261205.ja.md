@@ -227,11 +227,13 @@ OSDK の object を incidence の正本に直接書き戻させない。
 
 この節の view と、その下の基盤・kinetic・dynamic を、純粋関数と契約 EDN として実装した。言語への統合（`perform` / `handle`）と native の `.kotoba` twin は KOTOBA-1017。
 
-| 層 | 契約 | 実装 | 内容 |
+| 層 | 契約 | 参照実装（oracle） | 内容 |
 |---|---|---|---|
-| 基盤（Inc） | `lang/inc.edn` | `src/kotoba/lang/inc.cljk` | incidence を有限 Inc モデルとして読む。approxEq、最大 bisimulation、selection の健全性、関数性、結合性、商の合同と厳密降下、写像の保存・反射 |
-| semantic | `lang/ripo.edn` | `src/kotoba/lang/ripo.cljk` | RIPO の型付き関係（about / valid-at / transition / observes / supports / continues）、個体 view・二項 link view・単一正本 view、単射のときだけの write-back |
-| kinetic・dynamic | `lang/ripo-kinetic.edn` | `src/kotoba/lang/ripo_kinetic.cljk` | action = resonance のモード選択（proposal → admission → enactment の 3 incidence、権限は注入した検査）、handler（commit / validate-only / return-edits / scenario / replay） |
+| 基盤（Inc） | `lang/inc.edn` | `oracle/src/kotoba/lang/inc.cljc` | incidence を有限 Inc モデルとして読む。approxEq、最大 bisimulation、selection の健全性、関数性、結合性、商の合同と厳密降下、写像の保存・反射 |
+| semantic | `lang/ripo.edn` | `oracle/src/kotoba/lang/ripo.cljc` | RIPO の型付き関係（about / valid-at / transition / observes / supports / continues）、個体 view・二項 link view・単一正本 view、単射のときだけの write-back |
+| kinetic・dynamic | `lang/ripo-kinetic.edn` | `oracle/src/kotoba/lang/ripo_kinetic.cljc` | action = resonance のモード選択（proposal → admission → enactment の 3 incidence、権限は注入した検査）、handler（commit / validate-only / return-edits / scenario / replay） |
+
+参照実装は `oracle/` の `.cljc`（owner 指示 2026-12-05、KOTOBA-1018）。gate・build・実行経路には入らず、正本は `lang/*.edn` の契約と、KOTOBA-1017 で作る `.kotoba` 版。実行方法は `oracle/ORACLE.edn`。
 
 incidence の payload と CID は変えていない。sign と multiplicity は facts の `:inc/signs` / `:inc/mults` から読む（§7 の 3 の決定待ち）。
 
