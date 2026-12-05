@@ -1,6 +1,6 @@
 # Native static site build
 
-`build_site.py` generates the current 229-file site (161 HTML files, including
+`build_site.py` generates the current 230-file site (161 HTML files, including
 2 authored static anatomy pages) on macOS ARM64. All authority parsing,
 localization, CSS/script extraction, JSON rendering and HTML composition run
 in compiled Kotoba programs. Python stages bytes, computes digests and observes
@@ -185,11 +185,22 @@ explicitly includes hidden files; independent artifact readback verified all
 The dated receipt is `docs/evidence/native-site-linux-cloud-20261105.json`.
 
 These results qualify the bounded generation/validation observation, not the
-upstream compiler as a whole or a native automatic release controller. They
-do not establish Cloudflare integrated Builds compatibility: that environment
-has a separate [20-minute build limit](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/).
-No Workers Builds configuration or production trigger is created by this
-workflow. The explicit local CLJK route remains unchanged.
+upstream compiler as a whole or a native automatic release controller.
+
+### Cloudflare 20-minute build qualification
+
+Cloudflare Workers Builds enforces a [20-minute build limit](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/)
+(1200 seconds) in a Linux container with 8GB RAM and 4 vCPUs. To fit this envelope:
+
+- Native producer closures compile in parallel across `--jobs` workers via a thread pool, reducing closure compile time from ~240s to ~65s.
+- The native catalog summary is generated once per build. Locale producers verify its digest against the pinned catalog and taxonomy before using it. The shared rows, catalog summary, home script bundle and extra start pages can run concurrently within the configured worker limit.
+- Native runner executable hashes are cached across invocations, eliminating 680 redundant 2MB file hashing passes.
+- Locales are scheduled with the heavier English and Japanese articles first (LPT scheduling), keeping all four workers saturated.
+- `qualify_cloudflare_build.py` requires monotonic elapsed measurements for the 1200s total ceiling and the individual stages (fetch 60s, compile 300s, locales and site assembly 900s (stopgap, JUN-1443), docs 180s, qualification 180s). Cumulative native subprocess durations are reported separately.
+- In CI the functional qualification (`--build --skip-timing`) and the timing verdict (`--timing-only`, job `cloudflare-20m-timing`) are reported separately (owner decision 2026-12-05, KOTOBA-1023 D1). A local `--build` without `--skip-timing` still checks both.
+- The Linux workflow runs generation and verification in a cgroup with at most 8 GiB RAM, zero swap, and a four-CPU quota. The gate requires start and end snapshots of the same limits, including peak memory and OOM counters.
+- Negative controls exercise timeout refusal (both marginal 1200.5s and historical 1850s), stage budget refusal, memory limit refusal, and candidate drift.
+- Linux candidates remain observation-only; `publish_site.py` refuses Linux publication. The active Mac native deployment remains live in production. No Workers Builds production trigger is created by this slice. The explicit local CLJK route remains unchanged.
 
 ## Native Amu course Docs
 
@@ -215,7 +226,7 @@ rewrite HTML, or derive the sitemap. The new native program rewrites only exact
 Docs href attributes in existing pages; the existing native sitemap program
 then derives the complete sitemap from actual page canonicals. Shared example
 files and `docs-course.css` are copied as static assets with input hashes.
-The complete candidate has 229 files and 161 HTML pages; existing native locale
+The complete candidate has 230 files and 161 HTML pages; existing native locale
 and page gates still cover their original 119 pages and 16 catalogs.
 
 Run the additional observer and real native refusal controls before publication:

@@ -507,6 +507,102 @@ The direction is intentionally incremental and fail-closed.
 Roadmap items are not promises of shipped capability. Current status remains
 authoritative in machine-readable contracts and qualification evidence.
 
+### Workstreams and tracking
+
+Each row maps a direction above to the issues that track it. The links point
+to the internal Linear workspace and are not publicly readable; status lives
+there and is not repeated here. Awai Network applications built on Kotoba are
+tracked on the [Awai Network roadmap](https://awai.network/network/roadmap/).
+
+**Language and compiler (Amu selfhost)**
+
+| Work | Tracking |
+|---|---|
+| Compiler and runtime core on the selfhost path only | [KOTOBA-13](https://linear.app/kotobalabs/issue/KOTOBA-13), [KOTOBA-174](https://linear.app/kotobalabs/issue/KOTOBA-174) |
+| Static targets, f64 admission, plain-emitter flattening | [KOTOBA-161](https://linear.app/kotobalabs/issue/KOTOBA-161), [KOTOBA-168](https://linear.app/kotobalabs/issue/KOTOBA-168) |
+| Descriptor flags and native CI receipts, source-locked static ELF | [KOTOBA-157](https://linear.app/kotobalabs/issue/KOTOBA-157), [KOTOBA-166](https://linear.app/kotobalabs/issue/KOTOBA-166) |
+| Reader and interpreter surface gaps | [KOTOBA-153](https://linear.app/kotobalabs/issue/KOTOBA-153), [KOTOBA-47](https://linear.app/kotobalabs/issue/KOTOBA-47), [KOTOBA-48](https://linear.app/kotobalabs/issue/KOTOBA-48) |
+| CLJK/EDN input sugar equivalence and native definition CIDs | [JUN-579](https://linear.app/kotobalabs/issue/JUN-579), [JUN-582](https://linear.app/kotobalabs/issue/JUN-582), [JUN-588](https://linear.app/kotobalabs/issue/JUN-588) |
+| Pure Kotoba form, core semantics, Wasm/JS gaps, IPLD within selfhost reach | [JUN-950](https://linear.app/kotobalabs/issue/JUN-950), [JUN-951](https://linear.app/kotobalabs/issue/JUN-951), [JUN-952](https://linear.app/kotobalabs/issue/JUN-952), [JUN-962](https://linear.app/kotobalabs/issue/JUN-962) |
+| Native compiler gaps and crashes (records, typed maps, sets, large inputs, macOS ARM arguments, non-ASCII strings) | [JUN-651](https://linear.app/kotobalabs/issue/JUN-651), [JUN-733](https://linear.app/kotobalabs/issue/JUN-733), [JUN-735](https://linear.app/kotobalabs/issue/JUN-735), [JUN-754](https://linear.app/kotobalabs/issue/JUN-754), [JUN-743](https://linear.app/kotobalabs/issue/JUN-743), [JUN-781](https://linear.app/kotobalabs/issue/JUN-781), [JUN-934](https://linear.app/kotobalabs/issue/JUN-934), [JUN-589](https://linear.app/kotobalabs/issue/JUN-589) |
+| Native JS output, wasm32-browser target, x86 multi-module CLI | [JUN-706](https://linear.app/kotobalabs/issue/JUN-706), [JUN-353](https://linear.app/kotobalabs/issue/JUN-353), [JUN-384](https://linear.app/kotobalabs/issue/JUN-384) |
+| Multi-language compilation and common VM, inference-first spec, 99% hardware coverage | [JUN-792](https://linear.app/kotobalabs/issue/JUN-792), [JUN-804](https://linear.app/kotobalabs/issue/JUN-804), [JUN-889](https://linear.app/kotobalabs/issue/JUN-889) |
+| Static runtime wires: spawn and TCP, clock, capability refusals, scoped fs, unlink, macOS TCP | [JUN-292](https://linear.app/kotobalabs/issue/JUN-292), [JUN-360](https://linear.app/kotobalabs/issue/JUN-360), [JUN-364](https://linear.app/kotobalabs/issue/JUN-364), [JUN-752](https://linear.app/kotobalabs/issue/JUN-752), [JUN-758](https://linear.app/kotobalabs/issue/JUN-758), [JUN-817](https://linear.app/kotobalabs/issue/JUN-817) |
+| GPU vendor dispatch and Cortex-M bare-metal output | [JUN-85](https://linear.app/kotobalabs/issue/JUN-85), [JUN-499](https://linear.app/kotobalabs/issue/JUN-499), [JUN-500](https://linear.app/kotobalabs/issue/JUN-500) |
+
+**kotoba-lang.org on the selfhost toolchain**
+
+| Work | Tracking |
+|---|---|
+| Generate and verify the whole site with Amu selfhost | [KOTOBA-160](https://linear.app/kotobalabs/issue/KOTOBA-160), [KOTOBA-179](https://linear.app/kotobalabs/issue/KOTOBA-179) |
+| Measurement scripts, Play and per-operation consent | [KOTOBA-164](https://linear.app/kotobalabs/issue/KOTOBA-164) |
+| Real GUI and app screens on the AIUEOS page | [KOTOBA-167](https://linear.app/kotobalabs/issue/KOTOBA-167) |
+| Top page relabel and benchmark follow-ups | [JUN-573](https://linear.app/kotobalabs/issue/JUN-573), [JUN-580](https://linear.app/kotobalabs/issue/JUN-580) |
+
+**First run and continued use**
+
+| Work | Tracking |
+|---|---|
+| Qualified first-run starter and 20 external successes | [KOTOBA-154](https://linear.app/kotobalabs/issue/KOTOBA-154), [KOTOBA-162](https://linear.app/kotobalabs/issue/KOTOBA-162) |
+| Isolated QEMU trial of the AIUEOS Lisp Machine with 5 people | [KOTOBA-155](https://linear.app/kotobalabs/issue/KOTOBA-155) |
+| Articles and demos that lead to trials; targets and positioning | [KOTOBA-106](https://linear.app/kotobalabs/issue/KOTOBA-106), [KOTOBA-104](https://linear.app/kotobalabs/issue/KOTOBA-104) |
+| Trial cohorts, D7/D30 retention and outside contributions | [KOTOBA-108](https://linear.app/kotobalabs/issue/KOTOBA-108), [KOTOBA-156](https://linear.app/kotobalabs/issue/KOTOBA-156) |
+| Organizational evaluation and embedding | [KOTOBA-107](https://linear.app/kotobalabs/issue/KOTOBA-107) |
+
+**CI and release**
+
+| Work | Tracking |
+|---|---|
+| Fast native CDCI, merge queue, pin regeneration, ephemeral runners | [JUN-332](https://linear.app/kotobalabs/issue/JUN-332), [JUN-358](https://linear.app/kotobalabs/issue/JUN-358), [JUN-629](https://linear.app/kotobalabs/issue/JUN-629), [JUN-631](https://linear.app/kotobalabs/issue/JUN-631), [JUN-818](https://linear.app/kotobalabs/issue/JUN-818), [JUN-759](https://linear.app/kotobalabs/issue/JUN-759), [JUN-852](https://linear.app/kotobalabs/issue/JUN-852), [JUN-1013](https://linear.app/kotobalabs/issue/JUN-1013), [JUN-945](https://linear.app/kotobalabs/issue/JUN-945) |
+| Python gates to Basilisp, native gates without the JVM, landing restored selfhost slices | [JUN-974](https://linear.app/kotobalabs/issue/JUN-974), [JUN-506](https://linear.app/kotobalabs/issue/JUN-506), [JUN-280](https://linear.app/kotobalabs/issue/JUN-280), [JUN-532](https://linear.app/kotobalabs/issue/JUN-532) |
+| Native replacements for the removed hosted CLI and tooling | [JUN-829](https://linear.app/kotobalabs/issue/JUN-829) |
+
+**Performance evidence**
+
+| Work | Tracking |
+|---|---|
+| Correctness-qualified same-host benchmarks and Embench workloads | [KOTOBA-138](https://linear.app/kotobalabs/issue/KOTOBA-138), [KOTOBA-140](https://linear.app/kotobalabs/issue/KOTOBA-140), [KOTOBA-144](https://linear.app/kotobalabs/issue/KOTOBA-144), [KOTOBA-152](https://linear.app/kotobalabs/issue/KOTOBA-152) |
+| One-command reproduction kit and independent reruns | [KOTOBA-141](https://linear.app/kotobalabs/issue/KOTOBA-141), [KOTOBA-142](https://linear.app/kotobalabs/issue/KOTOBA-142), [KOTOBA-143](https://linear.app/kotobalabs/issue/KOTOBA-143) |
+| Benchmarks Game, OpenBenchmarking, Embench upstream review, SPEC | [KOTOBA-121](https://linear.app/kotobalabs/issue/KOTOBA-121), [KOTOBA-123](https://linear.app/kotobalabs/issue/KOTOBA-123), [KOTOBA-119](https://linear.app/kotobalabs/issue/KOTOBA-119), [KOTOBA-122](https://linear.app/kotobalabs/issue/KOTOBA-122) |
+
+**Community**
+
+| Work | Tracking |
+|---|---|
+| Evidence-gated submissions (awesome lists, ELS and FOSDEM 2027) | [KOTOBA-118](https://linear.app/kotobalabs/issue/KOTOBA-118), [KOTOBA-120](https://linear.app/kotobalabs/issue/KOTOBA-120) |
+| CNCF Sandbox fit assessment | [KOTOBA-116](https://linear.app/kotobalabs/issue/KOTOBA-116) |
+| Reddit awareness ads for Kotoba and Amu | [JUN-760](https://linear.app/kotobalabs/issue/JUN-760) |
+
+**Browser targets**
+
+| Work | Tracking |
+|---|---|
+| Kotoba forms to browser artifacts: target decision, compiler, Shinkansen binding, Kumade pilot, qualification | [KOTOBA-127](https://linear.app/kotobalabs/issue/KOTOBA-127), [KOTOBA-128](https://linear.app/kotobalabs/issue/KOTOBA-128), [KOTOBA-129](https://linear.app/kotobalabs/issue/KOTOBA-129), [KOTOBA-130](https://linear.app/kotobalabs/issue/KOTOBA-130), [KOTOBA-131](https://linear.app/kotobalabs/issue/KOTOBA-131), [KOTOBA-132](https://linear.app/kotobalabs/issue/KOTOBA-132), [KOTOBA-133](https://linear.app/kotobalabs/issue/KOTOBA-133) |
+| Independent review of the shared client runtime broker | [KOTOBA-159](https://linear.app/kotobalabs/issue/KOTOBA-159) |
+
+**Kotoba browser**
+
+| Work | Tracking |
+|---|---|
+| Plan and phases 1–5: scope ADR, conformance scores, web layer, WebExtensions, shell | [KOTOBA-146](https://linear.app/kotobalabs/issue/KOTOBA-146), [KOTOBA-147](https://linear.app/kotobalabs/issue/KOTOBA-147), [KOTOBA-148](https://linear.app/kotobalabs/issue/KOTOBA-148), [KOTOBA-149](https://linear.app/kotobalabs/issue/KOTOBA-149), [KOTOBA-150](https://linear.app/kotobalabs/issue/KOTOBA-150), [KOTOBA-151](https://linear.app/kotobalabs/issue/KOTOBA-151) |
+| Dapp delivery and consent, origin isolation and updates, product acceptance | [KOTOBA-176](https://linear.app/kotobalabs/issue/KOTOBA-176), [KOTOBA-177](https://linear.app/kotobalabs/issue/KOTOBA-177), [KOTOBA-178](https://linear.app/kotobalabs/issue/KOTOBA-178) |
+
+**Library and OS integration**
+
+| Work | Tracking |
+|---|---|
+| Consolidate library repositories into kotoba-lang/kotoba lib/ | [JUN-380](https://linear.app/kotobalabs/issue/JUN-380) |
+| Native SQLite engine for selfhost consumers | [JUN-768](https://linear.app/kotobalabs/issue/JUN-768) |
+| AIUEOS, Kototama and Amu integration gaps (P0/P1) | [JUN-1025](https://linear.app/kotobalabs/issue/JUN-1025), [JUN-1026](https://linear.app/kotobalabs/issue/JUN-1026), [JUN-1027](https://linear.app/kotobalabs/issue/JUN-1027), [JUN-1028](https://linear.app/kotobalabs/issue/JUN-1028), [JUN-1029](https://linear.app/kotobalabs/issue/JUN-1029), [JUN-1030](https://linear.app/kotobalabs/issue/JUN-1030), [JUN-1031](https://linear.app/kotobalabs/issue/JUN-1031) |
+| kami engine onto Kotoba/Amu and its upstream ports | [JUN-639](https://linear.app/kotobalabs/issue/JUN-639), [JUN-718](https://linear.app/kotobalabs/issue/JUN-718), [JUN-719](https://linear.app/kotobalabs/issue/JUN-719), [JUN-720](https://linear.app/kotobalabs/issue/JUN-720), [JUN-721](https://linear.app/kotobalabs/issue/JUN-721) |
+| Kotoba FS (WNFS-compatible) / Disk Format & L1–L5 research | [KOTOBA-992](https://linear.app/kotobalabs/issue/KOTOBA-992), [KOTOBA-993](https://linear.app/kotobalabs/issue/KOTOBA-993), [KOTOBA-1001](https://linear.app/kotobalabs/issue/KOTOBA-1001)–[KOTOBA-1005](https://linear.app/kotobalabs/issue/KOTOBA-1005) |
+
+**re-disasm**
+
+| Work | Tracking |
+|---|---|
+| Selfhost build path and typed-KIR decompiler research | [KOTOBA-46](https://linear.app/kotobalabs/issue/KOTOBA-46), [KOTOBA-50](https://linear.app/kotobalabs/issue/KOTOBA-50) |
+
 ## Documentation
 
 - [Getting started](docs/getting-started.md)
@@ -523,6 +619,7 @@ authoritative in machine-readable contracts and qualification evidence.
 - [Kotoba extension registry: skills and MCP](https://github.com/kotoba-lang/kotoba/tree/main/lib/kotoba.kotobaRegistry)
 - [Extension registry ownership and consumption](docs/adr/ADR-kotoba-extension-registry-reference.md)
 - [Maturity by axis](docs/maturity.md)
+- [Disk format / filesystem / L1–L5 research & empirical benchmarks (2026-12-01)](docs/disk-format-filesystem-research-20261201.md) ([public page EN](https://kotoba-lang.org/research/disk-format-filesystem-20261201/), [JA](https://kotoba-lang.org/ja/research/disk-format-filesystem-20261201/), [evidence E1–E4](docs/evidence/disk-format-research-20261201/README.md))
 - [Architecture decisions](docs/adr/)
 
 ## Verify this repository

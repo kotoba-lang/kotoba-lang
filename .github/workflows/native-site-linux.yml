@@ -1,5 +1,13 @@
 name: Native site Linux observation
 
+# KOTOBA-1023 (owner decision 2026-12-05):
+# - D2: the release-source profile moved to native-site-release-observation.yml,
+#   which runs on every pull request and is a required check. This workflow keeps
+#   the path-filtered, non-required full Linux build (current-source).
+# - D1: the Cloudflare 20-minute timing verdict is its own job
+#   (cloudflare-20m-timing), apart from the functional qualification, because
+#   runner speed alone moves it.
+
 on:
   pull_request:
     paths:
@@ -29,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [release-source, current-source]
+        profile: [current-source]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -42,14 +50,23 @@ jobs:
           def read(path):
               p=Path(path)
               return p.read_text().strip() if p.is_file() else None
+          def cpu_models():
+              text=read('/proc/cpuinfo') or ''
+              return sorted({l.split(':',1)[1].strip() for l in text.splitlines() if l.startswith('model name')})
+          # KOTOBA-1019 P4: CPU model and runner image, to test whether slow runs track the runner.
           print(json.dumps(dict(system=platform.system(),machine=platform.machine(),kernel=platform.release(),
+              cpuModels=cpu_models(),imageOs=os.environ.get('ImageOS'),imageVersion=os.environ.get('ImageVersion'),
+              runnerName=os.environ.get('RUNNER_NAME'),
               logicalCpus=os.cpu_count(),affinityCpus=len(os.sched_getaffinity(0)),
               physicalMemoryBytes=os.sysconf('SC_PHYS_PAGES')*os.sysconf('SC_PAGE_SIZE'),
               cgroupCpuMax=read('/sys/fs/cgroup/cpu.max'),cgroupMemoryMax=read('/sys/fs/cgroup/memory.max'),
               localeJobs=4),indent=2))
           PY
       - name: Fetch immutable native compiler and source inputs
-        run: python3 site/native/fetch_linux_observation.py --profile '${{ matrix.profile }}' --output "$RUNNER_TEMP/site-native-inputs"
+        run: |
+          started_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
+          python3 site/native/fetch_linux_observation.py --profile '${{ matrix.profile }}' --output "$RUNNER_TEMP/site-native-inputs"
+          python3 -c 'import sys, time; print((time.monotonic_ns() - int(sys.argv[1])) / 1_000_000_000)' "$started_ns" > "$RUNNER_TEMP/site-native-fetch-seconds"
       - name: Observe native verdicts, refusals and actual producer compilation
         env:
           PYTHONDONTWRITEBYTECODE: '1'
@@ -72,10 +89,15 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
+          script="$RUNNER_TEMP/site-native-qualify.sh"
+          cat > "$script" <<'NATIVE_BUILD'
+          started_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
+          python3 site/native/qualify_cloudflare_build.py --capture-environment "$RUNNER_TEMP/site-native-environment-start.json"
           python3 site/native/build_site.py --linux-inputs "$RUNNER_TEMP/site-native-inputs" \
             --compiler "$RUNNER_TEMP/site-native-inputs/amu.elf" \
             --libraries "$RUNNER_TEMP/site-native-inputs/lib" --grammar "$RUNNER_TEMP/site-native-inputs/grammar" \
             --output "$RUNNER_TEMP/site-linux-full" --jobs 4
+          qualification_started_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
           python3 site/native/check_docs.py --build "$RUNNER_TEMP/site-linux-full"
           python3 site/native/verify_site.py --build "$RUNNER_TEMP/site-linux-full"
           python3 site/native/compare_native_candidate.py --build "$RUNNER_TEMP/site-linux-full"
@@ -83,6 +105,33 @@ jobs:
             --inputs "$RUNNER_TEMP/site-native-inputs" --libraries "$RUNNER_TEMP/site-native-inputs/lib" \
             --grammar "$RUNNER_TEMP/site-native-inputs/grammar"
           python3 site/native/check_release_failures.py --build "$RUNNER_TEMP/site-linux-full"
+          python3 - "$started_ns" "$qualification_started_ns" "$RUNNER_TEMP" <<'PY'
+          import json
+          import sys
+          import time
+          from pathlib import Path
+
+          finished_ns = time.monotonic_ns()
+          temp = Path(sys.argv[3])
+          build = temp / "site-linux-full"
+          stages = json.loads((build / "builder-timing.json").read_text())
+          stages["fetch"] = float((temp / "site-native-fetch-seconds").read_text())
+          stages["post_qualification"] = (finished_ns - int(sys.argv[2])) / 1_000_000_000
+          (build / "timing.json").write_text(json.dumps({
+              "clock": "monotonic",
+              "totalSeconds": stages["fetch"] + (finished_ns - int(sys.argv[1])) / 1_000_000_000,
+              "stageSeconds": stages,
+          }, indent=2) + "\n")
+          PY
+          cp "$RUNNER_TEMP/site-native-environment-start.json" "$RUNNER_TEMP/site-linux-full/environment-start.json"
+          python3 site/native/qualify_cloudflare_build.py --capture-environment "$RUNNER_TEMP/site-linux-full/environment.json"
+          python3 site/native/qualify_cloudflare_build.py --build "$RUNNER_TEMP/site-linux-full" --skip-timing
+          NATIVE_BUILD
+          sudo systemd-run --quiet --wait --pipe --service-type=exec \
+            --uid="$(id -un)" --working-directory="$PWD" \
+            --property=MemoryMax=8589934592 --property=MemorySwapMax=0 --property=CPUQuota=400% \
+            --setenv=RUNNER_TEMP="$RUNNER_TEMP" --setenv=PYTHONDONTWRITEBYTECODE=1 \
+            /usr/bin/bash --noprofile --norc -e -o pipefail "$script"
       - name: Retain full Linux candidate and private diagnostics
         if: always() && matrix.profile == 'current-source'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -92,3 +141,37 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+      - name: Retain the timing measurements for the separate timing verdict
+        if: always() && matrix.profile == 'current-source'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-site-linux-timing
+          path: |
+            ${{ runner.temp }}/site-linux-full/timing.json
+            ${{ runner.temp }}/site-native-environment.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  cloudflare-20m-timing:
+    # KOTOBA-1023 D1: the 1200 s ceiling and stage budgets, reported apart from
+    # the functional result. Not a required check.
+    needs: linux-native-observation
+    if: needs.linux-native-observation.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0, pairs with upload-artifact v7.0.2
+        with:
+          name: native-site-linux-timing
+          path: ${{ runner.temp }}/timing
+      - name: Check the Cloudflare 20-minute ceiling and stage budgets
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          timing_dir=$(dirname "$(find "$RUNNER_TEMP/timing" -name timing.json | head -n 1)")
+          environment=$(find "$RUNNER_TEMP/timing" -name site-native-environment.json | head -n 1)
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("runner:", d.get("cpuModels"), d.get("imageVersion"))' "$environment" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 site/native/qualify_cloudflare_build.py --timing-only "$timing_dir" | tee -a "$GITHUB_STEP_SUMMARY"

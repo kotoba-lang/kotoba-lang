@@ -1,0 +1,709 @@
+;; Content-addressed incidence values, native typed port (KOTOBA-1017).
+;;
+;; Slice 1: references, the closed v1 block shape and its fail-closed
+;; diagnostic, over :document values. The reference implementation is
+;; src/kotoba/lang/incidence.cljk; the normative shape is lang/incidence.edn.
+;; Slice 2: canonical bytes and the CID, byte for byte with the reference.
+;; Slice 3: the known-kind checks (organization and dataspace kinds).
+;; Not yet ported: the :missing/:unknown detail of :incidence/fields, datoms,
+;; admission and projection.
+;;
+;; A diagnostic is a :document map {:problem KEYWORD ...}; no problem is
+;; (document-null), the native spelling of nil.
+(ns kotoba.lang.incidence
+  (:export [payload-version typed-ref ref? cid? incidence incidence-error ok? problem
+            identity-payload canonical-bytes canonical-hex incidence-cid
+            canonical-error])
+  (:require [multiformats.cid :as cid] [multiformats.sha256 :as sha]))
+
+(defn payload-version [] :i64 1)
+
+(defn- kw [k :keyword] :document (document-keyword k))
+
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+
+(defn- kind-is? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- string-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- keyword-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- entry-key [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 0) (document-null)))
+
+(defn- entry-val [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 1) (document-null)))
+
+;; The members of a set, as a vector. `document-set-at` is not lowered on
+;; native at amu 82e89490 (E2101), so the set is printed as EDN and read back
+;; as a vector -- the same workaround as kotoba.compiler.nbb.output-attestation.
+(defn- members [s :document] :document
+  (let [t (document-edn-print s)]
+    (document-edn-read
+     (string-concat "[" (string-concat (string-substring t 2 (- (string-byte-length t) 1)) "]")))))
+
+(defn- member-at [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+
+(defn- problem-map [p :keyword] :document
+  (document-map (kw :problem) (kw p)))
+
+(defn ok? [diagnostic :document] :bool (kind-is? diagnostic :null))
+
+(defn problem [diagnostic :document] :keyword
+  (if (ok? diagnostic) :none (keyword-of (at diagnostic :problem))))
+
+;; ── text predicates (the reference uses regular expressions) ──────────────
+
+(defn- blank-free-from? [s :string i :i64] :bool
+  (if (>= i (string-byte-length s))
+    true
+    (if (= (string-find-blank s i) i) false (blank-free-from? s (+ i 1)))))
+
+(defn- byte-at [s :string i :i64] :i64 (string-code-point-at s i))
+
+(defn- lower-digit? [b :i64] :bool
+  (or (and (>= b 97) (<= b 122)) (and (>= b 48) (<= b 57))))
+
+(defn- scheme-byte? [b :i64] :bool
+  (or (and (>= b 65) (<= b 90)) (and (>= b 97) (<= b 122)) (and (>= b 48) (<= b 57))
+      (= b 43) (= b 46) (= b 45)))
+
+(defn- letter? [b :i64] :bool
+  (or (and (>= b 65) (<= b 90)) (and (>= b 97) (<= b 122))))
+
+;; Bytes [from, to) all satisfy lower-digit?.
+(defn- method-from? [s :string i :i64 to :i64] :bool
+  (if (>= i to) true (if (lower-digit? (byte-at s i)) (method-from? s (+ i 1) to) false)))
+
+(defn- scheme-from? [s :string i :i64 to :i64] :bool
+  (if (>= i to) true (if (scheme-byte? (byte-at s i)) (scheme-from? s (+ i 1) to) false)))
+
+;; did:[a-z0-9]+:[^\s]+
+(defn- did-text? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (or (< n 7) (not (= 0 (string-index-of s "did:"))))
+      false
+      (let [colon (string-index-of-from s ":" 4)]
+        (and (> colon 4) (< (+ colon 1) n)
+             (method-from? s 4 colon)
+             (blank-free-from? s 0))))))
+
+;; [A-Za-z][A-Za-z0-9+.-]*:[^\s]+
+(defn- uri-text? [s :string] :bool
+  (let [n (string-byte-length s)
+        colon (string-index-of s ":")]
+    (and (> colon 0) (< (+ colon 1) n)
+         (letter? (byte-at s 0))
+         (scheme-from? s 1 colon)
+         (blank-free-from? s 0))))
+
+(defn cid? [d :document] :bool
+  (and (kind-is? d :string) (cid/cid-valid? (string-of d))))
+
+;; ── references ─────────────────────────────────────────────────────────────
+
+(defn typed-ref [kind :keyword value :string] :document
+  (document-map (kw :ref/type) (kw kind) (kw :ref/value) (document-string value)))
+
+(defn- exactly-keys? [m :document a :keyword b :keyword] :bool
+  (and (kind-is? m :map) (= 2 (document-count m))
+       (document-contains m (kw a)) (document-contains m (kw b))))
+
+(defn ref? [x :document] :bool
+  (if (not (exactly-keys? x :ref/type :ref/value))
+    false
+    (let [t (keyword-of (at x :ref/type))
+          v (at x :ref/value)]
+      (if (= t :cid)
+        (cid? v)
+        (and (kind-is? v :string)
+             (if (= t :did)
+               (did-text? (string-of v))
+               (if (= t :uri) (uri-text? (string-of v)) false)))))))
+
+;; ── blocks ─────────────────────────────────────────────────────────────────
+
+(defn incidence [kind :keyword roles :document facts :document parents :document
+                 evidence :document policies :document] :document
+  (document-map (kw :incidence/kind) (kw kind)
+                (kw :incidence/roles) roles
+                (kw :incidence/facts) facts
+                (kw :incidence/parents) parents
+                (kw :incidence/evidence) evidence
+                (kw :incidence/policies) policies))
+
+(defn- required-field? [k :keyword] :bool
+  (or (= k :incidence/kind) (= k :incidence/roles) (= k :incidence/facts)
+      (= k :incidence/parents) (= k :incidence/evidence) (= k :incidence/policies)))
+
+(defn- fields-from? [m :document i :i64] :bool
+  (if (>= i (document-count m))
+    true
+    (let [k (entry-key (entry-at m i))]
+      (if (and (kind-is? k :keyword) (required-field? (keyword-of k)))
+        (fields-from? m (+ i 1))
+        false))))
+
+;; Exactly the six required fields: six entries, every key one of them.
+(defn- closed-fields? [block :document] :bool
+  (and (= 6 (document-count block)) (fields-from? block 0)))
+
+(defn- refs-from? [s :document i :i64] :bool
+  (if (>= i (document-count s))
+    true
+    (if (ref? (member-at s i)) (refs-from? s (+ i 1)) false)))
+
+(defn- ref-set? [s :document] :bool
+  (and (kind-is? s :set) (> (document-count s) 0) (refs-from? (members s) 0)))
+
+(defn- roles-from? [roles :document i :i64] :bool
+  (if (>= i (document-count roles))
+    true
+    (let [e (entry-at roles i)]
+      (if (and (kind-is? (entry-key e) :keyword) (ref-set? (entry-val e)))
+        (roles-from? roles (+ i 1))
+        false))))
+
+(defn- roles? [roles :document] :bool
+  (and (kind-is? roles :map) (> (document-count roles) 0) (roles-from? roles 0)))
+
+(defn- cids-from? [s :document i :i64] :bool
+  (if (>= i (document-count s))
+    true
+    (if (cid? (member-at s i)) (cids-from? s (+ i 1)) false)))
+
+(defn- cid-set? [s :document] :bool
+  (and (kind-is? s :set) (cids-from? (members s) 0)))
+
+(defn- cid-set-problem [block :document field :keyword] :document
+  (if (cid-set? (at block field))
+    (document-null)
+    (document-map (kw :problem) (kw :incidence/cid-set) (kw :field) (kw field))))
+
+;; ── known kinds ────────────────────────────────────────────────────────────
+;;
+;; The reference is known-kind-error in incidence.cljk: a block whose kind is
+;; one of the organization or dataspace kinds below must also have that
+;; kind's roles, facts, parents, evidence and policies. Any other kind passes.
+;; Every check reads only fields incidence-error has already admitted.
+;;
+;; A set with a repeated member traps on native at amu 82e89490, so a
+;; two-member comparison set is built only after the members are compared.
+;; A non-blank string is the reference's (re-find #"\S" s): string-skip-blank
+;; is C isspace, the same six blanks as the JVM \s.
+
+(defn- keys-from? [m :document ks :document i :i64] :bool
+  (if (>= i (document-count ks))
+    true
+    (if (document-contains m (member-at ks i)) (keys-from? m ks (+ i 1)) false)))
+
+;; M is a map whose keys are exactly the keywords in the vector KS.
+(defn- keys-are? [m :document ks :document] :bool
+  (and (kind-is? m :map) (= (document-count m) (document-count ks)) (keys-from? m ks 0)))
+
+(defn- singleton? [roles :document k :keyword] :bool
+  (and (document-contains roles (kw k)) (= 1 (document-count (at roles k)))))
+
+;; The one participant of role K, or nil when K is absent or not a singleton.
+(defn- the-one [roles :document k :keyword] :document
+  (if (singleton? roles k) (member-at (members (at roles k)) 0) (document-null)))
+
+(defn- ref-type [r :document] :keyword
+  (if (kind-is? r :map) (keyword-of (at r :ref/type)) :none))
+
+(defn- ref-value [r :document] :document
+  (if (kind-is? r :map) (at r :ref/value) (document-null)))
+
+(defn- text? [d :document] :bool
+  (and (kind-is? d :string)
+       (< (string-skip-blank (string-of d) 0) (string-byte-length (string-of d)))))
+
+(defn- int? [d :document] :bool (kind-is? d :i64))
+
+(defn- int-of [d :document] :i64 (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- version-1? [d :document] :bool (and (int? d) (= 1 (int-of d))))
+
+(defn- keywords-from? [v :document i :i64] :bool
+  (if (>= i (document-count v))
+    true
+    (if (kind-is? (member-at v i) :keyword) (keywords-from? v (+ i 1)) false)))
+
+(defn- keyword-set? [s :document] :bool
+  (and (kind-is? s :set) (keywords-from? (members s) 0)))
+
+(defn- non-empty-set? [s :document] :bool (and (kind-is? s :set) (> (document-count s) 0)))
+
+(defn- within-from? [v :document s :document i :i64] :bool
+  (if (>= i (document-count v))
+    true
+    (if (document-set-contains? s (member-at v i)) (within-from? v s (+ i 1)) false)))
+
+;; Every member of the set A is in the set B.
+(defn- subset? [a :document b :document] :bool (within-from? (members a) b 0))
+
+(defn- is-one? [s :document x :document] :bool (document-equal? s (document-set x)))
+
+;; S is the set of X and Y (one member when they are equal).
+(defn- is-pair? [s :document x :document y :document] :bool
+  (if (document-equal? x y) (is-one? s x) (document-equal? s (document-set x y))))
+
+(defn- empty-set? [s :document] :bool (= 0 (document-count s)))
+
+(defn- organization-kind? [k :keyword] :bool
+  (or (= k :person) (= k :agent) (= k :organization) (= k :system)))
+
+(defn- constitution? [roles :document facts :document] :bool
+  (and (keys-are? roles (document-vector (kw :organization/constituent)))
+       (organization-kind? (keyword-of (at facts :organization/kind)))))
+
+(defn- member-added? [roles :document facts :document] :bool
+  (and (keys-are? roles (document-vector (kw :organization) (kw :member)))
+       (singleton? roles :organization) (singleton? roles :member)
+       (keyword-set? (at facts :membership/roles))))
+
+;; member-removed and retracted: a non-empty set of CIDs, each a parent.
+(defn- cids-among-parents? [s :document parents :document] :bool
+  (and (non-empty-set? s) (cid-set? s) (subset? s parents)))
+
+(defn- member-removed? [roles :document facts :document parents :document] :bool
+  (and (keys-are? roles (document-vector (kw :organization) (kw :member)))
+       (singleton? roles :organization) (singleton? roles :member)
+       (cids-among-parents? (at facts :membership/removes) parents)))
+
+(defn- governance-policy? [roles :document facts :document parents :document
+                           evidence :document policies :document] :bool
+  (let [organization (the-one roles :governance/organization)
+        threshold (at facts :governance/threshold)
+        actions (at facts :governance/actions)]
+    (and (keys-are? roles (document-vector (kw :governance/organization) (kw :governance/governor)))
+         (singleton? roles :governance/organization)
+         (= :cid (ref-type organization))
+         (version-1? (at facts :governance/version))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/threshold)
+                                           (kw :governance/actions)))
+         (int? threshold) (> (int-of threshold) 0)
+         (<= (int-of threshold) (document-count (at roles :governance/governor)))
+         (non-empty-set? actions) (keyword-set? actions)
+         (is-one? parents (ref-value organization))
+         (empty-set? evidence) (empty-set? policies))))
+
+(defn- proposal? [roles :document facts :document parents :document
+                  evidence :document policies :document] :bool
+  (let [policy-cid (at facts :governance/policy-cid)
+        payload-cid (at facts :governance/payload-cid)]
+    (and (keys-are? roles (document-vector (kw :governance/organization) (kw :governance/proposer)))
+         (singleton? roles :governance/organization) (singleton? roles :governance/proposer)
+         (= :cid (ref-type (the-one roles :governance/organization)))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/policy-cid)
+                                           (kw :governance/action) (kw :governance/payload-cid)
+                                           (kw :governance/conflict-key)))
+         (version-1? (at facts :governance/version))
+         (cid? policy-cid)
+         (kind-is? (at facts :governance/action) :keyword)
+         (cid? payload-cid)
+         (text? (at facts :governance/conflict-key))
+         (is-pair? parents policy-cid payload-cid)
+         (is-one? policies policy-cid)
+         (empty-set? evidence))))
+
+(defn- approval? [roles :document facts :document parents :document
+                  evidence :document policies :document] :bool
+  (let [proposal-cid (at facts :governance/proposal-cid)
+        decision (keyword-of (at facts :governance/decision))]
+    (and (keys-are? roles (document-vector (kw :governance/organization) (kw :governance/governor)))
+         (singleton? roles :governance/organization) (singleton? roles :governance/governor)
+         (= :cid (ref-type (the-one roles :governance/organization)))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/proposal-cid)
+                                           (kw :governance/decision)))
+         (version-1? (at facts :governance/version))
+         (cid? proposal-cid)
+         (or (= decision :approve) (= decision :reject))
+         (is-one? parents proposal-cid)
+         ;; policies is a CID set (incidence-error), so one member is one CID
+         (= 1 (document-count policies))
+         (= 1 (document-count evidence)))))
+
+;; parents is the approvals with the proposal added: every approval and the
+;; proposal are parents, and every parent is one of them.
+(defn- approvals-and-proposal? [parents :document approvals :document proposal :document] :bool
+  (and (subset? approvals parents)
+       (document-set-contains? parents proposal)
+       (= (document-count parents)
+          (+ (document-count approvals) (if (document-set-contains? approvals proposal) 0 1)))))
+
+(defn- enacted? [roles :document facts :document parents :document
+                 evidence :document policies :document] :bool
+  (let [proposal-cid (at facts :governance/proposal-cid)
+        approval-cids (at facts :governance/approval-cids)]
+    (and (keys-are? roles (document-vector (kw :governance/organization)))
+         (singleton? roles :governance/organization)
+         (= :cid (ref-type (the-one roles :governance/organization)))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/proposal-cid)
+                                           (kw :governance/approval-cids)))
+         (version-1? (at facts :governance/version))
+         (cid? proposal-cid)
+         (non-empty-set? approval-cids) (cid-set? approval-cids)
+         (approvals-and-proposal? parents approval-cids proposal-cid)
+         (= 1 (document-count policies))
+         (> (document-count evidence) 0))))
+
+(defn- retracted? [roles :document facts :document parents :document] :bool
+  (and (keys-are? roles (document-vector (kw :dataspace/retractor)))
+       (singleton? roles :dataspace/retractor)
+       (cids-among-parents? (at facts :dataspace/retracts) parents)))
+
+(defn- durable-receipt? [facts :document] :bool
+  (and (version-1? (at facts :receipt/version))
+       (= :durable (keyword-of (at facts :receipt/status)))
+       (text? (at facts :receipt/dataspace))))
+
+(defn- append-durable? [roles :document facts :document parents :document
+                        evidence :document policies :document] :bool
+  (let [subject (the-one roles :receipt/subject)]
+    (and (keys-are? roles (document-vector (kw :receipt/subject)))
+         (singleton? roles :receipt/subject)
+         (= :cid (ref-type subject))
+         (keys-are? facts (document-vector (kw :receipt/version) (kw :receipt/status)
+                                           (kw :receipt/dataspace)))
+         (durable-receipt? facts)
+         (is-one? parents (ref-value subject))
+         (empty-set? evidence) (empty-set? policies))))
+
+(defn- signed-readback? [roles :document facts :document parents :document
+                         evidence :document policies :document] :bool
+  (let [subject (the-one roles :receipt/subject)
+        organization (the-one roles :receipt/organization)
+        issued (at facts :receipt/issued-at-ms)
+        expires (at facts :receipt/expires-at-ms)]
+    (and (keys-are? roles (document-vector (kw :receipt/subject) (kw :receipt/organization)
+                                           (kw :receipt/issuer) (kw :receipt/peer)))
+         (singleton? roles :receipt/subject) (singleton? roles :receipt/organization)
+         (singleton? roles :receipt/issuer) (singleton? roles :receipt/peer)
+         (= :cid (ref-type subject))
+         (= :cid (ref-type organization))
+         (= :did (ref-type (the-one roles :receipt/issuer)))
+         (keys-are? facts (document-vector (kw :receipt/version) (kw :receipt/status)
+                                           (kw :receipt/dataspace) (kw :receipt/readback-cid)
+                                           (kw :receipt/challenge) (kw :receipt/issued-at-ms)
+                                           (kw :receipt/expires-at-ms)
+                                           (kw :receipt/session-transcript-cid)
+                                           (kw :receipt/verification-method)))
+         (durable-receipt? facts)
+         (document-equal? (ref-value subject) (at facts :receipt/readback-cid))
+         (text? (at facts :receipt/challenge))
+         (int? issued) (int? expires) (< (int-of issued) (int-of expires))
+         (cid? (at facts :receipt/session-transcript-cid))
+         (text? (at facts :receipt/verification-method))
+         (is-pair? parents (ref-value subject) (ref-value organization))
+         (= 1 (document-count evidence))
+         (empty-set? policies)
+         (ref? (the-one roles :receipt/peer)))))
+
+(defn- verdict [ok :bool k :keyword] :document (if ok (document-null) (problem-map k)))
+
+(defn- known-kind-error [block :document] :document
+  (let [k (keyword-of (at block :incidence/kind))
+        roles (at block :incidence/roles)
+        facts (at block :incidence/facts)
+        parents (at block :incidence/parents)
+        evidence (at block :incidence/evidence)
+        policies (at block :incidence/policies)]
+    (cond
+      (= k :organization/constitution) (verdict (constitution? roles facts) k)
+      (= k :organization/member-added) (verdict (member-added? roles facts) k)
+      (= k :organization/member-removed) (verdict (member-removed? roles facts parents) k)
+      (= k :organization/governance-policy)
+      (verdict (governance-policy? roles facts parents evidence policies) k)
+      (= k :organization/proposal) (verdict (proposal? roles facts parents evidence policies) k)
+      (= k :organization/approval) (verdict (approval? roles facts parents evidence policies) k)
+      (= k :organization/enacted) (verdict (enacted? roles facts parents evidence policies) k)
+      (= k :dataspace/retracted) (verdict (retracted? roles facts parents) k)
+      (= k :dataspace/append-durable)
+      (verdict (append-durable? roles facts parents evidence policies) k)
+      (= k :dataspace/signed-readback)
+      (verdict (signed-readback? roles facts parents evidence policies) k)
+      :else (document-null))))
+
+(defn incidence-error [block :document] :document
+  (if (not (kind-is? block :map))
+    (problem-map :incidence/not-a-map)
+    (if (not (closed-fields? block))
+      (problem-map :incidence/fields)
+      (if (not (kind-is? (at block :incidence/kind) :keyword))
+        (problem-map :incidence/kind)
+        (if (not (roles? (at block :incidence/roles)))
+          (problem-map :incidence/roles)
+          (if (not (kind-is? (at block :incidence/facts) :map))
+            (problem-map :incidence/facts)
+            (let [p (cid-set-problem block :incidence/parents)]
+              (if (not (ok? p))
+                p
+                (let [e (cid-set-problem block :incidence/evidence)]
+                  (if (not (ok? e))
+                    e
+                    (let [o (cid-set-problem block :incidence/policies)]
+                      (if (not (ok? o)) o (known-kind-error block)))))))))))))
+
+;; ── canonical bytes and the CID ────────────────────────────────────────────
+;;
+;; The reference is canonical-bytes / incidence-cid in incidence.cljk: CBOR of
+;; identity/normalize (kotoba.kir.definition-identity) of the identity payload,
+;; then CIDv1 dag-cbor (0x71) over sha2-256. normalize writes every value as a
+;; tagged vector ["tag" payload]: ["nil"], ["bool" b], ["int" "decimal"],
+;; ["str" s], ["kw" "ns/name"], ["vec" [...]], ["list" [...]], ["set" [...]]
+;; and ["map" [[k v] ...]], with set members and map entries (by key) sorted by
+;; the recursive tagged-value order: strings by UTF-16 code unit, vectors
+;; element-wise with a prefix first.
+;;
+;; A :document is at most 8 deep at amu 82e89490 (limits.cljk, osaho ADR 0025)
+;; and the tagged tree is about three times deeper than its value (12 levels
+;; for the 4-deep v1 vector, docs/amu-constraints-osdk/ AC1), so the tree
+;; is never built. compare-value orders source values exactly as their tagged
+;; trees would order, and encode-into writes the tree's CBOR straight from the
+;; source value. A float, bytes or a symbol has no canonical form here.
+
+(defn identity-payload [block :document] :document
+  (document-map (kw :kotoba.incidence/version) (document-i64 (payload-version))
+                (kw :kind) (at block :incidence/kind)
+                (kw :roles) (at block :incidence/roles)
+                (kw :facts) (at block :incidence/facts)
+                (kw :parents) (at block :incidence/parents)
+                (kw :evidence) (at block :incidence/evidence)
+                (kw :policies) (at block :incidence/policies)))
+
+(defn- tag-of [d :document] :string
+  (cond (kind-is? d :null) "nil" (kind-is? d :bool) "bool" (kind-is? d :i64) "int"
+        (kind-is? d :string) "str" (kind-is? d :keyword) "kw" (kind-is? d :vector) "vec"
+        (kind-is? d :list) "list" (kind-is? d :set) "set" (kind-is? d :map) "map"
+        :else ""))
+
+(defn- list-at [l :document i :i64] :document
+  (option-value-of [:option :document] (document-list-at l i) (document-null)))
+
+;; The i-th child of a vector or list (a set is read through `members`).
+(defn- child-at [d :document i :i64] :document
+  (if (kind-is? d :list) (list-at d i) (member-at d i)))
+
+(defn- children [d :document] :document (if (kind-is? d :set) (members d) d))
+
+(defn- canonical-value? [d :document] :bool
+  (cond (= "" (tag-of d)) false
+        (kind-is? d :map)
+        (loop [i 0]
+          (if (= i (document-count d))
+            true
+            (let [e (entry-at d i)]
+              (if (and (canonical-value? (entry-key e)) (canonical-value? (entry-val e)))
+                (recur (+ i 1))
+                false))))
+        (or (kind-is? d :vector) (kind-is? d :list) (kind-is? d :set))
+        (let [xs (children d)]
+          (loop [i 0]
+            (if (= i (document-count xs))
+              true
+              (if (canonical-value? (child-at xs i)) (recur (+ i 1)) false))))
+        :else true))
+
+;; UTF-16 code units of s, as the reference comparator sees them.
+(defn- utf16 [s :string] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (if (>= i (string-byte-length s))
+      out
+      (let [c (string-code-point-at s i)]
+        (recur (+ i (utf8-width c))
+               (if (< c 65536)
+                 (vector-conj out c)
+                 (vector-conj (vector-conj out (+ 55296 (quot (- c 65536) 1024)))
+                              (+ 56320 (bit-and (- c 65536) 1023)))))))))
+
+(defn- utf8-width [c :i64] :i64 (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+
+(defn- compare-text [a :string b :string] :i64
+  (let [x (utf16 a) y (utf16 b) nx (vector-count x) ny (vector-count y)]
+    (loop [i 0]
+      (cond (= i nx) (if (= i ny) 0 -1)
+            (= i ny) 1
+            (< (vector-at x i) (vector-at y i)) -1
+            (> (vector-at x i) (vector-at y i)) 1
+            :else (recur (+ i 1))))))
+
+(defn- bool-int [d :document] :i64
+  (if (option-value-of [:option :bool] (document-bool-value d) false) 1 0))
+
+(defn- int-text [d :document] :string
+  (string-from-i64 (option-value-of [:option :i64] (document-i64-value d) 0)))
+
+(defn- keyword-text [d :document] :string
+  (let [t (document-edn-print d)] (string-substring t 1 (string-byte-length t))))
+
+;; The payload string of a str, int or kw value.
+(defn- payload-text [d :document] :string
+  (cond (kind-is? d :i64) (int-text d) (kind-is? d :keyword) (keyword-text d) :else (string-of d)))
+
+;; ── order: a permutation of child indexes, sorted ──────────────────────────
+
+(defn- insert-at [p :vector-i64 at :i64 x :i64] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (cond (= i (vector-count p)) (if (= at i) (vector-conj out x) out)
+          (= i at) (recur (+ i 1) (vector-conj (vector-conj out x) (vector-at p i)))
+          :else (recur (+ i 1) (vector-conj out (vector-at p i))))))
+
+;; Index of the first element of p whose child sorts after child x.
+(defn- slot-for [xs :document p :vector-i64 x :i64] :i64
+  (loop [i 0]
+    (if (= i (vector-count p))
+      i
+      (if (< (compare-value (child-at xs x) (child-at xs (vector-at p i))) 0)
+        i
+        (recur (+ i 1))))))
+
+(defn- sorted-members [xs :document] :vector-i64
+  (loop [i 0 p (vector-i64)]
+    (if (= i (document-count xs)) p (recur (+ i 1) (insert-at p (slot-for xs p i) i)))))
+
+(defn- key-at [m :document i :i64] :document (entry-key (entry-at m i)))
+
+(defn- key-slot-for [m :document p :vector-i64 x :i64] :i64
+  (loop [i 0]
+    (if (= i (vector-count p))
+      i
+      (if (< (compare-value (key-at m x) (key-at m (vector-at p i))) 0)
+        i
+        (recur (+ i 1))))))
+
+(defn- sorted-keys [m :document] :vector-i64
+  (loop [i 0 p (vector-i64)]
+    (if (= i (document-count m)) p (recur (+ i 1) (insert-at p (key-slot-for m p i) i)))))
+
+;; Element-wise over two ordered child lists; a prefix sorts first.
+(defn- compare-children [a :document pa :vector-i64 b :document pb :vector-i64] :i64
+  (let [na (vector-count pa) nb (vector-count pb)]
+    (loop [i 0]
+      (cond (= i na) (if (= i nb) 0 -1)
+            (= i nb) 1
+            :else (let [c (compare-value (child-at a (vector-at pa i)) (child-at b (vector-at pb i)))]
+                    (if (= c 0) (recur (+ i 1)) c))))))
+
+(defn- identity-order [n :i64] :vector-i64
+  (loop [i 0 p (vector-i64)] (if (= i n) p (recur (+ i 1) (vector-conj p i)))))
+
+;; Map payloads compare entry by entry in key order: key, then value.
+(defn- compare-entries [a :document b :document] :i64
+  (let [pa (sorted-keys a) pb (sorted-keys b) na (vector-count pa) nb (vector-count pb)]
+    (loop [i 0]
+      (cond (= i na) (if (= i nb) 0 -1)
+            (= i nb) 1
+            :else (let [ea (entry-at a (vector-at pa i))
+                        eb (entry-at b (vector-at pb i))
+                        ck (compare-value (entry-key ea) (entry-key eb))
+                        c (if (= ck 0) (compare-value (entry-val ea) (entry-val eb)) ck)]
+                    (if (= c 0) (recur (+ i 1)) c))))))
+
+(defn- compare-value [a :document b :document] :i64
+  (let [t (compare-text (tag-of a) (tag-of b))]
+    (cond (not (= t 0)) t
+          (kind-is? a :null) 0
+          (kind-is? a :bool) (- (bool-int a) (bool-int b))
+          (kind-is? a :map) (compare-entries a b)
+          (kind-is? a :set) (let [xa (members a) xb (members b)]
+                              (compare-children xa (sorted-members xa) xb (sorted-members xb)))
+          (or (kind-is? a :vector) (kind-is? a :list))
+          (compare-children a (identity-order (document-count a)) b (identity-order (document-count b)))
+          :else (compare-text (payload-text a) (payload-text b)))))
+
+;; ── CBOR ───────────────────────────────────────────────────────────────────
+
+(defn- be-bytes [out :vector-i64 n :i64 width :i64] :vector-i64
+  (loop [i (- width 1) acc out]
+    (if (< i 0) acc (recur (- i 1) (vector-conj acc (bit-and (u64-shift-right n (* i 8)) 255))))))
+
+;; A CBOR head: major type and argument, shortest form.
+(defn- head [out :vector-i64 major :i64 n :i64] :vector-i64
+  (let [m (* major 32)]
+    (cond (< n 24) (vector-conj out (+ m n))
+          (< n 256) (be-bytes (vector-conj out (+ m 24)) n 1)
+          (< n 65536) (be-bytes (vector-conj out (+ m 25)) n 2)
+          (< n 4294967296) (be-bytes (vector-conj out (+ m 26)) n 4)
+          :else (be-bytes (vector-conj out (+ m 27)) n 8))))
+
+(defn- cont [c :i64 shift :i64] :i64 (+ 128 (bit-and (u64-shift-right c shift) 63)))
+
+(defn- utf8-into [out :vector-i64 c :i64] :vector-i64
+  (cond (< c 128) (vector-conj out c)
+        (< c 2048) (vector-conj (vector-conj out (+ 192 (u64-shift-right c 6))) (cont c 0))
+        (< c 65536) (vector-conj (vector-conj (vector-conj out (+ 224 (u64-shift-right c 12)))
+                                              (cont c 6))
+                                 (cont c 0))
+        :else (vector-conj (vector-conj (vector-conj (vector-conj out (+ 240 (u64-shift-right c 18)))
+                                                     (cont c 12))
+                                        (cont c 6))
+                           (cont c 0))))
+
+;; A CBOR text string. `string-byte-at` is not lowered on native at amu
+;; 82e89490, so the UTF-8 bytes are rebuilt from the code points.
+(defn- text-into [out :vector-i64 s :string] :vector-i64
+  (let [n (string-byte-length s)]
+    (loop [i 0 acc (head out 3 n)]
+      (if (>= i n)
+        acc
+        (let [c (string-code-point-at s i)]
+          (recur (+ i (utf8-width c)) (utf8-into acc c)))))))
+
+(defn- children-into [out :vector-i64 xs :document p :vector-i64] :vector-i64
+  (loop [i 0 acc (head out 4 (vector-count p))]
+    (if (= i (vector-count p)) acc (recur (+ i 1) (encode-into acc (child-at xs (vector-at p i)))))))
+
+(defn- entries-into [out :vector-i64 m :document] :vector-i64
+  (let [p (sorted-keys m)]
+    (loop [i 0 acc (head out 4 (vector-count p))]
+      (if (= i (vector-count p))
+        acc
+        (let [e (entry-at m (vector-at p i))]
+          (recur (+ i 1) (encode-into (encode-into (head acc 4 2) (entry-key e)) (entry-val e))))))))
+
+;; The CBOR of d's tagged tree. d must be canonical-value?.
+(defn- encode-into [out :vector-i64 d :document] :vector-i64
+  (if (kind-is? d :null)
+    (text-into (head out 4 1) "nil")
+    (let [o (text-into (head out 4 2) (tag-of d))]
+      (cond (kind-is? d :bool) (vector-conj o (if (= 1 (bool-int d)) 245 244))
+            (kind-is? d :map) (entries-into o d)
+            (kind-is? d :set) (let [xs (members d)] (children-into o xs (sorted-members xs)))
+            (or (kind-is? d :vector) (kind-is? d :list))
+            (children-into o d (identity-order (document-count d)))
+            :else (text-into o (payload-text d))))))
+
+(defn- hex [bytes :vector-i64] :string
+  (let [digits "0123456789abcdef"]
+    (loop [i 0 out ""]
+      (if (= i (vector-count bytes))
+        out
+        (let [b (vector-at bytes i)]
+          (recur (+ i 1)
+                 (string-concat out (string-concat
+                                     (string-substring digits (quot b 16) (+ (quot b 16) 1))
+                                     (string-substring digits (bit-and b 15) (+ (bit-and b 15) 1))))))))))
+
+;; The keyword canonical-bytes throws, or :none when the block has bytes.
+(defn canonical-error [block :document] :keyword
+  (cond (not (ok? (incidence-error block))) :incidence/invalid
+        (not (canonical-value? (identity-payload block))) :incidence/uncanonical-value
+        :else :none))
+
+;; Throws canonical-error's keyword when it is not :none.
+(defn canonical-bytes [block :document] :vector-i64
+  (let [e (canonical-error block)]
+    (if (= e :none) (encode-into (vector-i64) (identity-payload block)) (throw e))))
+
+(defn canonical-hex [block :document] :string (hex (canonical-bytes block)))
+
+(defn incidence-cid [block :document] :string
+  (cid/cidv1 113 (sha/digest-hex (canonical-bytes block))))
