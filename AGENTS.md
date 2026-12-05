@@ -50,12 +50,22 @@ hosted runtime permissions in the earlier whole-component Q9 contract.
   per pair. Native entry so far (amu#1848): a lone `check FILE.cljk` and
   `definition-cids FILE.cljk`; compile, run, lock and project routes are
   `.kotoba` only, and `.edn` has no native entry yet.
+  Dated measurement evidence under `docs/evidence/` may keep the reproduction
+  scripts it was measured with, including `.clj` and `.cljs`: they are
+  evidence, not source, and never enter a build, test, packaging or runtime
+  closure (owner decision 2026-12-05, KOTOBA-1023 D3).
 - Every target uses the qualified Amu selfhost-built Kotoba and Amu CLI for
   source checks, project builds, packaging and execution. `--jvm-free` alone
   does not qualify the compiler or exclude Node/NBB/C.
 - Build, test, parity and soak closures must not depend on NBB, KBB,
   Clojure, Java/JVM, GraalVM, Node, a C compiler/loader/runtime, or wrappers
   invoking them. Record actual process traces and compiler generations.
+  `package.json` scripts that call such tools are oracle routes and are named
+  `oracle:*` (owner decision 2026-12-05, KOTOBA-1023 D4). `site:build:cljk`
+  keeps its name as the owner-retained comparison build below. Any other case
+  is listed with its reason in `native/repo-layout-exceptions.edn`. amu checks
+  this rule and the `oracle/` rule above in the `native-typed` job
+  (`native/src/kotoba/lang/repo_layout.kotoba`).
 - Port oracle behavior to Kotoba/native or selfhost-produced Wasm, retaining
   content-addressed golden vectors and historical observations as evidence.
   Do not retain a hosted oracle as a required comparison route.
@@ -174,6 +184,12 @@ while automated cloud rebuilding and other native targets remain unqualified.
 Keep the owner's explicitly retained local `site:build:cljk` route independent.
 Neither generation nor publication may silently select it as a fallback.
 
+Site deploys (`site:deploy`, `site/native/publish_site.py`) run only on the
+owner's explicit instruction (owner decision 2026-12-05, KOTOBA-1023 D6). The
+global instruction to deploy after a merge when a repository has a deploy step
+does not apply to this site: a merge that changes site inputs stays undeployed
+until the owner asks.
+
 ## Linux site observation (KOTOBA-160, 2026-11-05)
 
 The Linux workflow is a bounded native diagnostic: immutable static Amu ELF,
@@ -188,10 +204,11 @@ two matrix profiles. `release-source` observes native verdicts and refusals.
 `verify_site.py`, `compare_native_candidate.py`, `qualify_linux.py`,
 `check_release_failures.py` and `qualify_cloudflare_build.py` (the 1200 s
 Cloudflare budget and the stage budgets in `site/native/BUILD.md`). Neither is
-a required check, and neither deploys. Whether those hosted scripts deciding
-pass/fail meets the JUN-974 condition that hosted tooling never replaces a
-native check is an open owner decision (KOTOBA-1019 review, D5); this text
-records the state and does not decide it.
+a required check, and neither deploys. While `current-source` is a
+diagnostic and not a required check, these hosted scripts may decide its
+pass/fail. Before it becomes a required check, its verdicts move to Kotoba /
+Amu native tools, as JUN-974 requires for gates (owner decision 2026-12-05,
+KOTOBA-1023 D5).
 
 Full Linux rendering, the native controller, locale/catalog and byte parity
 remain explicit qualification requirements before automatic release. There
