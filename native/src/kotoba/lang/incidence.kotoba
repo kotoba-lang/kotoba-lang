@@ -9,7 +9,9 @@
 ;; Slice 5: the datom plane (projectable?, datoms, from-datoms).
 ;; Slice 6: addressed envelopes and admission (addressed, verify-addressed,
 ;; admit-append).
-;; Not yet ported: projection.
+;; Slice 7: projection (project). The whole of incidence.cljk up to project
+;; is now ported; the constructors and facet/membership helpers after it are
+;; not.
 ;;
 ;; A diagnostic is a :document map {:problem KEYWORD ...}; no problem is
 ;; (document-null), the native spelling of nil.
@@ -17,7 +19,7 @@
   (:export [payload-version typed-ref ref? cid? incidence incidence-error ok? problem
             identity-payload canonical-bytes canonical-hex incidence-cid
             canonical-error projectable? datoms from-datoms
-            addressed verify-addressed admit-append])
+            addressed verify-addressed admit-append project])
   (:require [multiformats.cid :as cid] [multiformats.sha256 :as sha]))
 
 (defn payload-version [] :i64 1)
@@ -993,3 +995,105 @@
                         (kw :entry) (document-map (kw :incidence/cid)
                                                   (document-string (cid-of-valid block))
                                                   (kw :incidence/block) block)))))))
+
+;; ── projection ─────────────────────────────────────────────────────────────
+;;
+;; The reference is project in incidence.cljk: verify every entry (the first
+;; refusal is the answer), keep the first block for each CID, and index the
+;; CIDs by kind and by role and participant. The projection is refused when a
+;; block names a parent that no entry supplies. It indexes; it never returns a
+;; capability.
+;;
+;; ENTRIES is a vector or a set of envelopes; any other value has no entries.
+;; The index sets are gathered as vectors and built at the end (set-of). A
+;; participant is a map key in :by-role, and a map key is matched with
+;; document-equal?, so two equal participants read from EDN in different key
+;; orders are two keys at amu 82e89490 (kotoba-lang/amu#1915).
+
+(defn- entries-of [entries :document] :document
+  (if (kind-is? entries :set)
+    (members entries)
+    (if (kind-is? entries :vector) entries (document-vector))))
+
+(defn- map-at [m :document k :document] :document
+  (option-value-of [:option :document] (document-get m k) (document-map)))
+
+;; M with X added to the vector at K.
+(defn- push-at [m :document k :document x :document] :document
+  (document-assoc m k (document-vector-conj (vector-of m k) x)))
+
+(defn- index-participants [by-role :document role :document ps :document cid :document i :i64] :document
+  (if (>= i (document-count ps))
+    by-role
+    (index-participants (document-assoc by-role role (push-at (map-at by-role role) (member-at ps i) cid))
+                        role ps cid (+ i 1))))
+
+(defn- index-roles [by-role :document roles :document cid :document i :i64] :document
+  (if (>= i (document-count roles))
+    by-role
+    (let [e (entry-at roles i)]
+      (index-roles (index-participants by-role (entry-key e) (members (entry-val e)) cid 0)
+                   roles cid (+ i 1)))))
+
+;; ACC is {:blocks :by-kind :by-role} with vectors where the result has sets.
+(defn- index-block [acc :document cid :document block :document] :document
+  (if (document-contains (at acc :blocks) cid)
+    acc
+    (document-map (kw :blocks) (document-assoc (at acc :blocks) cid block)
+                  (kw :by-kind) (push-at (at acc :by-kind) (at block :incidence/kind) cid)
+                  (kw :by-role) (index-roles (at acc :by-role) (at block :incidence/roles) cid 0))))
+
+(defn- sets-of [m :document i :i64 out :document] :document
+  (if (>= i (document-count m))
+    out
+    (let [e (entry-at m i)]
+      (sets-of m (+ i 1) (document-assoc out (entry-key e) (set-of (entry-val e)))))))
+
+;; The inner sets-of result is bound in a let before the recursive call. Passed
+;; straight as an argument of the self call, the compiled program stopped with
+;; exit 132 at amu 82e89490; a small program of the same shape did not, so the
+;; condition is not yet known.
+(defn- role-sets-of [m :document i :i64 out :document] :document
+  (if (>= i (document-count m))
+    out
+    (let [e (entry-at m i)
+          inner (sets-of (entry-val e) 0 (document-map))]
+      (role-sets-of m (+ i 1) (document-assoc out (entry-key e) inner)))))
+
+(defn- missing-parents [blocks :document ps :document i :i64 acc :document] :document
+  (if (>= i (document-count ps))
+    acc
+    (let [p (member-at ps i)]
+      (missing-parents blocks ps (+ i 1)
+                       (if (or (document-contains blocks p) (in-vector? acc p 0))
+                         acc
+                         (document-vector-conj acc p))))))
+
+(defn- missing-history [blocks :document i :i64 acc :document] :document
+  (if (>= i (document-count blocks))
+    acc
+    (missing-history blocks (+ i 1)
+                     (missing-parents blocks (members (at (entry-val (entry-at blocks i)) :incidence/parents))
+                                      0 acc))))
+
+(defn- project-from [es :document i :i64 acc :document] :document
+  (if (>= i (document-count es))
+    acc
+    (let [v (verify-addressed (member-at es i))]
+      (if (not (document-equal? (document-bool true) (at v :ok?)))
+        v
+        (project-from es (+ i 1) (index-block acc (at v :cid) (at v :block)))))))
+
+(defn project [entries :document] :document
+  (let [r (project-from (entries-of entries) 0
+                        (document-map (kw :blocks) (document-map) (kw :by-kind) (document-map)
+                                      (kw :by-role) (document-map)))]
+    (if (document-contains r (kw :ok?))
+      r
+      (let [missing (missing-history (at r :blocks) 0 (document-vector))]
+        (if (> (document-count missing) 0)
+          (document-assoc (refusal :incidence/incomplete-history) (kw :missing) (set-of missing))
+          (document-map (kw :ok?) (document-bool true)
+                        (kw :blocks) (at r :blocks)
+                        (kw :by-kind) (sets-of (at r :by-kind) 0 (document-map))
+                        (kw :by-role) (role-sets-of (at r :by-role) 0 (document-map))))))))
