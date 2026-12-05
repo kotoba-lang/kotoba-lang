@@ -1,4 +1,4 @@
-;; Native checks for kotoba.lang.incidence slices 1-2 (KOTOBA-1017).
+;; Native checks for kotoba.lang.incidence slices 1-3 (KOTOBA-1017).
 ;; `main` returns the number of failed checks; 0 is a pass. Every refusal is
 ;; the admitted block with one change.
 (ns kotoba.lang.incidence-test
@@ -115,7 +115,225 @@
   (+ (check (= :incidence/invalid (i/canonical-error (document-dissoc (block) (kw :incidence/kind)))))
      (check (= :incidence/uncanonical-value
                (i/canonical-error (with (block) :incidence/facts
-                                        (document-map (kw :organization/weight) (document-f64 1.5))))))))
+                                        (document-map (kw :organization/kind) (kw :person)
+                                                      (kw :organization/weight) (document-f64 1.5))))))))
+
+;; ── known kinds (slice 3) ──────────────────────────────────────────────────
+;; Each kind: one admitted block, then refusals that each change one thing.
+
+(defn- b-text [] :string "bafyreihpfxlro7lbpzm2oiuvhbzul3sdlygtwo3tajf6x2v4k4br4imgei")
+(defn- ca [] :document (document-string (cid-text)))
+(defn- cb [] :document (document-string (b-text)))
+(defn- ref-a [] :document (i/typed-ref :cid (cid-text)))
+(defn- ref-b [] :document (i/typed-ref :cid (b-text)))
+(defn- bob [] :document (i/typed-ref :did "did:key:z6Mkbob"))
+(defn- one [x :document] :document (document-set x))
+(defn- none [] :document (document-set))
+
+(defn- field [b :document k :keyword] :document
+  (option-value-of [:option :document] (document-get b (kw k)) (document-null)))
+
+;; B with fact K set to V (or role K, for with-role).
+(defn- with-fact [b :document k :keyword v :document] :document
+  (with b :incidence/facts (document-assoc (field b :incidence/facts) (kw k) v)))
+
+(defn- with-role [b :document k :keyword v :document] :document
+  (with b :incidence/roles (document-assoc (field b :incidence/roles) (kw k) v)))
+
+(defn- admitted [b :document] :i64 (check (i/ok? (i/incidence-error b))))
+
+;; Refused with the block's own kind as the problem.
+(defn- refused [b :document] :i64
+  (check (= (keyword-of-kind b) (i/problem (i/incidence-error b)))))
+
+(defn- keyword-of-kind [b :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value (field b :incidence/kind)) :none))
+
+(defn- constitution-checks [] :i64
+  (+ (refused (with-fact (block) :organization/kind (kw :robot)))
+     (refused (with (block) :incidence/facts
+                    (document-map (kw :organization/name) (document-string "Alice"))))
+     (refused (with-role (block) :organization/member (one (bob))))
+     ;; a kind with no checks of its own passes
+     (admitted (with (block) :incidence/kind (kw :organization/charter)))
+     ;; the shape is checked first
+     (refused-as (with (with-fact (block) :organization/kind (kw :robot))
+                       :incidence/parents (one (document-string "x")))
+                 :incidence/cid-set)))
+
+(defn- membership [kind :keyword facts :document parents :document] :document
+  (i/incidence kind
+               (document-map (kw :organization) (one (ref-a)) (kw :member) (one (bob)))
+               facts parents (none) (none)))
+
+(defn- added [] :document
+  (membership :organization/member-added
+              (document-map (kw :membership/roles) (one (kw :admin))) (none)))
+
+(defn- removed [] :document
+  (membership :organization/member-removed
+              (document-map (kw :membership/removes) (one (ca))) (one (ca))))
+
+(defn- membership-checks [] :i64
+  (+ (admitted (added))
+     (admitted (with-fact (added) :membership/roles (none)))
+     (refused (with-fact (added) :membership/roles (document-vector (kw :admin))))
+     (refused (with-fact (added) :membership/roles (one (document-string "admin"))))
+     (refused (with-role (added) :member (document-set (bob) (alice))))
+     (refused (with-role (added) :witness (one (bob))))
+     (admitted (removed))
+     (refused (with (removed) :incidence/parents (none)))
+     (refused (with-fact (removed) :membership/removes (none)))
+     (refused (with-fact (removed) :membership/removes (one (document-string "x"))))
+     (refused (with-fact (removed) :membership/removes (document-vector (ca))))))
+
+(defn- policy [] :document
+  (i/incidence :organization/governance-policy
+               (document-map (kw :governance/organization) (one (ref-a))
+                             (kw :governance/governor) (document-set (alice) (bob)))
+               (document-map (kw :governance/version) (document-i64 1)
+                             (kw :governance/threshold) (document-i64 2)
+                             (kw :governance/actions) (one (kw :org/admit)))
+               (one (ca)) (none) (none)))
+
+(defn- policy-checks [] :i64
+  (+ (admitted (policy))
+     (admitted (with-fact (policy) :governance/threshold (document-i64 1)))
+     (refused (with-fact (policy) :governance/threshold (document-i64 3)))
+     (refused (with-fact (policy) :governance/threshold (document-i64 0)))
+     (refused (with-fact (policy) :governance/threshold (document-string "2")))
+     (refused (with-fact (policy) :governance/version (document-i64 2)))
+     (refused (with-fact (policy) :governance/actions (none)))
+     (refused (with-fact (policy) :governance/extra (document-null)))
+     (refused (with-role (policy) :governance/organization (one (alice))))
+     (refused (with (policy) :incidence/parents (one (cb))))
+     (refused (with (policy) :incidence/evidence (one (cb))))
+     (refused (with (policy) :incidence/policies (one (cb))))))
+
+(defn- proposal-facts [policy-cid :document payload-cid :document] :document
+  (document-map (kw :governance/version) (document-i64 1)
+                (kw :governance/policy-cid) policy-cid
+                (kw :governance/action) (kw :org/admit)
+                (kw :governance/payload-cid) payload-cid
+                (kw :governance/conflict-key) (document-string "member:bob")))
+
+(defn- proposal [] :document
+  (i/incidence :organization/proposal
+               (document-map (kw :governance/organization) (one (ref-a))
+                             (kw :governance/proposer) (one (alice)))
+               (proposal-facts (ca) (cb))
+               (document-set (ca) (cb)) (none) (one (ca))))
+
+(defn- proposal-checks [] :i64
+  (+ (admitted (proposal))
+     ;; the policy and the payload may be one CID
+     (admitted (with (with (proposal) :incidence/facts (proposal-facts (ca) (ca)))
+                     :incidence/parents (one (ca))))
+     (refused (with-fact (proposal) :governance/conflict-key (document-string " \t")))
+     (refused (with-fact (proposal) :governance/conflict-key (document-string "")))
+     (refused (with-fact (proposal) :governance/action (document-string "org/admit")))
+     (refused (with-fact (proposal) :governance/payload-cid (document-string "x")))
+     (refused (with (proposal) :incidence/parents (one (ca))))
+     (refused (with (proposal) :incidence/policies (one (cb))))
+     (refused (with (proposal) :incidence/evidence (one (ca))))
+     (refused (with-role (proposal) :governance/proposer (document-set (alice) (bob))))))
+
+(defn- approval [] :document
+  (i/incidence :organization/approval
+               (document-map (kw :governance/organization) (one (ref-a))
+                             (kw :governance/governor) (one (bob)))
+               (document-map (kw :governance/version) (document-i64 1)
+                             (kw :governance/proposal-cid) (cb)
+                             (kw :governance/decision) (kw :approve))
+               (one (cb)) (one (ca)) (one (ca))))
+
+(defn- enacted [] :document
+  (i/incidence :organization/enacted
+               (document-map (kw :governance/organization) (one (ref-a)))
+               (document-map (kw :governance/version) (document-i64 1)
+                             (kw :governance/proposal-cid) (cb)
+                             (kw :governance/approval-cids) (one (ca)))
+               (document-set (ca) (cb)) (one (ca)) (one (ca))))
+
+(defn- decision-checks [] :i64
+  (+ (admitted (approval))
+     (admitted (with-fact (approval) :governance/decision (kw :reject)))
+     (refused (with-fact (approval) :governance/decision (kw :abstain)))
+     (refused (with (approval) :incidence/parents (one (ca))))
+     (refused (with (approval) :incidence/evidence (none)))
+     (refused (with (approval) :incidence/policies (document-set (ca) (cb))))
+     (refused (with-role (approval) :governance/organization (one (bob))))
+     (admitted (enacted))
+     ;; the proposal may also be among the approvals
+     (admitted (with-fact (enacted) :governance/approval-cids (document-set (ca) (cb))))
+     (refused (with (enacted) :incidence/parents (one (ca))))
+     (refused (with (enacted) :incidence/parents (one (cb))))
+     ;; a parent that is neither the proposal nor an approval
+     (refused (with-fact (with-fact (enacted) :governance/proposal-cid (ca))
+                         :governance/approval-cids (one (ca))))
+     (refused (with-fact (enacted) :governance/approval-cids (none)))
+     (refused (with (enacted) :incidence/evidence (none)))
+     (refused (with (enacted) :incidence/policies (none)))))
+
+(defn- retracted [] :document
+  (i/incidence :dataspace/retracted
+               (document-map (kw :dataspace/retractor) (one (alice)))
+               (document-map (kw :dataspace/retracts) (one (ca)))
+               (document-set (ca) (cb)) (none) (none)))
+
+(defn- durable [] :document
+  (i/incidence :dataspace/append-durable
+               (document-map (kw :receipt/subject) (one (ref-a)))
+               (document-map (kw :receipt/version) (document-i64 1)
+                             (kw :receipt/status) (kw :durable)
+                             (kw :receipt/dataspace) (document-string "main"))
+               (one (ca)) (none) (none)))
+
+(defn- readback [] :document
+  (i/incidence :dataspace/signed-readback
+               (document-map (kw :receipt/subject) (one (ref-a))
+                             (kw :receipt/organization) (one (ref-b))
+                             (kw :receipt/issuer) (one (alice))
+                             (kw :receipt/peer) (one (i/typed-ref :uri "https://peer.example.test")))
+               (document-map (kw :receipt/version) (document-i64 1)
+                             (kw :receipt/status) (kw :durable)
+                             (kw :receipt/dataspace) (document-string "main")
+                             (kw :receipt/readback-cid) (ca)
+                             (kw :receipt/challenge) (document-string "nonce-1")
+                             (kw :receipt/issued-at-ms) (document-i64 1000)
+                             (kw :receipt/expires-at-ms) (document-i64 2000)
+                             (kw :receipt/session-transcript-cid) (cb)
+                             (kw :receipt/verification-method)
+                             (document-string "did:key:z6Mkalice#z6Mkalice"))
+               (document-set (ca) (cb)) (one (cb)) (none)))
+
+(defn- dataspace-checks [] :i64
+  (+ (admitted (retracted))
+     (refused (with (retracted) :incidence/parents (one (cb))))
+     (refused (with-fact (retracted) :dataspace/retracts (none)))
+     (refused (with-role (retracted) :dataspace/retractor (document-set (alice) (bob))))
+     (admitted (durable))
+     (refused (with-fact (durable) :receipt/status (kw :pending)))
+     (refused (with-fact (durable) :receipt/dataspace (document-string "  ")))
+     (refused (with-fact (durable) :receipt/version (document-i64 2)))
+     (refused (with-role (durable) :receipt/subject (one (alice))))
+     (refused (with (durable) :incidence/parents (none)))
+     (refused (with (durable) :incidence/policies (one (ca))))
+     (admitted (readback))
+     (refused (with-fact (readback) :receipt/expires-at-ms (document-i64 1000)))
+     (refused (with-fact (readback) :receipt/readback-cid (cb)))
+     (refused (with-fact (readback) :receipt/challenge (document-string "")))
+     (refused (with-fact (readback) :receipt/session-transcript-cid (document-string "x")))
+     (refused (with-fact (readback) :receipt/verification-method (document-string "\n")))
+     (refused (with-role (readback) :receipt/issuer (one (ref-a))))
+     (refused (with-role (readback) :receipt/organization (one (alice))))
+     (refused (with (readback) :incidence/evidence (none)))
+     (refused (with (readback) :incidence/parents (one (ca))))))
+
+(defn- known-kind-checks [] :i64
+  (+ (constitution-checks) (membership-checks) (policy-checks) (proposal-checks)
+     (decision-checks) (dataspace-checks)))
 
 (defn main [] :i64
-  (+ (shape-checks) (vector-checks) (order-checks) (change-checks) (refusal-checks)))
+  (+ (shape-checks) (vector-checks) (order-checks) (change-checks) (refusal-checks)
+     (known-kind-checks)))

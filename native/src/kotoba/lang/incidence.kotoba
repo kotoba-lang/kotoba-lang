@@ -4,8 +4,9 @@
 ;; diagnostic, over :document values. The reference implementation is
 ;; src/kotoba/lang/incidence.cljk; the normative shape is lang/incidence.edn.
 ;; Slice 2: canonical bytes and the CID, byte for byte with the reference.
-;; Not yet ported: known-kind checks (organization, dataspace, facet),
-;; datoms, admission and projection.
+;; Slice 3: the known-kind checks (organization and dataspace kinds).
+;; Not yet ported: the :missing/:unknown detail of :incidence/fields, datoms,
+;; admission and projection.
 ;;
 ;; A diagnostic is a :document map {:problem KEYWORD ...}; no problem is
 ;; (document-null), the native spelling of nil.
@@ -186,6 +187,251 @@
     (document-null)
     (document-map (kw :problem) (kw :incidence/cid-set) (kw :field) (kw field))))
 
+;; ── known kinds ────────────────────────────────────────────────────────────
+;;
+;; The reference is known-kind-error in incidence.cljk: a block whose kind is
+;; one of the organization or dataspace kinds below must also have that
+;; kind's roles, facts, parents, evidence and policies. Any other kind passes.
+;; Every check reads only fields incidence-error has already admitted.
+;;
+;; A set with a repeated member traps on native at amu 82e89490, so a
+;; two-member comparison set is built only after the members are compared.
+;; A non-blank string is the reference's (re-find #"\S" s): string-skip-blank
+;; is C isspace, the same six blanks as the JVM \s.
+
+(defn- keys-from? [m :document ks :document i :i64] :bool
+  (if (>= i (document-count ks))
+    true
+    (if (document-contains m (member-at ks i)) (keys-from? m ks (+ i 1)) false)))
+
+;; M is a map whose keys are exactly the keywords in the vector KS.
+(defn- keys-are? [m :document ks :document] :bool
+  (and (kind-is? m :map) (= (document-count m) (document-count ks)) (keys-from? m ks 0)))
+
+(defn- singleton? [roles :document k :keyword] :bool
+  (and (document-contains roles (kw k)) (= 1 (document-count (at roles k)))))
+
+;; The one participant of role K, or nil when K is absent or not a singleton.
+(defn- the-one [roles :document k :keyword] :document
+  (if (singleton? roles k) (member-at (members (at roles k)) 0) (document-null)))
+
+(defn- ref-type [r :document] :keyword
+  (if (kind-is? r :map) (keyword-of (at r :ref/type)) :none))
+
+(defn- ref-value [r :document] :document
+  (if (kind-is? r :map) (at r :ref/value) (document-null)))
+
+(defn- text? [d :document] :bool
+  (and (kind-is? d :string)
+       (< (string-skip-blank (string-of d) 0) (string-byte-length (string-of d)))))
+
+(defn- int? [d :document] :bool (kind-is? d :i64))
+
+(defn- int-of [d :document] :i64 (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- version-1? [d :document] :bool (and (int? d) (= 1 (int-of d))))
+
+(defn- keywords-from? [v :document i :i64] :bool
+  (if (>= i (document-count v))
+    true
+    (if (kind-is? (member-at v i) :keyword) (keywords-from? v (+ i 1)) false)))
+
+(defn- keyword-set? [s :document] :bool
+  (and (kind-is? s :set) (keywords-from? (members s) 0)))
+
+(defn- non-empty-set? [s :document] :bool (and (kind-is? s :set) (> (document-count s) 0)))
+
+(defn- within-from? [v :document s :document i :i64] :bool
+  (if (>= i (document-count v))
+    true
+    (if (document-set-contains? s (member-at v i)) (within-from? v s (+ i 1)) false)))
+
+;; Every member of the set A is in the set B.
+(defn- subset? [a :document b :document] :bool (within-from? (members a) b 0))
+
+(defn- is-one? [s :document x :document] :bool (document-equal? s (document-set x)))
+
+;; S is the set of X and Y (one member when they are equal).
+(defn- is-pair? [s :document x :document y :document] :bool
+  (if (document-equal? x y) (is-one? s x) (document-equal? s (document-set x y))))
+
+(defn- empty-set? [s :document] :bool (= 0 (document-count s)))
+
+(defn- organization-kind? [k :keyword] :bool
+  (or (= k :person) (= k :agent) (= k :organization) (= k :system)))
+
+(defn- constitution? [roles :document facts :document] :bool
+  (and (keys-are? roles (document-vector (kw :organization/constituent)))
+       (organization-kind? (keyword-of (at facts :organization/kind)))))
+
+(defn- member-added? [roles :document facts :document] :bool
+  (and (keys-are? roles (document-vector (kw :organization) (kw :member)))
+       (singleton? roles :organization) (singleton? roles :member)
+       (keyword-set? (at facts :membership/roles))))
+
+;; member-removed and retracted: a non-empty set of CIDs, each a parent.
+(defn- cids-among-parents? [s :document parents :document] :bool
+  (and (non-empty-set? s) (cid-set? s) (subset? s parents)))
+
+(defn- member-removed? [roles :document facts :document parents :document] :bool
+  (and (keys-are? roles (document-vector (kw :organization) (kw :member)))
+       (singleton? roles :organization) (singleton? roles :member)
+       (cids-among-parents? (at facts :membership/removes) parents)))
+
+(defn- governance-policy? [roles :document facts :document parents :document
+                           evidence :document policies :document] :bool
+  (let [organization (the-one roles :governance/organization)
+        threshold (at facts :governance/threshold)
+        actions (at facts :governance/actions)]
+    (and (keys-are? roles (document-vector (kw :governance/organization) (kw :governance/governor)))
+         (singleton? roles :governance/organization)
+         (= :cid (ref-type organization))
+         (version-1? (at facts :governance/version))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/threshold)
+                                           (kw :governance/actions)))
+         (int? threshold) (> (int-of threshold) 0)
+         (<= (int-of threshold) (document-count (at roles :governance/governor)))
+         (non-empty-set? actions) (keyword-set? actions)
+         (is-one? parents (ref-value organization))
+         (empty-set? evidence) (empty-set? policies))))
+
+(defn- proposal? [roles :document facts :document parents :document
+                  evidence :document policies :document] :bool
+  (let [policy-cid (at facts :governance/policy-cid)
+        payload-cid (at facts :governance/payload-cid)]
+    (and (keys-are? roles (document-vector (kw :governance/organization) (kw :governance/proposer)))
+         (singleton? roles :governance/organization) (singleton? roles :governance/proposer)
+         (= :cid (ref-type (the-one roles :governance/organization)))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/policy-cid)
+                                           (kw :governance/action) (kw :governance/payload-cid)
+                                           (kw :governance/conflict-key)))
+         (version-1? (at facts :governance/version))
+         (cid? policy-cid)
+         (kind-is? (at facts :governance/action) :keyword)
+         (cid? payload-cid)
+         (text? (at facts :governance/conflict-key))
+         (is-pair? parents policy-cid payload-cid)
+         (is-one? policies policy-cid)
+         (empty-set? evidence))))
+
+(defn- approval? [roles :document facts :document parents :document
+                  evidence :document policies :document] :bool
+  (let [proposal-cid (at facts :governance/proposal-cid)
+        decision (keyword-of (at facts :governance/decision))]
+    (and (keys-are? roles (document-vector (kw :governance/organization) (kw :governance/governor)))
+         (singleton? roles :governance/organization) (singleton? roles :governance/governor)
+         (= :cid (ref-type (the-one roles :governance/organization)))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/proposal-cid)
+                                           (kw :governance/decision)))
+         (version-1? (at facts :governance/version))
+         (cid? proposal-cid)
+         (or (= decision :approve) (= decision :reject))
+         (is-one? parents proposal-cid)
+         ;; policies is a CID set (incidence-error), so one member is one CID
+         (= 1 (document-count policies))
+         (= 1 (document-count evidence)))))
+
+;; parents is the approvals with the proposal added: every approval and the
+;; proposal are parents, and every parent is one of them.
+(defn- approvals-and-proposal? [parents :document approvals :document proposal :document] :bool
+  (and (subset? approvals parents)
+       (document-set-contains? parents proposal)
+       (= (document-count parents)
+          (+ (document-count approvals) (if (document-set-contains? approvals proposal) 0 1)))))
+
+(defn- enacted? [roles :document facts :document parents :document
+                 evidence :document policies :document] :bool
+  (let [proposal-cid (at facts :governance/proposal-cid)
+        approval-cids (at facts :governance/approval-cids)]
+    (and (keys-are? roles (document-vector (kw :governance/organization)))
+         (singleton? roles :governance/organization)
+         (= :cid (ref-type (the-one roles :governance/organization)))
+         (keys-are? facts (document-vector (kw :governance/version) (kw :governance/proposal-cid)
+                                           (kw :governance/approval-cids)))
+         (version-1? (at facts :governance/version))
+         (cid? proposal-cid)
+         (non-empty-set? approval-cids) (cid-set? approval-cids)
+         (approvals-and-proposal? parents approval-cids proposal-cid)
+         (= 1 (document-count policies))
+         (> (document-count evidence) 0))))
+
+(defn- retracted? [roles :document facts :document parents :document] :bool
+  (and (keys-are? roles (document-vector (kw :dataspace/retractor)))
+       (singleton? roles :dataspace/retractor)
+       (cids-among-parents? (at facts :dataspace/retracts) parents)))
+
+(defn- durable-receipt? [facts :document] :bool
+  (and (version-1? (at facts :receipt/version))
+       (= :durable (keyword-of (at facts :receipt/status)))
+       (text? (at facts :receipt/dataspace))))
+
+(defn- append-durable? [roles :document facts :document parents :document
+                        evidence :document policies :document] :bool
+  (let [subject (the-one roles :receipt/subject)]
+    (and (keys-are? roles (document-vector (kw :receipt/subject)))
+         (singleton? roles :receipt/subject)
+         (= :cid (ref-type subject))
+         (keys-are? facts (document-vector (kw :receipt/version) (kw :receipt/status)
+                                           (kw :receipt/dataspace)))
+         (durable-receipt? facts)
+         (is-one? parents (ref-value subject))
+         (empty-set? evidence) (empty-set? policies))))
+
+(defn- signed-readback? [roles :document facts :document parents :document
+                         evidence :document policies :document] :bool
+  (let [subject (the-one roles :receipt/subject)
+        organization (the-one roles :receipt/organization)
+        issued (at facts :receipt/issued-at-ms)
+        expires (at facts :receipt/expires-at-ms)]
+    (and (keys-are? roles (document-vector (kw :receipt/subject) (kw :receipt/organization)
+                                           (kw :receipt/issuer) (kw :receipt/peer)))
+         (singleton? roles :receipt/subject) (singleton? roles :receipt/organization)
+         (singleton? roles :receipt/issuer) (singleton? roles :receipt/peer)
+         (= :cid (ref-type subject))
+         (= :cid (ref-type organization))
+         (= :did (ref-type (the-one roles :receipt/issuer)))
+         (keys-are? facts (document-vector (kw :receipt/version) (kw :receipt/status)
+                                           (kw :receipt/dataspace) (kw :receipt/readback-cid)
+                                           (kw :receipt/challenge) (kw :receipt/issued-at-ms)
+                                           (kw :receipt/expires-at-ms)
+                                           (kw :receipt/session-transcript-cid)
+                                           (kw :receipt/verification-method)))
+         (durable-receipt? facts)
+         (document-equal? (ref-value subject) (at facts :receipt/readback-cid))
+         (text? (at facts :receipt/challenge))
+         (int? issued) (int? expires) (< (int-of issued) (int-of expires))
+         (cid? (at facts :receipt/session-transcript-cid))
+         (text? (at facts :receipt/verification-method))
+         (is-pair? parents (ref-value subject) (ref-value organization))
+         (= 1 (document-count evidence))
+         (empty-set? policies)
+         (ref? (the-one roles :receipt/peer)))))
+
+(defn- verdict [ok :bool k :keyword] :document (if ok (document-null) (problem-map k)))
+
+(defn- known-kind-error [block :document] :document
+  (let [k (keyword-of (at block :incidence/kind))
+        roles (at block :incidence/roles)
+        facts (at block :incidence/facts)
+        parents (at block :incidence/parents)
+        evidence (at block :incidence/evidence)
+        policies (at block :incidence/policies)]
+    (cond
+      (= k :organization/constitution) (verdict (constitution? roles facts) k)
+      (= k :organization/member-added) (verdict (member-added? roles facts) k)
+      (= k :organization/member-removed) (verdict (member-removed? roles facts parents) k)
+      (= k :organization/governance-policy)
+      (verdict (governance-policy? roles facts parents evidence policies) k)
+      (= k :organization/proposal) (verdict (proposal? roles facts parents evidence policies) k)
+      (= k :organization/approval) (verdict (approval? roles facts parents evidence policies) k)
+      (= k :organization/enacted) (verdict (enacted? roles facts parents evidence policies) k)
+      (= k :dataspace/retracted) (verdict (retracted? roles facts parents) k)
+      (= k :dataspace/append-durable)
+      (verdict (append-durable? roles facts parents evidence policies) k)
+      (= k :dataspace/signed-readback)
+      (verdict (signed-readback? roles facts parents evidence policies) k)
+      :else (document-null))))
+
 (defn incidence-error [block :document] :document
   (if (not (kind-is? block :map))
     (problem-map :incidence/not-a-map)
@@ -203,7 +449,8 @@
                 (let [e (cid-set-problem block :incidence/evidence)]
                   (if (not (ok? e))
                     e
-                    (cid-set-problem block :incidence/policies)))))))))))
+                    (let [o (cid-set-problem block :incidence/policies)]
+                      (if (not (ok? o)) o (known-kind-error block)))))))))))))
 
 ;; ── canonical bytes and the CID ────────────────────────────────────────────
 ;;
