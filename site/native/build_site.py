@@ -87,8 +87,10 @@ def main():
  else:
   if not a.packager:raise ValueError('macOS profile requires --packager')
   b=Build(a.output,a.compiler,a.packager,a.libraries,a.grammar)
+ # Docs has its own closure and source pins in docs_build.extend.
+ base_recipes=(name for name in b.recipes if name!='docs_page')
  with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs if a.linux_inputs else 1) as pool:
-  for _ in pool.map(b.compile,b.recipes):pass
+  for _ in pool.map(b.compile,base_recipes):pass
  closures_done=time.monotonic()
  (b.output/'data.json').write_text(json.dumps({n:str(p) for n,p in b.data.items()},indent=2)+'\n')
  ordered_tags=sorted(TAGS,key=lambda t:0 if t in ('en','ja') else 1)
@@ -137,7 +139,7 @@ def main():
  (b.output/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n');print(receipt['status'],len(files),flush=True)
  site_done=time.monotonic()
  from docs_build import extend
- extend(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs)
+ extend(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs,min(a.jobs,3))
  from research_build import extend as extend_research
  extend_research(b.output)
  (b.output/'builder-timing.json').write_text(json.dumps({

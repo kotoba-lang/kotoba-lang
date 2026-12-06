@@ -4,7 +4,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 from build_support import ROOT,native_run,program_image,sha,write_bytes
-from docs_build import SLUGS,source_name,source_path,route,stage
+from docs_build import SLUGS,COURSE_SLUGS,REFERENCE_SLUGS,MAX_SOURCE_BYTES,source_path,route,stage_index,stage_chapter
 
 class Page(HTMLParser):
  def __init__(self):
@@ -76,7 +76,7 @@ def expected_lines(md):
 def observe_pages(build):
  candidate=build/'candidate';receipt=json.loads((build/'receipt.json').read_text())
  expected=[route(t,s)+'index.html' for t in ('en','ja') for s in SLUGS]
- if receipt.get('docsPages')!=expected or len(receipt.get('docsFiles',[]))!=43:raise ValueError('Docs route set mismatch')
+ if receipt.get('docsPages')!=expected or len(receipt.get('docsFiles',[]))!=len(expected)+13:raise ValueError('Docs route set mismatch')
  for tag in ('en','ja'):
   for slug in SLUGS:
    name=route(tag,slug)+'index.html';source=source_path(tag,slug)
@@ -93,7 +93,7 @@ def observe_pages(build):
    visible=compact(''.join(p.maintext))
    for line in expected_lines(md):
     if line not in visible:raise ValueError(('lost Markdown content',name,line[:100]))
-   if slug=='language-problem-matrix':
+   if slug in REFERENCE_SLUGS:
     if '&lt;br&gt;' in html or r'\|' in ''.join(p.maintext):raise ValueError('Docs matrix raw markup '+name)
     if not p.tables or any(not rows or any(cols!=rows[0] for cols in rows) for rows in p.tables):raise ValueError('Docs matrix uneven table columns '+name)
    blocks=[body for kind,body in re.findall(r'```([^\n]+)\n(.*?)```',md,re.S) if kind!='mermaid']
@@ -110,10 +110,10 @@ def observe_pages(build):
      if path.endswith('/'):dest=dest/'index.html'
      if path!='/' and not dest.is_file():raise ValueError(('Docs broken route',name,target))
    index=SLUGS.index(slug)
-   if slug=='language-problem-matrix':
+   if slug in REFERENCE_SLUGS:
     if not any(x.get('rel')=='prev' and x.get('href')=='/'+route(tag,'') for x in p.links) or any(x.get('rel')=='next' for x in p.links):raise ValueError('Docs pager '+name)
    else:
-    course=SLUGS[:14]
+    course=COURSE_SLUGS
     for rel,step in [('prev',-1),('next',1)]:
      nxt=index+step
      if 0<=nxt<len(course) and not any(x.get('rel')==rel and x.get('href')=='/'+route(tag,course[nxt]) for x in p.links):raise ValueError('Docs pager '+name)
@@ -123,7 +123,7 @@ def observe_pages(build):
   p=Page();p.feed((candidate/tag/'index.html').read_text())
   if not any(x.get('href')=='/'+route('ja' if tag else 'en','') for x in p.links):raise ValueError('home Docs entry missing')
  integrated=observe_integration(build,receipt)
- return {'existingPagesPreserved':integrated,'pages':len(expected),'languagePairs':15,'markdownContentPreserved':True,'executableCodeBytesPreserved':True,'sameOriginNavigation':True}
+ return {'existingPagesPreserved':integrated,'pages':len(expected),'languagePairs':len(SLUGS),'markdownContentPreserved':True,'executableCodeBytesPreserved':True,'sameOriginNavigation':True}
 def controls(build):
  folder=build/'docs-controls';shutil.copytree(build/'docs_page',folder)
  image=program_image(folder);results=[]
@@ -132,29 +132,47 @@ def controls(build):
   passed=(not raw if expected==7 else bool(check(raw)))
   if not passed:raise ValueError('Docs control failed '+name)
   results.append({'name':name,'exit':expected,'stdoutSha256':hashlib.sha256(raw).hexdigest(),'passed':True})
- stage(folder,'en')
- run('unknown-locale',['render','fr',''],7)
- run('unknown-chapter',['render','en','missing'],7)
- path=folder/'docs-source/README.md';original=path.read_bytes();pins=folder/'docs-pins.edn';original_pins=pins.read_text()
- path.write_bytes(original+b'changed')
- run('source-hash-mismatch',['render','en',''],7)
- def mutate(text):
-  path.write_text(text)
-  values=json.loads(original_pins.replace('" "','","'))
-  values[0]=sha(path);pins.write_text('['+' '.join(json.dumps(x) for x in values)+']')
- mutate('# Test\n\n[unsafe](javascript:alert)\n')
- run('unsafe-link-refused',['render','en',''],7)
- mutate('# Test\n\n```clojure\n(+ 1 2)\n')
- run('unclosed-code-fence',['render','en',''],7)
- mutate('# Test\n\n```mermaid\nnot a graph\n```\n')
- run('unsupported-diagram',['render','en',''],7)
- mutate('# 日本語🙂\n\n6本の例で文字の境界を保持する。\n')
- run('utf8-boundaries-preserved',['render','en',''],42,lambda b:'<h1>日本語🙂</h1>'.encode() in b and '6本の例で文字の境界を保持する。'.encode() in b)
- mutate('# Test\n\n<script>alert(1)</script>\n')
- run('raw-html-is-text',['render','en',''],42,lambda b:b'&lt;script&gt;alert(1)&lt;/script&gt;' in b and b'<script>' not in b)
- mutate('# Test\n\n'+('x'*65536))
- run('source-size-bound',['render','en',''],7)
- stage(folder,'en')
+ stage_index(folder,'en')
+ path=folder/'chapter.md'
+ pin=stage_chapter(folder,'en','')
+ render_args=['render','en','']
+ run('unknown-locale',['render','fr','',pin],7)
+ run('unknown-chapter',['render','en','missing',pin],7)
+ with path.open('ab') as source:source.write(b'changed')
+ run('source-hash-mismatch',render_args+[pin],7)
+ def mutate(content):
+  data=content.encode('utf-8')
+  path.write_bytes(data)
+  return render_args+[hashlib.sha256(data).hexdigest()]
+ run('unsafe-link-refused',mutate('# Test\n\n[unsafe](javascript:alert)\n'),7)
+ run('unclosed-code-fence',mutate('# Test\n\n```clojure\n(+ 1 2)\n'),7)
+ run('unsupported-diagram',mutate('# Test\n\n```mermaid\nnot a graph\n```\n'),7)
+ run('utf8-boundaries-preserved',mutate('# 日本語𐀀🙂\n\n6本の例で文字の境界を保持する。'),
+     42,lambda b:'<h1>日本語𐀀🙂</h1>'.encode() in b and '6本の例で文字の境界を保持する。'.encode() in b)
+ run('raw-html-is-text',mutate('# Test\n\n<script>alert(1)</script>\n'),
+     42,lambda b:b'&lt;script&gt;alert(1)&lt;/script&gt;' in b and b'<script>' not in b)
+ large='# Large Docs control\n\n## Table\n\n| Index | Content |\n|---|---|\n'
+ large+=''.join(f'| Row {i:04} | '+('境界𐀀 & value '*5)+' |\n' for i in range(720))
+ large+='\n### Final heading\n\nFinal line has no trailing newline.'
+ def complete_large(raw):
+  html=raw.decode('utf-8')
+  parsed=Page();parsed.feed(html);parsed.close()
+  return (65536<len(large.encode())<MAX_SOURCE_BYTES and parsed.tables==[[2]*721]
+          and 'Row 0000' in parsed.maintext and 'Row 0719' in parsed.maintext
+          and '<h3>Final heading</h3><p>Final line has no trailing newline.</p>' in html
+          and raw.endswith(b'</footer></body></html>'))
+ run('large-source-complete-html',mutate(large),42,complete_large)
+ # Many small rendered blocks exercise arena reclamation at the full input
+ # limit. Escape expansion must also refuse before any stdout is emitted.
+ prefix='# Dense Docs control\n\n'
+ dense=(prefix+('a\n\n'*MAX_SOURCE_BYTES))[:MAX_SOURCE_BYTES]
+ run('source-size-boundary-accepted',mutate(dense),42,
+     lambda b:b.count(b'<p>a</p>')==(MAX_SOURCE_BYTES-len(prefix)+2)//3
+     and b.endswith(b'</footer></body></html>'))
+ escaped=prefix+'"'*(MAX_SOURCE_BYTES-len(prefix))
+ run('rendered-size-bound',mutate(escaped),7)
+ run('source-size-bound',mutate('# Test\n\n'+'x'*(MAX_SOURCE_BYTES+1-len('# Test\n\n'))),7)
+ stage_chapter(folder,'en','')
  return results
 
 def main():

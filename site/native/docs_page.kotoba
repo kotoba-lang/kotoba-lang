@@ -1,42 +1,130 @@
-(ns site.native.docs-page (:export [render slug source-name valid-locale? integrate])
- (:require [multiformats.sha256 :as sha]))
+(ns site.native.docs-page (:export [render chapter valid-locale? integrate]))
 ;; A bounded renderer for the authored Docs Markdown subset. No host eval,
 ;; raw HTML, remote fetch, or client-side Markdown dependency is used.
-(defn- cat [a :string b :string c :string] :string (string-concat a (string-concat b c)))
+(defn- cat [a :string b :string c :string] :string (string-concat (string-concat a b) c))
 (defn- size [s :string] :i64 (string-byte-length s))
-;; Prefix checks must not slice through a UTF-8 character boundary.
-(defn- starts [s :string p :string] :bool (= (string-index-of s p) 0))
 (defn- width [c :i64] :i64 (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+;; Every search needle in this Markdown dialect is ASCII. Comparing code
+;; points avoids cutting UTF-8 and the seed's suffix-copy search helpers.
+(defn- matches-at? [s :string p :string at :i64 n :i64] :bool
+ (loop [i 0]
+  (if (= i n) true
+   (if (= (string-code-point-at s (+ at i)) (string-code-point-at p i)) (recur (+ i 1)) false))))
+(defn- starts [s :string p :string] :bool
+ (let [n (size p)] (and (<= n (size s)) (matches-at? s p 0 n))))
 (defn- ws [c :i64] :bool (or (= c 32) (= c 9) (= c 10) (= c 13)))
 (defn- trim [s :string] :string
  (loop [i 0 first -1 last 0]
-  (if (>= i (size s)) (if (< first 0) "" (string-substring s first last))
+  (if (>= i (size s)) (cond (< first 0) "" (and (= first 0) (= last i)) s :else (string-substring s first last))
    (let [c (string-code-point-at s i) next (+ i (width c))]
     (recur next (if (and (< first 0) (not (ws c))) i first) (if (ws c) last next))))))
-(defn- find [s :string p :string i :i64] :i64
- (if (or (< i 0) (> i (size s))) -1
-  (let [n (string-index-of (string-substring s i (size s)) p)] (if (< n 0) -1 (+ i n)))))
+(defn- find [s :string p :string from :i64] :i64
+ (let [n (size p) last (- (size s) n) first (string-code-point-at p 0)]
+  (if (< from 0) -1
+   (loop [i from]
+    (if (> i last) -1
+     (let [c (string-code-point-at s i)]
+      (if (and (= c first) (matches-at? s p i n)) i (recur (+ i (width c))))))))))
+;; Each occupied slot holds 2^level fragments, oldest on the left. The
+;; input/output caps bound the number of occupied levels. Empty fragments
+;; never create slots, and finishing appends only the bounded set of slots.
+(defn- builder [] [:map :i64 :string] (typed-map-new [:map :i64 :string]))
+(defn- slot [slots [:map :i64 :string] i :i64] :string
+ (option-value-of [:option :string] (typed-map-get [:map :i64 :string] slots i) ""))
+(defn- bounded-concat [a :string b :string] :string
+ (if (> (+ (size a) (size b)) 4194304) "DOCS_INVALID" (string-concat a b)))
+(defn- append [slots [:map :i64 :string] text :string] [:map :i64 :string]
+ (if (= (size text) 0) slots
+  (loop [level 0 pending text out slots]
+   (let [older (slot out level)]
+    (if (= (size older) 0)
+     (typed-map-assoc [:map :i64 :string] out level pending)
+     (recur (+ level 1) (bounded-concat older pending)
+            (typed-map-assoc [:map :i64 :string] out level "")))))))
+(defn- joined [slots [:map :i64 :string]] :string
+ (loop [i 0 out ""]
+  (if (>= i (typed-map-count [:map :i64 :string] slots)) out
+   (let [chunk (slot slots i)]
+    (recur (+ i 1) (if (= (size chunk) 0) out (bounded-concat chunk out)))))))
+(defn- escaped [c :i64] :string
+ (case c 34 "&quot;" 38 "&amp;" 60 "&lt;" 62 "&gt;" ""))
+(defn- escaped-width [c :i64] :i64
+ (case c 34 6 38 5 60 4 62 4 (width c)))
+(defn- escape-size [s :string] :i64
+ (let [n (size s)]
+  (loop [i 0 total 0]
+   (if (or (>= i n) (> total 4194304)) total
+    (let [c (string-code-point-at s i)]
+     (recur (+ i (width c)) (+ total (escaped-width c))))))))
+(defn- copy-run [in :vector-i64 start :i64 n :i64 out :vector-i64 offset :i64] :i64
+ (loop [i 0]
+  (if (= i n) (+ offset n)
+   (let [ignored (vector-assoc! out (+ offset i) (vector-at in (+ start i)))]
+    (recur (+ i 1))))))
+(defn- copy-entity [s :string out :vector-i64 offset :i64] :i64
+ (loop [i 0]
+  (if (= i (size s)) (+ offset i)
+   (let [ignored (vector-assoc! out (+ offset i) (string-code-point-at s i))]
+    (recur (+ i 1))))))
+(defn- escaped-bytes [s :string total :i64] :vector-i64
+ (let [in (vector-i64-from-bytes (string-to-utf8 s)) out (vector-alloc total)]
+  (loop [i 0 offset 0]
+   (if (>= i (size s)) out
+    (let [c (string-code-point-at s i) step (width c) entity (escaped c)
+          next (if (= (size entity) 0) (copy-run in i step out offset) (copy-entity entity out offset))]
+     (recur (+ i step) next))))))
+(defn- utf8-start [bytes :vector-i64 i :i64] :i64
+ (if (>= i (vector-count bytes)) i
+  (loop [at i]
+   (if (= (bit-and (vector-at bytes at) 192) 128) (recur (- at 1)) at))))
+(defn- vector-text [data :vector-i64 total :i64] :string
+ (loop [start 0 out (builder)]
+  (if (>= start total) (joined out)
+   (let [limit (if (> (+ start 65536) total) total (+ start 65536))
+         end (if (= limit total) total (utf8-start data limit))
+         chunk (vector-alloc (- end start))
+         copied (copy-run data start (- end start) chunk 0)]
+    (recur end (append out (string-from-utf8 (bytes-from-vector-i64 chunk))))))))
+(defn- escape-large [s :string total :i64] :string
+ (vector-text (escaped-bytes s total) total))
 (defn- esc [s :string] :string
- (string-replace-all (string-replace-all (string-replace-all (string-replace-all s "&" "&amp;") "<" "&lt;") ">" "&gt;") "\"" "&quot;"))
+ (let [n (size s) total (escape-size s)]
+  (cond (= total n) s
+        (> total 4194304) "DOCS_INVALID"
+        (> n 256) (escape-large s total)
+        :else
+        (loop [i 0 start 0 out (builder)]
+         (if (>= i n) (joined (append out (string-substring s start n)))
+          (let [c (string-code-point-at s i) next (+ i (width c)) entity (escaped c)]
+           (if (= (size entity) 0) (recur next start out)
+            (recur next next (append out (string-concat (string-substring s start i) entity))))))))))
+(defn- replace [s :string needle :string replacement :string] :string
+ (let [n (size s) step (size needle)]
+  (loop [start 0 out (builder)]
+   (let [at (find s needle start)]
+    (if (< at 0)
+     (if (= start 0) s (joined (append out (string-substring s start n))))
+     (recur (+ at step) (append out (string-concat (string-substring s start at) replacement))))))))
 (defn valid-locale? [tag :string] :bool (or (string=? tag "en") (string=? tag "ja")))
-(defn slug [i :i64] :string
+(defn- slug [i :i64] :string
  (case i 0 "" 1 "01-first-program" 2 "02-forms" 3 "03-reader-and-names" 4 "04-checking-and-ir" 5 "05-ipld"
   6 "06-definition-identity" 7 "07-effects-and-authority" 8 "08-code-generation" 9 "09-kototama"
   10 "10-runtime-performance" 11 "11-build-performance" 12 "12-reading-and-experiments" 13 "examples"
-  14 "language-problem-matrix" ":invalid"))
-(defn source-name [tag :string i :i64] :string
+  14 "language-problem-matrix" 15 "security-speed-scorecard" ":invalid"))
+(defn- source-name [tag :string i :i64] :string
  (let [stem (cond (= i 0) "README" (= i 13) "examples/README" :else (slug i))]
   (cat stem (if (string=? tag "ja") ".ja" "") ".md")))
 (defn- root [tag :string] :string (if (string=? tag "ja") "/ja/docs/amu/" "/docs/amu/"))
 (defn- route [tag :string i :i64] :string
- (if (= i 14) (if (string=? tag "ja") "/ja/docs/language-problem-matrix/" "/docs/language-problem-matrix/")
+ (if (>= i 14) (cat (if (string=? tag "ja") "/ja/docs/" "/docs/") (slug i) "/")
   (if (= i 0) (root tag) (cat (root tag) (slug i) "/"))))
-(defn- which [s :string] :i64
- (loop [i 0] (if (>= i 15) -1 (if (string=? s (slug i)) i (recur (+ i 1))))))
+(defn chapter [s :string] :i64
+ (loop [i 0] (if (>= i 16) -1 (if (string=? s (slug i)) i (recur (+ i 1))))))
 (defn- item [xs :document i :i64] :string
  (option-value-of [:option :string] (document-string-value (option-value-of [:option :document] (document-vector-at xs i) (document-null))) ""))
 (defn- title [s :string] :string
- (let [n (find s "\n" 0)] (if (and (starts s "# ") (> n 2)) (string-substring s 2 n) "DOCS_INVALID")))
+ (let [n (find s "\n" 0) end (if (< n 0) (size s) n)]
+  (if (and (starts s "# ") (> end 2) (<= end 4096)) (trim (string-substring s 2 end)) "DOCS_INVALID")))
 (defn- download? [s :string] :bool
  (or (string=? s "00-literal.kotoba") (string=? s "01-arithmetic.kotoba") (string=? s "02-bindings.kotoba")
      (string=? s "03-branch.kotoba") (string=? s "04-loop.kotoba") (string=? s "05-functions.kotoba")
@@ -55,10 +143,12 @@
   (starts s "../reference/") (let [rest (string-substring s 13 (size s))] (if (safe-tail? rest) (string-concat "https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/reference/" rest) "DOCS_INVALID"))
   (or (string=? s "language-problem-matrix.md") (string=? s "./language-problem-matrix.md")) (route "en" 14)
   (or (string=? s "language-problem-matrix.ja.md") (string=? s "./language-problem-matrix.ja.md")) (route "ja" 14)
+  (or (string=? s "security-speed-scorecard.md") (string=? s "./security-speed-scorecard.md")) (route "en" 15)
+  (or (string=? s "security-speed-scorecard.ja.md") (string=? s "./security-speed-scorecard.ja.md")) (route "ja" 15)
   (starts s "./") (let [rest (string-substring s 2 (size s))] (if (safe-tail? rest) (string-concat "https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/lang/" rest) "DOCS_INVALID"))
   :else "DOCS_INVALID"))
 (defn- href [s :string tag :string page :i64] :string
- (if (= page 14) (href-matrix s)
+ (if (>= page 14) (href-matrix s)
   (cond (starts s "https://") (if (or (>= (find s "\"" 0) 0) (>= (find s "\n" 0) 0)) "DOCS_INVALID" s)
    (string=? s "../../lang/language-problem-matrix.md") (route "en" 14)
    (string=? s "../../lang/language-problem-matrix.ja.md") (route "ja" 14)
@@ -68,39 +158,80 @@
    (string=? s "../../README.md") "https://github.com/kotoba-lang/kotoba-lang/tree/main/docs"
    :else
    (let [ja (>= (find s ".ja.md" 0) 0) language (if ja "ja" tag)
-         path (string-replace-all s ".ja.md" ".md")
+         path (replace s ".ja.md" ".md")
          simple (cond (starts path "examples/") (string-substring path 9 (size path))
                       (starts path "../") (string-substring path 3 (size path)) :else path)]
     (cond (string=? path "examples/README.md") (route language 13)
           (or (string=? path "README.md") (string=? path "../README.md")) (route language (if (and (= page 0) (string=? path "README.md")) 0 0))
           (download? simple) (cat "/docs/amu/examples/" simple "")
-          :else (let [n (size simple) idx (if (and (> n 3) (string=? (string-substring simple (- n 3) n) ".md")) (which (string-substring simple 0 (- n 3))) -1)]
+          :else (let [n (size simple) idx (if (and (> n 3) (= (find simple ".md" 0) (- n 3))) (chapter (string-substring simple 0 (- n 3))) -1)]
                   (if (> idx 0) (route language idx) "DOCS_INVALID")))))))
-(defn- inline [s :string tag :string page :i64 depth :i64] :string
- (if (> depth 6) "DOCS_INVALID"
-  (loop [i 0 plain "" out ""]
-   (if (>= i (size s)) (string-concat out (esc plain))
+(defn- copy-text [s :string out :vector-i64 offset :i64] :i64
+ (let [bytes (vector-i64-from-bytes (string-to-utf8 s))]
+  (copy-run bytes 0 (vector-count bytes) out offset)))
+(defn- save-html [html :string output :vector-i64 offset :i64] :i64
+ (cond (> (+ offset (size html)) (vector-count output)) -1
+       (>= (string-index-of html "DOCS_INVALID") 0) -1
+       (= (size html) 0) offset
+       :else (copy-text html output offset)))
+(defn- output-buffer [input :i64 budget :i64] :vector-i64
+ ;; A page may repeat both labels on each of the up to 20 diagram edges.
+ ;; Allow 64 times the input and fixed markup before the policy cap.
+ (let [upper (+ (* input 64) 4096)]
+  (vector-alloc (if (< upper budget) upper budget))))
+(defn- plain [s :string start :i64 end :i64] :string
+ (if (= start end) "" (esc (string-substring s start end))))
+(defn- inline-chunk [s :string tag :string page :i64 depth :i64 state :vector-i64 limit :i64] :string
+ (loop [i (vector-at state 0) start (vector-at state 1) out (builder)
+        link-mid (vector-at state 2) link-end (vector-at state 3) tokens 0]
+  (cond
+   (>= i (size s))
+    (let [saved (vector-assoc! state 0 (+ (size s) 1))]
+     (joined (append out (plain s start i))))
+   (= tokens limit)
+    (let [saved (-> state (vector-assoc! 0 i) (vector-assoc! 1 start)
+                          (vector-assoc! 2 link-mid) (vector-assoc! 3 link-end))]
+     (joined out))
+   :else
     (let [c (string-code-point-at s i) next (+ i (width c))]
      (cond
       (= c 96) (let [end (find s "`" next)]
-       (if (< end 0) "DOCS_INVALID" (recur (+ end 1) "" (cat out (esc plain) (cat "<code>" (esc (string-substring s next end)) "</code>")))))
+       (if (< end 0) "DOCS_INVALID"
+        (recur (+ end 1) (+ end 1)
+         (append out (cat (plain s start i) "<code>" (string-concat (plain s next end) "</code>"))) link-mid link-end (+ tokens 1))))
       (and (= c 42) (< next (size s)) (= (string-code-point-at s next) 42))
        (let [end (find s "**" (+ i 2))]
-        (if (< end 0) "DOCS_INVALID" (recur (+ end 2) "" (cat out (esc plain) (cat "<strong>" (inline (string-substring s (+ i 2) end) tag page (+ depth 1)) "</strong>")))))
-      (= c 91) (let [mid (find s "](" next) end (if (< mid 0) -1 (find s ")" (+ mid 2)))]
-       (if (< end 0) (recur next (string-concat plain "[") out)
-        (let [url (href (string-substring s (+ mid 2) end) tag page) label (inline (string-substring s next mid) tag page (+ depth 1))]
-         (recur (+ end 1) "" (cat out (esc plain) (cat "<a href=\"" (esc url) (cat "\">" label "</a>")))))))
-      :else (recur next (string-concat plain (string-substring s i next)) out)))))))
+        (if (< end 0) "DOCS_INVALID"
+         (recur (+ end 2) (+ end 2)
+          (append out (cat (plain s start i) "<strong>" (string-concat (inline (string-substring s (+ i 2) end) tag page (+ depth 1)) "</strong>"))) link-mid link-end (+ tokens 1))))
+      (= c 91) (let [mid (if (or (= link-mid -2) (and (>= link-mid 0) (< link-mid next))) (find s "](" next) link-mid)
+                      end (if (< mid 0) -1
+                           (if (or (= link-end -2) (and (>= link-end 0) (< link-end (+ mid 2)))) (find s ")" (+ mid 2)) link-end))]
+       (if (< end 0) (recur next start out mid end tokens)
+        (let [url (href (string-substring s (+ mid 2) end) tag page)
+              label (inline (string-substring s next mid) tag page (+ depth 1))
+              link (cat (cat "<a href=\"" (esc url) "\">") label "</a>")]
+         (recur (+ end 1) (+ end 1) (append out (string-concat (plain s start i) link)) -2 -2 (+ tokens 1)))))
+      :else (recur next start out link-mid link-end tokens))))))
+(defn- inline [s :string tag :string page :i64 depth :i64] :string
+ (if (> depth 6) "DOCS_INVALID"
+  (let [n (size s) state (-> (vector-alloc 4) (vector-assoc! 2 -2) (vector-assoc! 3 -2))]
+   (if (<= n 512) (inline-chunk s tag page depth state 512)
+    (let [output (output-buffer n 4194304)]
+     (loop [offset 0]
+      (let [end (arena-scope (save-html (inline-chunk s tag page depth state 128) output offset))]
+       (cond (< end 0) "DOCS_INVALID"
+             (> (vector-at state 0) n) (vector-text output end)
+             :else (recur end)))))))))
 (defn- graph-label [source :string id :string] :string
- (let [at (find source (string-concat id "[") 0) start (+ at (+ (size id) 1)) end (if (< at 0) -1 (find source "]" start))]
+ (let [at (string-index-of source (string-concat id "[")) start (+ at (+ (size id) 1)) end (if (< at 0) -1 (find source "]" start))]
   (if (< end 0) "DOCS_INVALID"
    (let [label (string-substring source start end) n (size label)]
     (if (and (> n 1) (= (string-code-point-at label 0) 34) (= (string-code-point-at label (- n 1)) 34)) (string-substring label 1 (- n 1)) label)))))
 (defn- diagram [s :string tag :string] :string
  (if (not (starts s "flowchart LR\n")) "DOCS_INVALID"
   (loop [i 13 out "" count 0]
-   (if (>= i (size s))
+   (if (or (>= i (size s)) (> count 20))
     (if (or (< count 1) (> count 20)) "DOCS_INVALID"
      (cat "<figure class=\"diagram\"><figcaption>" (if (string=? tag "ja") "関係図" "Relationships") (cat "</figcaption>" out "</figure>")))
     (let [end0 (find s "\n" i) end (if (< end0 0) (size s) end0) line (trim (string-substring s i end))
@@ -111,67 +242,165 @@
              lbr (find left "[" 0) rbr (find right "[" 0)
              a (if (>= lbr 0) (string-substring left 0 lbr) left) b (if (>= rbr 0) (string-substring right 0 rbr) right)]
         (recur (+ end 1) (cat out "<div class=\"edge\"><span class=\"node\">" (cat (esc (graph-label s a)) (if (>= arrow 0) "</span><span class=\"arrow\" aria-label=\"arrow\">→</span><span class=\"node\">" "</span><span class=\"arrow dotted\" aria-label=\"dashed arrow\">⇢</span><span class=\"node\">") (cat (esc (graph-label s b)) "</span></div>" ""))) (+ count 1))))))))))
-(defn- paragraph [s :string tag :string page :i64] :string (if (string=? s "") "" (cat "<p>" (inline s tag page 0) "</p>")))
+(defn- next-line [s :string from :i64] :i64
+ (let [end (find s "\n" from)] (if (< end 0) (size s) end)))
+(defn- language-line? [line :string] :bool
+ (or (starts line "**English** |") (starts line "[English](")))
+(defn- normalize [s :string from :i64 end :i64] :string
+ (let [first-end (next-line s from)]
+  (if (>= first-end end) (trim (string-substring s from end))
+   (let [buffer (vector-alloc (- end from))
+         n (loop [i from offset 0]
+             (if (>= i end) offset
+              (let [line-end (next-line s i)
+                    next (arena-scope
+                          (let [line (trim (string-substring s i line-end))]
+                           (if (language-line? line) offset
+                            (let [begin (if (= offset 0) 0
+                                          (let [ignored (vector-assoc! buffer offset 32)] (+ offset 1)))]
+                             (copy-text line buffer begin)))))]
+               (recur (+ line-end 1) next))))]
+    (vector-text buffer n)))))
+(defn- paragraph [s :string from :i64 end :i64 tag :string page :i64] :string
+ (if (< from 0) "" (cat "<p>" (inline (normalize s from end) tag page 0) "</p>")))
 (defn- close-list [kind :i64] :string (case kind 1 "</ul>" 2 "</ol>" ""))
 (defn- close-table [yes :bool] :string (if yes "</table></div>" ""))
 (defn- next-pipe [s :string from :i64] :i64
- (loop [i from]
-  (let [at (find s "|" i)]
-   (if (< at 0) -1
-    (let [esc-at (find s "\\|" i)]
-     (if (and (>= esc-at 0) (= (+ esc-at 1) at)) (recur (+ at 1)) at))))))
-(defn- cells [s :string tag :string page :i64 head :bool] :string
- (let [end (- (size s) 1) cell (if head "th" "td")]
-  (loop [i 1 out ""]
-   (if (>= i end) (cat "<tr>" out "</tr>")
+ (loop [i from slash false]
+  (if (>= i (size s)) -1
+   (let [c (string-code-point-at s i)]
+    (if (and (= c 124) (not slash)) i
+     (recur (+ i (width c)) (= c 92)))))))
+(defn- unescape-pipes [s :string] :string
+ (if (< (find s "\\|" 0) 0) s
+  (let [in (vector-i64-from-bytes (string-to-utf8 s)) n (vector-count in) out (vector-alloc n)
+        total (loop [i 0 offset 0]
+                (if (>= i n) offset
+                 (let [at (if (and (= (vector-at in i) 92) (< (+ i 1) n) (= (vector-at in (+ i 1)) 124))
+                            (+ i 1) i)
+                       ignored (vector-assoc! out offset (vector-at in at))]
+                  (recur (+ at 1) (+ offset 1)))))]
+   (vector-text out total))))
+(defn- cell-html [s :string i :i64 at :i64 tag :string page :i64 cell :string] :string
+ (cat (cat "<" cell ">") (inline (unescape-pipes (trim (string-substring s i at))) tag page 0) (cat "</" cell ">")))
+(defn- cell-chunk [s :string tag :string page :i64 cell :string state :vector-i64 limit :i64] :string
+ (let [end (- (size s) 1)]
+  (loop [i (vector-at state 0) out (builder) count 0]
+   (if (or (>= i end) (= count limit))
+    (let [saved (vector-assoc! state 0 i)] (joined out))
     (let [at (next-pipe s i)]
      (if (< at 0) "DOCS_INVALID"
-      (recur (+ at 1) (cat out (cat "<" cell ">") (cat (inline (string-replace-all (trim (string-substring s i at)) "\\|" "|") tag page 0) (cat "</" cell ">") "")))))))))
-(defn- markdown [s :string tag :string page :i64] :string
- (loop [i 0 out "" para "" list-kind 0 table false fence "" code ""]
-  (if (>= i (size s))
-   (if (not (string=? fence "")) "DOCS_INVALID" (cat out (paragraph para tag page) (string-concat (close-list list-kind) (close-table table))))
-   (let [end0 (find s "\n" i) end (if (< end0 0) (size s) end0) raw (string-substring s i end) line (trim raw) next (+ end 1)]
-    (cond
-     (not (string=? fence ""))
-      (if (string=? line "```")
-       (let [block (if (string=? fence "mermaid") (diagram code tag) (cat "<pre><code class=\"language-" fence (cat "\">" (esc code) "</code></pre>")))]
-        (recur next (string-concat out block) "" 0 false "" ""))
-       (recur next out para list-kind table fence (cat code raw "\n")))
-     (starts line "```")
-      (let [lang (string-substring line 3 (size line)) before (cat out (paragraph para tag page) (string-concat (close-list list-kind) (close-table table)))]
-       (if (or (string=? lang "sh") (string=? lang "clojure") (string=? lang "text") (string=? lang "mermaid"))
-        (recur next before "" 0 false lang "") "DOCS_INVALID"))
-     (or (starts line "**English** |") (starts line "[English](")) (recur next out para list-kind table "" "")
-     (string=? line "") (recur next (cat out (paragraph para tag page) (string-concat (close-list list-kind) (close-table table))) "" 0 false "" "")
-     (string=? line "---") (recur next (cat out (paragraph para tag page) (cat (string-concat (close-list list-kind) (close-table table)) "<hr>" "")) "" 0 false "" "")
-     (starts line "# ") (recur next (cat out (paragraph para tag page) (cat "<h1>" (inline (string-substring line 2 (size line)) tag page 0) "</h1>")) "" 0 false "" "")
-     (starts line "## ") (recur next (cat out (paragraph para tag page) (cat (string-concat (close-list list-kind) (close-table table)) "<h2>" (cat (inline (string-substring line 3 (size line)) tag page 0) "</h2>" ""))) "" 0 false "" "")
-     (starts line "### ") (recur next (cat out (paragraph para tag page) (cat (string-concat (close-list list-kind) (close-table table)) "<h3>" (cat (inline (string-substring line 4 (size line)) tag page 0) "</h3>" ""))) "" 0 false "" "")
-     (starts line "|")
-      (if (starts line "|---") (recur next out "" 0 true "" "")
-       (recur next (cat out (string-concat (paragraph para tag page) (close-list list-kind)) (cat (if table "" "<div class=\"table-scroll\" tabindex=\"0\"><table>") (cells line tag page (not table)) "")) "" 0 true "" ""))
-     :else
-      (let [ordered (and (> (size line) 3) (>= (string-code-point-at line 0) 49) (<= (string-code-point-at line 0) 57) (= (find line ". " 0) 1))
-            bullet (starts line "- ") kind (if ordered 2 (if bullet 1 0))]
-       (if (> kind 0)
-        (recur next (cat out (string-concat (paragraph para tag page) (close-table table))
-         (cat (if (= list-kind kind) "" (string-concat (close-list list-kind) (if ordered "<ol>" "<ul>")))
-          "<li>" (cat (inline (string-substring line (if ordered 3 2) (size line)) tag page 0) "</li>" ""))) "" kind false "" "")
-        (recur next (cat out (close-list list-kind) (close-table table)) (if (string=? para "") line (cat para " " line)) 0 false "" ""))))))))
-(defn- toc [tag :string current :i64 texts :document] :string
+      (recur (+ at 1) (append out (cell-html s i at tag page cell)) (+ count 1))))))))
+(defn- cells [s :string tag :string page :i64 head :bool] :string
+ (let [end (- (size s) 1) cell (if head "th" "td") state (vector-assoc! (vector-alloc 1) 0 1)]
+  (if (<= end 512) (cat "<tr>" (cell-chunk s tag page cell state 512) "</tr>")
+   (let [output (output-buffer (size s) 4194304)]
+    (loop [offset 0]
+     (let [n (arena-scope (save-html (cell-chunk s tag page cell state 128) output offset))]
+      (cond (< n 0) "DOCS_INVALID"
+            (>= (vector-at state 0) end) (cat "<tr>" (vector-text output n) "</tr>")
+            :else (recur n))))))))
+(defn- save-batch [state :vector-i64 i :i64 from :i64 end :i64 list-kind :i64 table :bool fence :i64 code :i64] :bool
+ (let [updated (-> state (vector-assoc! 0 i) (vector-assoc! 1 from) (vector-assoc! 2 end)
+                   (vector-assoc! 3 list-kind) (vector-assoc! 4 (if table 1 0))
+                   (vector-assoc! 5 fence) (vector-assoc! 6 code))]
+  true))
+(defn- fence-kind [lang :string] :i64
+ (cond (string=? lang "sh") 1 (string=? lang "clojure") 2
+       (string=? lang "text") 3 (string=? lang "mermaid") 4 :else -1))
+(defn- fenced [s :string start :i64 end :i64 kind :i64 tag :string] :string
+ (let [code (string-substring s start end)]
+  (if (= kind 4) (diagram code tag)
+   (cat (cat "<pre><code class=\"language-" (case kind 1 "sh" 2 "clojure" "text") "\">")
+        (esc code) "</code></pre>"))))
+;; Each batch has a fixed carry tree. It copies its completed HTML into the
+;; preallocated page buffer, then releases all temporary strings and maps.
+;; Open paragraphs and fences cross a batch only as source byte offsets.
+(defn- markdown-batch [s :string tag :string page :i64 state :vector-i64 output :vector-i64 offset :i64] :i64
+ (loop [i (vector-at state 0) from (vector-at state 1) end (vector-at state 2)
+        list-kind (vector-at state 3) table (= (vector-at state 4) 1)
+        fence (vector-at state 5) code (vector-at state 6) steps 0 out (builder)]
+  (cond
+   (>= i (size s))
+    (if (> fence 0) -1
+     (let [saved (save-batch state (+ (size s) 2) -1 0 0 false 0 0)]
+      (save-html (joined (append out (cat (paragraph s from end tag page) (close-list list-kind) (close-table table)))) output offset)))
+   (= steps 128)
+    (let [saved (save-batch state i from end list-kind table fence code)]
+     (save-html (joined out) output offset))
+   :else
+    (let [line-end (next-line s i) line (trim (string-substring s i line-end)) next (+ line-end 1)
+          step (+ steps 1)]
+     (cond
+      (> fence 0)
+       (if (string=? line "```")
+        (recur next -1 0 0 false 0 0 step (append out (fenced s code i fence tag)))
+        (recur next from end list-kind table fence code step out))
+      (starts line "```")
+       (let [kind (fence-kind (string-substring line 3 (size line)))]
+        (if (< kind 0) -1
+         (recur next -1 0 0 false kind next step
+          (append out (cat (paragraph s from end tag page) (close-list list-kind) (close-table table))))))
+      (language-line? line) (recur next from end list-kind table 0 0 step out)
+      (or (string=? line "") (string=? line "---"))
+       (recur next -1 0 0 false 0 0 step
+        (append out (cat (paragraph s from end tag page) (string-concat (close-list list-kind) (close-table table))
+                        (if (string=? line "---") "<hr>" ""))))
+      (or (starts line "# ") (starts line "## ") (starts line "### "))
+       (let [level (if (starts line "# ") 1 (if (starts line "## ") 2 3))
+             label (inline (string-substring line (+ level 1) (size line)) tag page 0)
+             heading (case level 1 (cat "<h1>" label "</h1>") 2 (cat "<h2>" label "</h2>") (cat "<h3>" label "</h3>"))]
+        (recur next -1 0 0 false 0 0 step
+         (append out (cat (paragraph s from end tag page) (string-concat (close-list list-kind) (close-table table)) heading))))
+      (starts line "|")
+       (if (starts line "|---") (recur next -1 0 0 true 0 0 step out)
+        (recur next -1 0 0 true 0 0 step
+         (append out (cat (string-concat (paragraph s from end tag page) (close-list list-kind))
+                         (if table "" "<div class=\"table-scroll\" tabindex=\"0\"><table>")
+                         (cells line tag page (not table))))))
+      :else
+       (let [first (string-code-point-at line 0)
+             ordered (and (> (size line) 3) (>= first 49) (<= first 57) (matches-at? line ". " 1 2))
+             kind (if ordered 2 (if (starts line "- ") 1 0))]
+        (if (> kind 0)
+         (recur next -1 0 kind false 0 0 step
+          (append out (cat (string-concat (paragraph s from end tag page) (close-table table))
+                          (if (= list-kind kind) "" (string-concat (close-list list-kind) (if ordered "<ol>" "<ul>")))
+                          (cat "<li>" (inline (string-substring line (if ordered 3 2) (size line)) tag page 0) "</li>"))))
+         (recur next (if (< from 0) i from) line-end 0 false 0 0 step
+          (append out (string-concat (close-list list-kind) (close-table table)))))))))))
+(defn- markdown [s :string tag :string page :i64 budget :i64] :string
+ (let [output (output-buffer (size s) budget) state (vector-assoc! (vector-alloc 7) 1 -1)]
+  (loop [offset 0]
+   (let [n (arena-scope (markdown-batch s tag page state output offset))]
+    (cond (< n 0) "DOCS_INVALID"
+          (= (vector-at state 0) (+ (size s) 2)) (vector-text output n)
+          :else (recur n))))))
+(defn- row [index :document i :i64] :document
+ (option-value-of [:option :document] (document-vector-at index i) (document-null)))
+(defn- index-valid? [index :document tag :string] :bool
+ (if (or (not (= (document-kind index) :vector)) (not (= (document-count index) 16))) false
+  (loop [i 0]
+   (if (= i 16) true
+    (let [entry (row index i)]
+     (if (and (= (document-kind entry) :vector) (= (document-count entry) 3)
+              (string=? (item entry 0) (slug i)) (string=? (item entry 1) (route tag i))
+              (> (size (item entry 2)) 0) (<= (size (item entry 2)) 4096))
+      (recur (+ i 1)) false))))))
+(defn- toc [current :i64 index :document] :string
  (loop [i 0 out ""]
-  (if (>= i 15) out
-   (recur (+ i 1) (cat out "<li>" (cat "<a href=\"" (route tag i)
-    (cat (if (= i current) "\" aria-current=\"page\">" "\">") (esc (title (item texts i))) "</a></li>")))))))
-(defn- pager [tag :string current :i64 texts :document] :string
- (if (= current 14)
-  (cat "<nav class=\"pager\" aria-label=\"Chapter navigation\"><a rel=\"prev\" href=\"" (route tag 0) (cat "\">← " (esc (title (item texts 0))) "</a></nav>"))
-  (let [before (if (> current 0) (cat "<a rel=\"prev\" href=\"" (route tag (- current 1)) (cat "\">← " (esc (title (item texts (- current 1)))) "</a>")) "")
-        after (if (< current 13) (cat "<a rel=\"next\" href=\"" (route tag (+ current 1)) (cat "\">" (esc (title (item texts (+ current 1)))) " →</a>")) "")]
+  (if (>= i 16) out
+   (let [entry (row index i)]
+    (recur (+ i 1) (cat out "<li>" (cat "<a href=\"" (item entry 1)
+     (cat (if (= i current) "\" aria-current=\"page\">" "\">") (esc (item entry 2)) "</a></li>"))))))))
+(defn- pager [tag :string current :i64 index :document] :string
+ (if (>= current 14)
+  (cat "<nav class=\"pager\" aria-label=\"Chapter navigation\"><a rel=\"prev\" href=\"" (route tag 0) (cat "\">← " (esc (item (row index 0) 2)) "</a></nav>"))
+  (let [before (if (> current 0) (cat "<a rel=\"prev\" href=\"" (route tag (- current 1)) (cat "\">← " (esc (item (row index (- current 1)) 2)) "</a>")) "")
+        after (if (< current 13) (cat "<a rel=\"next\" href=\"" (route tag (+ current 1)) (cat "\">" (esc (item (row index (+ current 1)) 2)) " →</a>")) "")]
    (cat "<nav class=\"pager\" aria-label=\"Chapter navigation\">" (string-concat before after) "</nav>"))))
 (defn- make-head [tag :string heading :string en :string ja :string current :string page :i64] :string
- (let [desc (if (= page 14) (if (string=? tag "ja") " — Kotoba 言語設計評価" " — Kotoba language design assessment") " — Amu compiler course")
+ (let [desc (if (>= page 14) (if (string=? tag "ja") " — Kotoba 言語設計評価" " — Kotoba language design assessment") " — Amu compiler course")
        a (cat "<!DOCTYPE html>\n<html lang=\"" tag "\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
        b (cat "<title>" (esc heading) " · Kotoba Docs</title>")
        c (cat "<meta name=\"description\" content=\"" (esc heading) (cat desc "\">" ""))
@@ -186,17 +415,21 @@
        c (cat "<a lang=\"en\" hreflang=\"en\" href=\"" en (if (string=? tag "en") "\" aria-current=\"page\">English</a>" "\">English</a>"))
        d (cat "<a lang=\"ja\" hreflang=\"ja\" href=\"" ja (if (string=? tag "ja") "\" aria-current=\"page\">日本語</a></nav></header>" "\">日本語</a></nav></header>"))]
   (cat a b (string-concat c d))))
-(defn render [tag :string name :string texts :document] [:option :string]
- (let [i (which name)]
-  (if (or (not (valid-locale? tag)) (< i 0) (not (= (document-kind texts) :vector)) (not (= (document-count texts) 15))) (option-none-of [:option :string])
-   (let [source (item texts i) heading (title source) content (if (> (size source) 65536) "DOCS_INVALID" (markdown source tag i))
-         en (route "en" i) ja (route "ja" i) current (route tag i)
-         head (make-head tag heading en ja current i) header (make-header tag en ja)
-         sidebar (cat "<div class=\"layout\"><aside><nav aria-label=\"Course chapters\"><ol>" (toc tag i texts) "</ol></nav></aside><main id=\"main\">")
-         src-url (if (= i 14) (if (string=? tag "ja") "https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/lang/language-problem-matrix.ja.md" "https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/lang/language-problem-matrix.md") "https://github.com/kotoba-lang/kotoba-lang/tree/main/docs/learn/amu")
-         foot (cat "</main></div><footer><a href=\"/\">Kotoba</a> · <a href=\"/legal/\">Operator</a> · <a href=\"" src-url "\">Source</a></footer></body></html>")
-         doc (cat head header (cat sidebar content (string-concat (pager tag i texts) foot)))]
-    (if (or (>= (find doc "DOCS_INVALID" 0) 0) (not (starts source "# "))) (option-none-of [:option :string]) (option-some-of [:option :string] doc))))))
+(defn render [tag :string i :i64 source :string index :document] [:option :string]
+ (if (or (not (valid-locale? tag)) (< i 0) (>= i 16) (> (size source) 1048576) (not (index-valid? index tag)))
+  (option-none-of [:option :string])
+  (let [heading (title source)
+        en (route "en" i) ja (route "ja" i) current (route tag i)
+        head (make-head tag heading en ja current i) header (make-header tag en ja)
+        sidebar (cat "<div class=\"layout\"><aside><nav aria-label=\"Course chapters\"><ol>" (toc i index) "</ol></nav></aside><main id=\"main\">")
+        src-url (if (>= i 14) (string-concat "https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/lang/" (source-name tag i)) "https://github.com/kotoba-lang/kotoba-lang/tree/main/docs/learn/amu")
+        foot (cat "</main></div><footer><a href=\"/\">Kotoba</a> · <a href=\"/legal/\">Operator</a> · <a href=\"" src-url "\">Source</a></footer></body></html>")
+        tail (string-concat (pager tag i index) foot)
+        budget (- 4194304 (+ (+ (size head) (size header)) (+ (size sidebar) (size tail))))
+        content (if (or (< budget 0) (string=? heading "DOCS_INVALID")) "DOCS_INVALID" (markdown source tag i budget))]
+   (if (string=? content "DOCS_INVALID")
+    (option-none-of [:option :string])
+    (option-some-of [:option :string] (string-concat (cat head header sidebar) (string-concat content tail)))))))
 ;; Integrate the new Docs routes into already generated native site HTML.
 ;; Only exact href attributes are rewritten; prose/scripts and other links stay intact.
 (defn integrate [html :string tag :string] :string

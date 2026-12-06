@@ -1,6 +1,6 @@
 # Native static site build
 
-`build_site.py` generates the current 230-file site (161 HTML files, including
+`build_site.py` generates the current 236-file site (167 HTML files, including
 2 authored static anatomy pages) on macOS ARM64. All authority parsing,
 localization, CSS/script extraction, JSON rendering and HTML composition run
 in compiled Kotoba programs. Python stages bytes, computes digests and observes
@@ -206,11 +206,12 @@ Cloudflare Workers Builds enforces a [20-minute build limit](https://developers.
 
 The default build also runs `docs_build.py` after the 189-file base candidate.
 `docs_page.kotoba`, compiled with the same pinned native toolchain and source
-lock, reads hash-bound Markdown from `docs/learn/amu`. It produces 14 English
-pages at `/docs/amu/` and 14 Japanese pages at `/ja/docs/amu/`: the index,
-12 chapters, and examples guide. Each page has matching language links,
-canonical/alternate metadata, a course sidebar, and previous/next navigation.
-The existing Markdown remains the content source for both GitHub and the site.
+lock, reads one SHA-256-bound Markdown file per invocation. A small
+`docs-index.edn` carries titles and routes. Each language has 14 Amu course
+pages (index, chapters and examples) and two reference pages (the language
+problem matrix and the security, runtime and build scorecard). Each page has
+matching language links, canonical and alternate metadata, a sidebar, and
+chapter navigation. GitHub and the site share the same Markdown source.
 Linux source locks contain absolute staging paths. Reused producer admission
 compares source/data content bindings and validates each image against its own
 lock; it does not require locks from different directories to have one digest.
@@ -226,8 +227,10 @@ rewrite HTML, or derive the sitemap. The new native program rewrites only exact
 Docs href attributes in existing pages; the existing native sitemap program
 then derives the complete sitemap from actual page canonicals. Shared example
 files and `docs-course.css` are copied as static assets with input hashes.
-The complete candidate has 230 files and 161 HTML pages; existing native locale
-and page gates still cover their original 119 pages and 16 catalogs.
+The complete candidate has 236 files and 167 HTML pages. Existing native locale
+and page gates cover 119 pages and 16 catalogs. Docs rendering admits up to
+1 MiB of Markdown and 4 MiB of rendered HTML per page, with at most 64 KiB
+per write.
 
 Run the additional observer and real native refusal controls before publication:
 
@@ -235,7 +238,7 @@ Run the additional observer and real native refusal controls before publication:
 python3 site/native/check_docs.py --build /absolute/path/new-build-directory
 ```
 
-It checks all 28 Docs pages against the Markdown content, exact code-block
+It checks all 32 Docs pages against the Markdown content, exact code-block
 bytes, same-origin chapter/download links, per-chapter language pairs and
 metadata. It also compares the DOM/content of all 133 original pages with
 their hash-bound pre-integration copies, admitting only the declared Docs

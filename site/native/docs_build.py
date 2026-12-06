@@ -1,36 +1,59 @@
 """Stage Markdown bytes and observe native Docs generation, never render in Python."""
-import argparse,concurrent.futures,json,shutil
+import argparse,concurrent.futures,hashlib,json,shutil
 from pathlib import Path
 from build_support import Build,ROOT,native_run,sha,write_bytes,program_image
 
-SLUGS=('', '01-first-program','02-forms','03-reader-and-names','04-checking-and-ir','05-ipld','06-definition-identity','07-effects-and-authority','08-code-generation','09-kototama','10-runtime-performance','11-build-performance','12-reading-and-experiments','examples','language-problem-matrix')
+SLUGS=('', '01-first-program','02-forms','03-reader-and-names','04-checking-and-ir','05-ipld','06-definition-identity','07-effects-and-authority','08-code-generation','09-kototama','10-runtime-performance','11-build-performance','12-reading-and-experiments','examples','language-problem-matrix','security-speed-scorecard')
+COURSE_SLUGS=SLUGS[:14]
+REFERENCE_SLUGS=SLUGS[14:]
+MAX_SOURCE_BYTES=1048576
+
 def source_name(tag,slug):
- stem='language-problem-matrix' if slug=='language-problem-matrix' else ('README' if not slug else ('examples/README' if slug=='examples' else slug))
+ stem='README' if not slug else ('examples/README' if slug=='examples' else slug)
  return stem+('.ja' if tag=='ja' else '')+'.md'
+
 def source_path(tag,slug):
- base='docs/lang' if slug=='language-problem-matrix' else 'docs/learn/amu'
+ base='docs/lang' if slug in REFERENCE_SLUGS else 'docs/learn/amu'
  return ROOT/base/source_name(tag,slug)
+
 def route(tag,slug):
- if slug=='language-problem-matrix':return ('ja/' if tag=='ja' else '')+'docs/language-problem-matrix/'
- return ('ja/' if tag=='ja' else '')+'docs/amu/'+(slug+'/' if slug else '')
-def stage(folder,tag):
- pins=[]
+ parent='docs/' if slug in REFERENCE_SLUGS else 'docs/amu/'
+ return ('ja/' if tag=='ja' else '')+parent+(slug+'/' if slug else '')
+
+def stage_index(folder,tag):
+ # Read just the first line for navigation. Markdown never enters EDN.
+ rows=[]
  for slug in SLUGS:
-  name=source_name(tag,slug);p=source_path(tag,slug)
-  write_bytes(folder/'docs-source'/name,p.read_bytes());pins.append(sha(p))
- (folder/'docs-pins.edn').write_text('['+' '.join(json.dumps(x) for x in pins)+']')
-def render_job(build,tag,group):
+  with source_path(tag,slug).open('rb') as source:
+   heading=source.readline(4097).removesuffix(b'\n').removesuffix(b'\r')
+  if not heading.startswith(b'# ') or not 2<len(heading)<=4096:
+   raise ValueError('Docs source requires a bounded first-line title: '+slug)
+  rows.append([slug,'/'+route(tag,slug),heading[2:].decode('utf-8')])
+ write_bytes(folder/'docs-index.edn', ('['+' '.join(
+  '['+' '.join(json.dumps(field,ensure_ascii=False) for field in row)+']' for row in rows)+']').encode())
+
+def stage_chapter(folder,tag,slug):
+ path=source_path(tag,slug)
+ with path.open('rb') as source:
+  data=source.read(MAX_SOURCE_BYTES+1)
+ if len(data)>MAX_SOURCE_BYTES:
+  raise ValueError('Docs source exceeds 1 MiB: '+str(path))
+ write_bytes(folder/'chapter.md',data)
+ return hashlib.sha256(data).hexdigest()
+
+def render_job(build,tag,group,jobs):
  build=Path(build);folder=build/'docs-jobs'/('render-'+tag+'-'+str(group));folder.mkdir(parents=True)
- stage(folder,tag)
+ stage_index(folder,tag)
  for index,slug in enumerate(SLUGS):
-  if index%3!=group:continue
+  if index%jobs!=group:continue
+  pin=stage_chapter(folder,tag,slug)
   dest=route(tag,slug)+'index.html'
-  write_bytes(build/'candidate'/dest,native_run(program_image(build/'docs_page'),folder,['render',tag,slug]))
+  write_bytes(build/'candidate'/dest,native_run(program_image(build/'docs_page'),folder,['render',tag,slug,pin]))
   print('Docs',tag,slug or 'index',flush=True)
-def integrate_job(build,names,group):
+def integrate_job(build,names,group,jobs):
  build=Path(build);folder=build/'docs-jobs'/('integrate-'+str(group));folder.mkdir(parents=True)
  for index,name in enumerate(names):
-  if index%3!=group:continue
+  if index%jobs!=group:continue
   original=(build/'candidate'/name).read_bytes()
   write_bytes(build/'docs-base-pages'/name,original)
   write_bytes(folder/'page.html',original)
@@ -44,7 +67,7 @@ def validate_existing_program(program,built):
   if sha(program_image(folder))!=record['binarySha256'] or sha(folder/'project.ksl')!=record['sourceLockSha256']:raise ValueError('Docs program/lock drift')
   records.append({k:record.get(k) for k in ('profile','sources','data')})
  if records[0]!=records[1]:raise ValueError('existing Docs source/data differs')
-def extend(build,compiler,packager,libraries,grammar,linux_inputs=None):
+def extend(build,compiler,packager,libraries,grammar,linux_inputs=None,jobs=1):
  build=Path(build).resolve(strict=True);base=json.loads((build/'receipt.json').read_text());candidate=build/'candidate'
  actual={str(p.relative_to(candidate)):sha(p) for p in candidate.rglob('*') if p.is_file()}
  if base['files']!=actual or len(actual)!=189 or base['cljkInvoked'] is not False:raise ValueError('expected an intact native base candidate')
@@ -60,17 +83,17 @@ def extend(build,compiler,packager,libraries,grammar,linux_inputs=None):
  else:shutil.copytree(built,program)
  examples=tuple(p for p in sorted((ROOT/'docs/learn/amu/examples').iterdir()) if p.suffix in ('.kotoba','.py','.json'))
  # Bind source bytes before workers read them; finish rejects mid-build edits.
- for p in (*tuple((ROOT/'docs/learn/amu').rglob('*.md')),ROOT/'docs/lang/language-problem-matrix.md',ROOT/'docs/lang/language-problem-matrix.ja.md',*examples,ROOT/'site/docs-course.css',ROOT/'site/native/docs_build.py',ROOT/'site/native/check_docs.py',ROOT/'site/native/build-components.json'):
+ for p in (*tuple((ROOT/'docs/learn/amu').rglob('*.md')),*(source_path(tag,slug) for tag in ('en','ja') for slug in REFERENCE_SLUGS),*examples,ROOT/'site/docs-course.css',ROOT/'site/native/docs_build.py',ROOT/'site/native/check_docs.py',ROOT/'site/native/build-components.json'):
   b.inputs[str(p)]=sha(p)
  pages=[route(tag,slug)+'index.html' for tag in ('en','ja') for slug in SLUGS]
  extra=list(pages)
  # Each native worker receives its own scoped files and process log. Python
  # dispatches independent work; native programs alone render and rewrite HTML.
- with concurrent.futures.ProcessPoolExecutor(max_workers=3) as pool:
-  futures=[pool.submit(render_job,str(build),tag,group) for tag in ('en','ja') for group in range(3)]
+ with concurrent.futures.ProcessPoolExecutor(max_workers=jobs) as pool:
+  futures=[pool.submit(render_job,str(build),tag,group,jobs) for tag in ('en','ja') for group in range(jobs)]
   for future in futures:future.result()
   names=sorted(n for n in base['files'] if n.endswith('.html'))
-  futures=[pool.submit(integrate_job,str(build),names,group) for group in range(3)]
+  futures=[pool.submit(integrate_job,str(build),names,group,jobs) for group in range(jobs)]
   for future in futures:future.result()
  for p in examples:
   dest='docs/amu/examples/'+p.name;write_bytes(candidate/dest,p.read_bytes());extra.append(dest)
@@ -97,8 +120,9 @@ def extend(build,compiler,packager,libraries,grammar,linux_inputs=None):
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  for key in ('build','compiler','libraries','grammar'):p.add_argument('--'+key,type=Path,required=True)
+ p.add_argument('--jobs',type=int,choices=range(1,4),default=1)
  p.add_argument('--packager',type=Path);p.add_argument('--linux-inputs',type=Path)
  a=p.parse_args()
  if not a.linux_inputs and not a.packager:p.error('--packager is required for the macOS profile')
- extend(a.build,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs)
+ extend(a.build,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs,a.jobs)
 if __name__=='__main__':main()
