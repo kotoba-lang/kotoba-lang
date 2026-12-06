@@ -1,6 +1,6 @@
 # Native static site build
 
-`build_site.py` generates the current 236-file site (165 HTML files, including
+`build_site.py` generates the current 236-file site (167 HTML files, including
 2 authored static anatomy pages) on macOS ARM64. All authority parsing,
 localization, CSS/script extraction, JSON rendering and HTML composition run
 in compiled Kotoba programs. Python stages bytes, computes digests and observes
@@ -227,7 +227,7 @@ rewrite HTML, or derive the sitemap. The new native program rewrites only exact
 Docs href attributes in existing pages; the existing native sitemap program
 then derives the complete sitemap from actual page canonicals. Shared example
 files and `docs-course.css` are copied as static assets with input hashes.
-The complete candidate has 236 files and 165 HTML pages. Existing native locale
+The complete candidate has 236 files and 167 HTML pages. Existing native locale
 and page gates cover 119 pages and 16 catalogs. Docs rendering admits up to
 1 MiB of Markdown and 4 MiB of rendered HTML per page, with at most 64 KiB
 per write.
