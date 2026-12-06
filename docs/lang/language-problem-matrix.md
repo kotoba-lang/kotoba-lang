@@ -1,4 +1,4 @@
-# How Much of Software Engineering Does Kotoba Solve? — Comparison Matrix Across Algorithms, Mathematical Models, and 11 Major Languages
+# How Much of Software Engineering Does Kotoba Solve? — Comparison Matrix Across Algorithms, Mathematical Models, and 19 Languages
 
 **English** | [日本語](language-problem-matrix.ja.md)
 
@@ -92,7 +92,7 @@ Kotoba is the language at the heart of a modern Lisp machine in development, int
 
 ---
 
-## 3. Language-by-Language Cross-Reference Summary (11 Major Languages)
+## 3. Language-by-Language Cross-Reference Summary (19 Languages)
 
 | Language | Landmark Problems Historically Solved | Core Mathematical & Engineering Weapons | What Kotoba Adopted or Achieved Differently | What Kotoba Intentionally Dropped or Has Not Yet Reached |
 |---|---|---|---|---|
@@ -107,6 +107,24 @@ Kotoba is the language at the heart of a modern Lisp machine in development, int
 | **Unison** | Content-addressed code, distributed sharing, static effects | AST hashing, persistent Codebase DB, algebraic abilities | **Core inspiration**: `DefCID` (payload-v2, α-independent), abilities as capabilities, effect-row inference, `definition-patch`/`share` | **Not yet reached**: operational distributed codebase sync, concurrent patch merging, self-hosted `(ref "bafy...")` resolution. **Excluded**: Unison's custom syntax (keeps Clojure-shaped S-expressions) |
 | **Scala** | Unifying functional programming and modular abstraction with rich types | Type classes (`given`/`using`), ADTs, local type inference, union types | ADTs (`defrecord` + `[:variant]`), closed dispatch, type-directed inference for unannotated parameters | Complex higher-kinded types and implicit search, JVM runtime, Scala 3 arbitrary union types `A \| B` |
 | **OCaml** | Fast, sound, complete type inference, modular abstraction, fast native code | Hindley–Milner (Algorithm W), row polymorphism, exhaustive pattern matching, fast native compiler | Row-polymorphic records, exhaustive pattern matching, immutable-first design, fast native emission | **Excluded**: Algorithm W (general type variables / let-polymorphism) and ML functors (uses concrete fixed-point refinement + module `:params` instead) |
+| [ACL2](https://acl2.org/doc/index-seo.php?xkey=ACL2____R-AND-I-INTRODUCTION) | Executable models and machine-checked theorems | Applicative Common Lisp, first-order logic and induction | Use executable conformance fixtures and explicit semantics for compiler checks | ACL2's automated induction and certified libraries would require a separate proof environment |
+| [GP 2](https://uoycs-plasma.github.io/GP2/usage/compiler) | Rule-based graph transformations | Attributed graph rewriting with formal semantics and a compiler to C | Compare graph rewrite rules with bounded desugaring and content-addressed derivation | A graph-matching VM and automatic graph-program verification are outside the current implementation |
+| [Pony](https://tutorial.ponylang.io/reference-capabilities/guarantees) | Safe actor concurrency | Reference capabilities constrain aliasing, and each actor executes sequentially. Together these rules prevent data races across actors | Compare isolated message passing with capability-gated I/O and immutable guest state | Pony's reference capabilities and Kotoba's provider authorization cover different boundaries |
+| [SPARK (Ada)](https://www.adacore.com/about-spark) | Verifying safety-critical software | Ada range constraints and GNATprove proof of absence of run-time errors (AoRTE). Flow contracts declare global access and dependencies with `Global` and `Depends` | Compare range checks, explicit effects and verification obligations at compiler boundaries | Whole-program discharged AoRTE proofs remain a separate milestone |
+| [Koka](https://koka-lang.github.io/koka/doc/manual.html) | Effect-polymorphic functional code with allocation reuse | Row-polymorphic effects and handlers. Perceus reference counting enables functional-but-in-place (FBIP) reuse when values are unique | Compare Kotoba effect rows and local state with Perceus as a reference for amortized text and container operations | General effect handlers and Perceus reuse are different implementation choices |
+| [Move (Sui/Aptos)](https://move-language.github.io/move/) | Chain assets and transaction invariants | Linear resource types without copy/drop, bytecode verification, deterministic transaction execution and chain-metered gas. Sui objects and Aptos resources have chain-specific storage rules | Compare scarce resources and gas with Kotoba's provider authorities and fuel accounting | Chain gas governs transaction execution. OS capability delegation, isolation and PQC supply-chain integrity require their own contracts and evidence |
+| [Lean 4](https://lean-lang.org/) | Machine-checked proofs alongside executable code | Dependent types, functional-but-in-place reuse via reference counting, C/LLVM backends, Lake builds and an LSP server | Extend the existing SIR constant-folding proof towards semantics preservation, and compare reuse and language tooling | Native output assurance depends on the compiler, runtime and foreign-code trust boundary |
+| [F* (Low*)](https://fstar-lang.org/) | Verified low-level systems code and cryptography | Refinement types and proof obligations. KaRaMeL translates the Low* subset to C. HACL* is the established library path, and the related HACL Pulse project supplies an ML-KEM verification reference | Compare cryptographic proof evidence and extraction boundaries against the Kotoba PQC roadmap | An external verification reference does not qualify Kotoba's libraries, providers or generated artifacts |
+
+### Primary references for the added comparisons
+
+- [Pony reference capabilities](https://www.ponylang.io/learn/reference-capabilities/) and [SPARK flow analysis and proof](https://docs.adacore.com/live/wave/spark2014/html/spark2014_ug/en/appendix/command_line_invocation.html).
+- [Move type abilities](https://move-language.github.io/move/abilities.html), [Sui execution errors](https://docs.sui.io/references/errors/execution-errors) and the [Aptos protocol paper](https://legacy.aptos.dev/assets/files/Aptos-Whitepaper-47099b4b907b432f81fc0effd34f3b6a.pdf).
+- [Lean reference counting](https://lean-lang.org/doc/reference/latest/Run-Time-Code/Reference-Counting/), [Lake backends](https://lean-lang.org/doc/reference/latest/Build-Tools-and-Distribution/Lake/) and the [Lean Language Server API](https://lean-lang.org/doc/api/Lean/Server/Rpc/Basic.html).
+- [Low* and KaRaMeL](https://fstarlang.github.io/lowstar/html/), [HACL*](https://github.com/hacl-star/hacl-star) and [HACL Pulse ML-KEM](https://github.com/FStarLang/hacl-pulse).
+
+[Read the security, runtime and build scorecard](security-speed-scorecard.md).
+
 
 ---
 

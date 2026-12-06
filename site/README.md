@@ -18,6 +18,9 @@ language problem matrix is served alongside it at
 [English](https://kotoba-lang.org/docs/language-problem-matrix/) and
 [日本語](https://kotoba-lang.org/ja/docs/language-problem-matrix/) from
 `docs/lang/language-problem-matrix.md` and `docs/lang/language-problem-matrix.ja.md`.
+The security, runtime and build scorecard is also available in
+[English](https://kotoba-lang.org/docs/security-speed-scorecard/) and
+[日本語](https://kotoba-lang.org/ja/docs/security-speed-scorecard/).
 The native renderer and publication checks are documented in [native/BUILD.md](native/BUILD.md).
 
 ## What makes this page different from a README

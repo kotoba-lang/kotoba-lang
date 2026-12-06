@@ -24,6 +24,10 @@ partial, designed, and intentionally excluded capabilities.
 **Content-addressed incidence:** [`incidence.md`](./incidence.md) — immutable
 role relations, organization projection, and DID/VC/UCAN/ZCAP adapter boundary.
 
+**Security, runtime and build scorecard** — [English](./security-speed-scorecard.md)
+and [日本語](./security-speed-scorecard.ja.md). The scorecard records rubric scores
+and the Phase 0–4 roadmap.
+
 Kotoba source is a Kotoba/EDN subset with a capability-safe profile for
 untrusted or AI-generated code. `.kotoba` is the canonical Kotoba-only source
 extension; portable `.cljc` is for shared Clojure-family source where
