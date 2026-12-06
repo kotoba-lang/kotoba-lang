@@ -45,7 +45,7 @@ def main():
     d, h, s = [json.loads(p.read_text()) for p in (deps, html_deps, source_pins)]
     if (d['dependencies'][0]['sha256'] != sha(sha_source) or
         [x['sha256'] for x in h['dependencies']] != [sha(core), sha(hiccup)] or
-        s['sha256'] != sha(button) or sha(ROOT/'site/generate.cljk') != 'c69982760682f834d96fd0f20c9dffd1c92681a9ddb1a3687b488117360d5c67' or
+        s['sha256'] != sha(button) or sha(ROOT/'site/generate.cljk') != '80006c170484dab4891a66ec451c40accff3a5a95b373c22c6aab2f0223e92e3' or
         sha(ROOT/'site/sponsorship.edn') != 'f7eed846369300609667cbfa3e0fa79150acd1f88f63bc742bde54ea46f6b380'):
         raise ValueError('dependency or source drift')
     component_spec = json.loads((ROOT / 'site/native/dds-dependencies.json').read_text())
