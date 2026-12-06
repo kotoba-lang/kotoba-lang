@@ -9,6 +9,8 @@ development; Amu is its native compiler, Kototama defines the execution
 contract, and AIUEOS is the operating-system direction. Integrated debugging,
 live system modification and full machine readiness remain separate work.
 
+## From Spec to Silicon, Preserve the Meaning.
+
 **Specification and implementation must agree.** Kotoba's goal is to give
 checked S-forms an executable semantics using explicit rewrite rules and to
 verify that graph reduction and compiled execution preserve the behavior those
