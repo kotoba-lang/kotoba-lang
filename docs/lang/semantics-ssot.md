@@ -9,6 +9,28 @@ This is the **prose SSoT** for “what a Kotoba program means.”
 When prose and a named conformance case disagree, **fix the case**, then amend this file
 in the same change. Do not invent a second informal dialect in product PRs.
 
+## Specification and implementation agreement
+
+Kotoba's goal is to define the behavior of admitted programs in a formal,
+executable semantics and verify that implementations conform to it.
+The canonical S-form describes program structure. The profile governs admission,
+name resolution, and type and effect checking. Explicit rewrite rules over the
+checked core define computation, including which rule can fire and in what
+order. The graph-reduction goal is to execute those rules on a graph while
+preserving the specified behavior when sharing nodes or updating references.
+
+A first proof target is the closed pure fragment with `:i64` arithmetic,
+Boolean tests, `let`, and `if`. Check a reference evaluator against the
+language fixtures and prove that graph reduction and compiler lowering preserve
+the fragment's observable behavior. Extend the obligations with each profile
+to include its specified traps, fuel accounting, and ordered effects,
+including refused capability operations where applicable. Record the profile,
+compiler pass, target, observations, and assumptions for each verification claim.
+
+The language fixtures provide conformance evidence for the cases they exercise.
+Amu has a [Lean proof for one modeled constant-addition rewrite](https://github.com/kotoba-lang/amu/tree/main/proofs/sir-i64-add).
+Graph-reduction equivalence and compiler-wide semantics preservation are goals.
+
 ---
 
 ## 1. Scope

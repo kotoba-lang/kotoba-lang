@@ -9,6 +9,12 @@ development; Amu is its native compiler, Kototama defines the execution
 contract, and AIUEOS is the operating-system direction. Integrated debugging,
 live system modification and full machine readiness remain separate work.
 
+**Specification and implementation must agree.** Kotoba's goal is to give
+checked S-forms an executable semantics using explicit rewrite rules and to
+verify that graph reduction and compiled execution preserve the behavior those
+rules specify. The [language semantics](docs/lang/semantics-ssot.md#specification-and-implementation-agreement)
+defines the scope of that goal and the evidence required to claim it.
+
 In one Apple M4 Embench measurement, translated Kotoba ports ran in **0.80×
 the time of C** across 19 workloads. The exploratory result used a particular
 compiler snapshot, including audited algorithm substitutions, and one timed
