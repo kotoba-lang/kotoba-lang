@@ -3,7 +3,7 @@
 Status: **research（:proposed）** · 2026-12-07  
 対象: **Kotoba（`.kotoba`） / Mithril（`mithril-lang/mithril-lang` `@ 34314cf6`） / Squint（`squint-cljs@0.16.216`）× Palantir OSDK-TS（`@osdk/client@2.96.0` + `tsc` 5.8.3）**  
 関連: `KOTOBA-1011` / `KOTOBA-1012` / [`docs/ontology-placement-kotoba-mithril-inc-20261205.ja.md`](./ontology-placement-kotoba-mithril-inc-20261205.ja.md) / [`docs/adr/ADR-target-portable-canonical-form.md`](./adr/ADR-target-portable-canonical-form.md) / [`docs/oracle-cljc-dialects-20261107.md`](./oracle-cljc-dialects-20261107.md)  
-ワークスペース一次証跡: `/Volumes/Extreme SSD/workspaces/kanji/kotoba-mith-squint-osdk-research`（`evidence/comparison-results.json`, `evidence/SHA256SUMS.txt`）
+公開証跡: [測定結果 JSON](./evidence/osdk-ts-kotoba-mith-squint-20261207/comparison-results.json) / [公開 SHA-256 台帳](./evidence/osdk-ts-kotoba-mith-squint-20261207/SHA256SUMS.txt)
 
 > **証拠タグ凡例**: `[事実]` = 本検証ワークスペースにおける実測コマンド出力・一次ファイル読取結果、`[推論]` = 一次証跡に基づく設計上の帰結、`unknown` = 未検証事項。  
 > **境界条件**: 本リサーチでは `mithril-lang` リポジトリに対して厳格な読み取り専用（tarball 展開による非 `.git` 検証および公開メタデータ・ファイル読取）のみを実施し、書込み・PR・Linear 更新は一切行っていない。GFTD は対象外である。
@@ -26,7 +26,7 @@ Status: **research（:proposed）** · 2026-12-07
 
 ## §1. 共通 OSDK-TS 検証シナリオと測定環境
 
-### 1.1 ツール・パッケージ版数（`evidence/comparison-results.json` 実測値）
+### 1.1 ツール・パッケージ版数（[`comparison-results.json`](./evidence/osdk-ts-kotoba-mith-squint-20261207/comparison-results.json) 実測値）
 
 | 項目 | バージョン / リビジョン | 備考 |
 | :--- | :--- | :--- |
@@ -238,7 +238,7 @@ const __mithril_esm_v1=(0,(async function runOsdkDemo(__mithril_esm_v2,__mithril
 
 ---
 
-## §3. 実測比較表と静的診断分析（`evidence/comparison-results.json` より）
+## §3. 実測比較表と静的診断分析（[`comparison-results.json`](./evidence/osdk-ts-kotoba-mith-squint-20261207/comparison-results.json) より）
 
 ### 3.1 定量比較表
 
@@ -300,15 +300,14 @@ const __mithril_esm_v1=(0,(async function runOsdkDemo(__mithril_esm_v2,__mithril
 
 ## §6. 再現手順と一次証跡
 
-ワークスペース `/Volumes/Extreme SSD/workspaces/kanji/kotoba-mith-squint-osdk-research` 上で以下を実行すると、コンパイル・オフライン 5 バリアント実行パリティ・全 `tsc` マトリクス（厳格/非厳格/shim 有無）・ゼロ `.mjs` 検査・SHA-256 照合を一括再現できる。
+実験一式のルート（`run-comparison.mts` と `evidence/SHA256SUMS.txt` があるディレクトリ）で、Node.js 24 と pnpm を使用して以下を実行する。この手順はコンパイル、オフライン 5 バリアントの実行パリティ、全 `tsc` マトリクス（厳格/非厳格/shim 有無）、ゼロ `.mjs` 検査、元台帳 27 件の照合を対象とする。公開リポジトリには、下記の本文と公開証跡を収録している。
 
 ```bash
-cd '/Volumes/Extreme SSD/workspaces/kanji/kotoba-mith-squint-osdk-research'
-PATH="/opt/homebrew/opt/node@24/bin:$PATH" pnpm run compare
-PATH="/opt/homebrew/opt/node@24/bin:$PATH" pnpm run check
+pnpm run compare
+pnpm run check
 shasum -a 256 -c evidence/SHA256SUMS.txt
 ```
 
-- **測定結果 JSON**: `evidence/comparison-results.json`（SHA-256: `eea6e9fc99ad58df3fa886e83c8236eb997065084e0b913210b4bd287a597304`、`[事実]` 実測値のみ収録）
-- **完全ファイルハッシュ台帳**: `evidence/SHA256SUMS.txt`（研究レポート本体・JSON・全実装ソース＆生成物を記録、`shasum -a 256 -c` 検証済み）
+- **測定結果 JSON**: [`comparison-results.json`](./evidence/osdk-ts-kotoba-mith-squint-20261207/comparison-results.json)（公開版 SHA-256: `08dbeb9258f9b30ed6655edcc42c3247a10310e1a710527e377c44d37913bf1b`）。診断内の依存ファイルは実験ルートからの相対パス。測定値は収録時の値。
+- **公開 SHA-256 台帳**: [`SHA256SUMS.txt`](./evidence/osdk-ts-kotoba-mith-squint-20261207/SHA256SUMS.txt)。公開リポジトリのルートで `shasum -a 256 -c docs/evidence/osdk-ts-kotoba-mith-squint-20261207/SHA256SUMS.txt` を実行すると、公開版の本文と JSON を照合できる。
 - **非ベンダ `.mjs` 残存数**: `0` 件（`hygiene.nonVendorMjsCount = 0`）
