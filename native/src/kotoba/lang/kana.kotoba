@@ -1,0 +1,207 @@
+;; Research calculus, KOTOBA-1040. Pure values only; no authority or host effects.
+(ns kotoba.lang.kana
+  (:export [ka ki ku ke ko interpret evaluate token morae derive lower-proposition])
+  (:require [kotoba.lang.incidence :as inc]))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- item [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+(defn- key-at [m :document i :i64] :document
+  (item (option-value-of [:option :document] (document-map-entry-at m i) (document-null)) 0))
+(defn- val-at [m :document i :i64] :document
+  (item (option-value-of [:option :document] (document-map-entry-at m i) (document-null)) 1))
+(defn- kind? [x :document k :keyword] :bool (= (document-kind x) k))
+(defn- tag? [x :document k :keyword] :bool (document-equal? (at x :tag) (kw k)))
+(defn- error [why :keyword] :document (document-map (kw :error) (kw why)))
+(defn- failed? [x :document] :bool (document-contains x (kw :error)))
+(defn- text? [x :document] :bool
+  (and (kind? x :string)
+       (> (string-byte-length (option-value-of [:option :string] (document-string-value x) "")) 0)))
+(defn- schema-roles? [roles :document i :i64] :bool
+  (if (>= i (document-count roles)) true
+    (and (kind? (key-at roles i) :keyword) (kind? (val-at roles i) :keyword)
+         (schema-roles? roles (+ i 1)))))
+
+;; An explicit finite role signature; types are nominal labels, not credentials.
+(defn ka [predicate :keyword roles :document] :document
+  (if (and (kind? roles :map) (> (document-count roles) 0) (schema-roles? roles 0))
+    (document-map (kw :tag) (kw :signature) (kw :predicate) (kw predicate) (kw :roles) roles)
+    (error :invalid-signature)))
+(defn- signature? [s :document] :bool
+  (and (kind? s :map) (= (document-count s) 3) (tag? s :signature)
+       (kind? (at s :predicate) :keyword) (kind? (at s :roles) :map)
+       (> (document-count (at s :roles)) 0) (schema-roles? (at s :roles) 0)))
+(defn- binding? [value :document expected :document] :bool
+  (and (kind? value :map) (= (document-count value) 2)
+       (text? (at value :id)) (document-equal? (at value :type) expected)))
+(defn- bindings? [roles :document bindings :document i :i64] :bool
+  (if (>= i (document-count bindings)) true
+    (let [key (key-at bindings i)
+          expected (option-value-of [:option :document] (document-get roles key) (document-null))]
+      (and (document-contains roles key) (binding? (val-at bindings i) expected)
+           (bindings? roles bindings (+ i 1))))))
+(defn- frame? [f :document] :bool
+  (and (kind? f :map) (= (document-count f) 3) (tag? f :frame)
+       (signature? (at f :signature)) (kind? (at f :bindings) :map)
+       (bindings? (at (at f :signature) :roles) (at f :bindings) 0)))
+(defn- merge-bindings [old :document new :document i :i64] :document
+  (if (>= i (document-count new)) old
+    (let [key (key-at new i)]
+      (if (document-contains old key) (error :duplicate-role)
+        (merge-bindings (document-assoc old key (val-at new i)) new (+ i 1))))))
+
+;; ki accepts either a signature or a partially bound frame. No overwrite.
+(defn ki [source :document additions :document] :document
+  (if (not (or (signature? source) (frame? source))) (error :invalid-frame)
+    (let [s (if (signature? source) source (at source :signature))
+          old (if (signature? source) (document-map) (at source :bindings))]
+      (if (not (and (kind? additions :map) (bindings? (at s :roles) additions 0)))
+        (error :invalid-binding)
+        (let [merged (merge-bindings old additions 0)]
+          (if (failed? merged) merged
+            (document-map (kw :tag) (kw :frame) (kw :signature) s (kw :bindings) merged)))))))
+(defn- complete? [f :document] :bool
+  (and (frame? f) (= (document-count (at f :bindings))
+                      (document-count (at (at f :signature) :roles)))))
+(defn ku [f :document] :document
+  (if (not (complete? f)) (error :incomplete-frame)
+    (document-map (kw :tag) (kw :proposition) (kw :frame) f)))
+
+;; World input is a snapshot of explicitly supplied proposition values.
+;; Unknown is not false. No inference from missing evidence.
+(defn- proposition? [p :document] :bool
+  (and (kind? p :map) (= (document-count p) 2) (tag? p :proposition)
+       (complete? (at p :frame))))
+(defn- world? [w :document i :i64] :bool
+  (if (>= i (document-count w)) true
+    (and (proposition? (item w i)) (world? w (+ i 1)))))
+;; Compare the role map semantically, independent of insertion order.
+(defn- same-bindings? [a :document b :document i :i64] :bool
+  (if (>= i (document-count a)) true
+    (let [key (key-at a i) av (val-at a i)
+          bv (option-value-of [:option :document] (document-get b key) (document-null))]
+      (and (document-equal? (at av :id) (at bv :id))
+           (document-equal? (at av :type) (at bv :type))
+           (same-bindings? a b (+ i 1))))))
+(defn- same-roles? [a :document b :document i :i64] :bool
+  (if (>= i (document-count a)) true
+    (and (document-equal? (val-at a i)
+           (option-value-of [:option :document] (document-get b (key-at a i)) (document-null)))
+         (same-roles? a b (+ i 1)))))
+(defn- same-frame? [a :document b :document] :bool
+  (let [sa (at a :signature) sb (at b :signature)
+        ra (at sa :roles) rb (at sb :roles)]
+    (and (document-equal? (at sa :predicate) (at sb :predicate))
+         (= (document-count ra) (document-count rb)) (same-roles? ra rb 0)
+         (same-bindings? (at a :bindings) (at b :bindings) 0))))
+(defn- observed? [f :document w :document i :i64] :bool
+  (if (>= i (document-count w)) false
+    (or (same-frame? f (at (item w i) :frame)) (observed? f w (+ i 1)))))
+(defn ke [f :document world :document] :document
+  (if (not (complete? f)) (error :incomplete-frame)
+    (if (not (and (kind? world :vector) (world? world 0))) (error :invalid-world)
+      (document-map (kw :tag) (kw :verdict) (kw :structural) (kw :pass)
+                    (kw :truth) (kw (if (observed? f world 0) :observed :unknown))))))
+(defn ko [f :document proposer :string] :document
+  (if (not (complete? f)) (error :incomplete-frame)
+    (if (= (string-byte-length proposer) 0) (error :missing-proposer)
+      (document-map (kw :tag) (kw :proposal) (kw :frame) f
+                    (kw :proposer) (document-string proposer)))))
+(defn- proposal? [p :document] :bool
+  (and (kind? p :map) (= (document-count p) 3) (tag? p :proposal)
+       (complete? (at p :frame)) (text? (at p :proposer))))
+(defn interpret [mode :keyword proposal :document world :document] :document
+  (if (not (proposal? proposal)) (error :invalid-proposal)
+    (if (not (and (kind? world :vector) (world? world 0))) (error :invalid-world)
+      (if (= mode :validate-only) (ke (at proposal :frame) world)
+        (if (= mode :scenario)
+          (document-map (kw :tag) (kw :scenario) (kw :base) world
+                        (kw :world) (document-vector-conj world (ku (at proposal :frame)))
+                        (kw :committable) (document-bool false))
+          (error (if (= mode :commit) :authority-adapter-unavailable :unknown-handler)))))))
+
+;; Finite phonographic table follows. Row is a writing-system coordinate,
+;; not a claim that every consonant in the row has one IPA realization.
+(defn- table [] :document
+  (document-edn-read "{\"あ\" {:kana \"あ\" :row :v :vowel :a :mark :none :morae 1} \"い\" {:kana \"い\" :row :v :vowel :i :mark :none :morae 1} \"う\" {:kana \"う\" :row :v :vowel :u :mark :none :morae 1} \"え\" {:kana \"え\" :row :v :vowel :e :mark :none :morae 1} \"お\" {:kana \"お\" :row :v :vowel :o :mark :none :morae 1} \"か\" {:kana \"か\" :row :k :vowel :a :mark :none :morae 1} \"き\" {:kana \"き\" :row :k :vowel :i :mark :none :morae 1} \"く\" {:kana \"く\" :row :k :vowel :u :mark :none :morae 1} \"け\" {:kana \"け\" :row :k :vowel :e :mark :none :morae 1} \"こ\" {:kana \"こ\" :row :k :vowel :o :mark :none :morae 1} \"さ\" {:kana \"さ\" :row :s :vowel :a :mark :none :morae 1} \"し\" {:kana \"し\" :row :s :vowel :i :mark :none :morae 1} \"す\" {:kana \"す\" :row :s :vowel :u :mark :none :morae 1} \"せ\" {:kana \"せ\" :row :s :vowel :e :mark :none :morae 1} \"そ\" {:kana \"そ\" :row :s :vowel :o :mark :none :morae 1} \"た\" {:kana \"た\" :row :t :vowel :a :mark :none :morae 1} \"ち\" {:kana \"ち\" :row :t :vowel :i :mark :none :morae 1} \"つ\" {:kana \"つ\" :row :t :vowel :u :mark :none :morae 1} \"て\" {:kana \"て\" :row :t :vowel :e :mark :none :morae 1} \"と\" {:kana \"と\" :row :t :vowel :o :mark :none :morae 1} \"な\" {:kana \"な\" :row :n :vowel :a :mark :none :morae 1} \"に\" {:kana \"に\" :row :n :vowel :i :mark :none :morae 1} \"ぬ\" {:kana \"ぬ\" :row :n :vowel :u :mark :none :morae 1} \"ね\" {:kana \"ね\" :row :n :vowel :e :mark :none :morae 1} \"の\" {:kana \"の\" :row :n :vowel :o :mark :none :morae 1} \"は\" {:kana \"は\" :row :h :vowel :a :mark :none :morae 1} \"ひ\" {:kana \"ひ\" :row :h :vowel :i :mark :none :morae 1} \"ふ\" {:kana \"ふ\" :row :h :vowel :u :mark :none :morae 1} \"へ\" {:kana \"へ\" :row :h :vowel :e :mark :none :morae 1} \"ほ\" {:kana \"ほ\" :row :h :vowel :o :mark :none :morae 1} \"ま\" {:kana \"ま\" :row :m :vowel :a :mark :none :morae 1} \"み\" {:kana \"み\" :row :m :vowel :i :mark :none :morae 1} \"む\" {:kana \"む\" :row :m :vowel :u :mark :none :morae 1} \"め\" {:kana \"め\" :row :m :vowel :e :mark :none :morae 1} \"も\" {:kana \"も\" :row :m :vowel :o :mark :none :morae 1} \"ら\" {:kana \"ら\" :row :r :vowel :a :mark :none :morae 1} \"り\" {:kana \"り\" :row :r :vowel :i :mark :none :morae 1} \"る\" {:kana \"る\" :row :r :vowel :u :mark :none :morae 1} \"れ\" {:kana \"れ\" :row :r :vowel :e :mark :none :morae 1} \"ろ\" {:kana \"ろ\" :row :r :vowel :o :mark :none :morae 1} \"が\" {:kana \"が\" :row :g :vowel :a :mark :dakuten :morae 1} \"ぎ\" {:kana \"ぎ\" :row :g :vowel :i :mark :dakuten :morae 1} \"ぐ\" {:kana \"ぐ\" :row :g :vowel :u :mark :dakuten :morae 1} \"げ\" {:kana \"げ\" :row :g :vowel :e :mark :dakuten :morae 1} \"ご\" {:kana \"ご\" :row :g :vowel :o :mark :dakuten :morae 1} \"ざ\" {:kana \"ざ\" :row :z :vowel :a :mark :dakuten :morae 1} \"じ\" {:kana \"じ\" :row :z :vowel :i :mark :dakuten :morae 1} \"ず\" {:kana \"ず\" :row :z :vowel :u :mark :dakuten :morae 1} \"ぜ\" {:kana \"ぜ\" :row :z :vowel :e :mark :dakuten :morae 1} \"ぞ\" {:kana \"ぞ\" :row :z :vowel :o :mark :dakuten :morae 1} \"だ\" {:kana \"だ\" :row :d :vowel :a :mark :dakuten :morae 1} \"ぢ\" {:kana \"ぢ\" :row :d :vowel :i :mark :dakuten :morae 1} \"づ\" {:kana \"づ\" :row :d :vowel :u :mark :dakuten :morae 1} \"で\" {:kana \"で\" :row :d :vowel :e :mark :dakuten :morae 1} \"ど\" {:kana \"ど\" :row :d :vowel :o :mark :dakuten :morae 1} \"ば\" {:kana \"ば\" :row :b :vowel :a :mark :dakuten :morae 1} \"び\" {:kana \"び\" :row :b :vowel :i :mark :dakuten :morae 1} \"ぶ\" {:kana \"ぶ\" :row :b :vowel :u :mark :dakuten :morae 1} \"べ\" {:kana \"べ\" :row :b :vowel :e :mark :dakuten :morae 1} \"ぼ\" {:kana \"ぼ\" :row :b :vowel :o :mark :dakuten :morae 1} \"ぱ\" {:kana \"ぱ\" :row :p :vowel :a :mark :handakuten :morae 1} \"ぴ\" {:kana \"ぴ\" :row :p :vowel :i :mark :handakuten :morae 1} \"ぷ\" {:kana \"ぷ\" :row :p :vowel :u :mark :handakuten :morae 1} \"ぺ\" {:kana \"ぺ\" :row :p :vowel :e :mark :handakuten :morae 1} \"ぽ\" {:kana \"ぽ\" :row :p :vowel :o :mark :handakuten :morae 1} \"や\" {:kana \"や\" :row :y :vowel :a :mark :none :morae 1} \"ゆ\" {:kana \"ゆ\" :row :y :vowel :u :mark :none :morae 1} \"よ\" {:kana \"よ\" :row :y :vowel :o :mark :none :morae 1} \"わ\" {:kana \"わ\" :row :w :vowel :a :mark :none :morae 1} \"を\" {:kana \"を\" :row :w :vowel :o :mark :none :morae 1} \"ん\" {:kana \"ん\" :row :special :vowel :none :mark :none :morae 1 :special :nasal} \"っ\" {:kana \"っ\" :row :special :vowel :none :mark :none :morae 1 :special :geminate} \"ー\" {:kana \"ー\" :row :special :vowel :none :mark :none :morae 1 :special :length} \"きゃ\" {:kana \"きゃ\" :row :k :vowel :a :mark :none :morae 1 :contracted true} \"きゅ\" {:kana \"きゅ\" :row :k :vowel :u :mark :none :morae 1 :contracted true} \"きょ\" {:kana \"きょ\" :row :k :vowel :o :mark :none :morae 1 :contracted true} \"しゃ\" {:kana \"しゃ\" :row :s :vowel :a :mark :none :morae 1 :contracted true} \"しゅ\" {:kana \"しゅ\" :row :s :vowel :u :mark :none :morae 1 :contracted true} \"しょ\" {:kana \"しょ\" :row :s :vowel :o :mark :none :morae 1 :contracted true} \"ちゃ\" {:kana \"ちゃ\" :row :t :vowel :a :mark :none :morae 1 :contracted true} \"ちゅ\" {:kana \"ちゅ\" :row :t :vowel :u :mark :none :morae 1 :contracted true} \"ちょ\" {:kana \"ちょ\" :row :t :vowel :o :mark :none :morae 1 :contracted true} \"にゃ\" {:kana \"にゃ\" :row :n :vowel :a :mark :none :morae 1 :contracted true} \"にゅ\" {:kana \"にゅ\" :row :n :vowel :u :mark :none :morae 1 :contracted true} \"にょ\" {:kana \"にょ\" :row :n :vowel :o :mark :none :morae 1 :contracted true} \"ひゃ\" {:kana \"ひゃ\" :row :h :vowel :a :mark :none :morae 1 :contracted true} \"ひゅ\" {:kana \"ひゅ\" :row :h :vowel :u :mark :none :morae 1 :contracted true} \"ひょ\" {:kana \"ひょ\" :row :h :vowel :o :mark :none :morae 1 :contracted true} \"みゃ\" {:kana \"みゃ\" :row :m :vowel :a :mark :none :morae 1 :contracted true} \"みゅ\" {:kana \"みゅ\" :row :m :vowel :u :mark :none :morae 1 :contracted true} \"みょ\" {:kana \"みょ\" :row :m :vowel :o :mark :none :morae 1 :contracted true} \"りゃ\" {:kana \"りゃ\" :row :r :vowel :a :mark :none :morae 1 :contracted true} \"りゅ\" {:kana \"りゅ\" :row :r :vowel :u :mark :none :morae 1 :contracted true} \"りょ\" {:kana \"りょ\" :row :r :vowel :o :mark :none :morae 1 :contracted true} \"ぎゃ\" {:kana \"ぎゃ\" :row :g :vowel :a :mark :dakuten :morae 1 :contracted true} \"ぎゅ\" {:kana \"ぎゅ\" :row :g :vowel :u :mark :dakuten :morae 1 :contracted true} \"ぎょ\" {:kana \"ぎょ\" :row :g :vowel :o :mark :dakuten :morae 1 :contracted true} \"じゃ\" {:kana \"じゃ\" :row :z :vowel :a :mark :dakuten :morae 1 :contracted true} \"じゅ\" {:kana \"じゅ\" :row :z :vowel :u :mark :dakuten :morae 1 :contracted true} \"じょ\" {:kana \"じょ\" :row :z :vowel :o :mark :dakuten :morae 1 :contracted true} \"ぢゃ\" {:kana \"ぢゃ\" :row :d :vowel :a :mark :dakuten :morae 1 :contracted true} \"ぢゅ\" {:kana \"ぢゅ\" :row :d :vowel :u :mark :dakuten :morae 1 :contracted true} \"ぢょ\" {:kana \"ぢょ\" :row :d :vowel :o :mark :dakuten :morae 1 :contracted true} \"びゃ\" {:kana \"びゃ\" :row :b :vowel :a :mark :dakuten :morae 1 :contracted true} \"びゅ\" {:kana \"びゅ\" :row :b :vowel :u :mark :dakuten :morae 1 :contracted true} \"びょ\" {:kana \"びょ\" :row :b :vowel :o :mark :dakuten :morae 1 :contracted true} \"ぴゃ\" {:kana \"ぴゃ\" :row :p :vowel :a :mark :handakuten :morae 1 :contracted true} \"ぴゅ\" {:kana \"ぴゅ\" :row :p :vowel :u :mark :handakuten :morae 1 :contracted true} \"ぴょ\" {:kana \"ぴょ\" :row :p :vowel :o :mark :handakuten :morae 1 :contracted true}}"))
+(defn- aliases [] :document
+  (document-edn-read "{\"ア\" \"あ\" \"イ\" \"い\" \"ウ\" \"う\" \"エ\" \"え\" \"オ\" \"お\" \"カ\" \"か\" \"キ\" \"き\" \"ク\" \"く\" \"ケ\" \"け\" \"コ\" \"こ\" \"サ\" \"さ\" \"シ\" \"し\" \"ス\" \"す\" \"セ\" \"せ\" \"ソ\" \"そ\" \"タ\" \"た\" \"チ\" \"ち\" \"ツ\" \"つ\" \"テ\" \"て\" \"ト\" \"と\" \"ナ\" \"な\" \"ニ\" \"に\" \"ヌ\" \"ぬ\" \"ネ\" \"ね\" \"ノ\" \"の\" \"ハ\" \"は\" \"ヒ\" \"ひ\" \"フ\" \"ふ\" \"ヘ\" \"へ\" \"ホ\" \"ほ\" \"マ\" \"ま\" \"ミ\" \"み\" \"ム\" \"む\" \"メ\" \"め\" \"モ\" \"も\" \"ラ\" \"ら\" \"リ\" \"り\" \"ル\" \"る\" \"レ\" \"れ\" \"ロ\" \"ろ\" \"が\" \"が\" \"ガ\" \"が\" \"ぎ\" \"ぎ\" \"ギ\" \"ぎ\" \"ぐ\" \"ぐ\" \"グ\" \"ぐ\" \"げ\" \"げ\" \"ゲ\" \"げ\" \"ご\" \"ご\" \"ゴ\" \"ご\" \"ざ\" \"ざ\" \"ザ\" \"ざ\" \"じ\" \"じ\" \"ジ\" \"じ\" \"ず\" \"ず\" \"ズ\" \"ず\" \"ぜ\" \"ぜ\" \"ゼ\" \"ぜ\" \"ぞ\" \"ぞ\" \"ゾ\" \"ぞ\" \"だ\" \"だ\" \"ダ\" \"だ\" \"ぢ\" \"ぢ\" \"ヂ\" \"ぢ\" \"づ\" \"づ\" \"ヅ\" \"づ\" \"で\" \"で\" \"デ\" \"で\" \"ど\" \"ど\" \"ド\" \"ど\" \"ば\" \"ば\" \"バ\" \"ば\" \"び\" \"び\" \"ビ\" \"び\" \"ぶ\" \"ぶ\" \"ブ\" \"ぶ\" \"べ\" \"べ\" \"ベ\" \"べ\" \"ぼ\" \"ぼ\" \"ボ\" \"ぼ\" \"ぱ\" \"ぱ\" \"パ\" \"ぱ\" \"ぴ\" \"ぴ\" \"ピ\" \"ぴ\" \"ぷ\" \"ぷ\" \"プ\" \"ぷ\" \"ぺ\" \"ぺ\" \"ペ\" \"ぺ\" \"ぽ\" \"ぽ\" \"ポ\" \"ぽ\" \"ヤ\" \"や\" \"ユ\" \"ゆ\" \"ヨ\" \"よ\" \"ワ\" \"わ\" \"ヲ\" \"を\"}"))
+(defn token [s :string] :document
+  (let [key (document-string s)
+        normalized (option-value-of [:option :document] (document-get (aliases) key) key)]
+    (option-value-of [:option :document] (document-get (table) normalized) (error :unsupported-kana))))
+(defn- substring-token [s :string start :i64 size :i64] :document
+  (if (> (+ start size) (string-byte-length s)) (error :unsupported-kana)
+    (token (string-substring s start (+ start size)))))
+;; Longest registered token first: youon and decomposed dakuten are one mora.
+;; This is a finite UTF-8 profile, not a general Unicode normalizer or ASR.
+(defn- scan [s :string pos :i64 out :document] :document
+  (if (>= pos (string-byte-length s)) out
+    (let [long (substring-token s pos 6) short (substring-token s pos 3)]
+      (if (not (failed? long)) (scan s (+ pos 6) (document-vector-conj out long))
+        (if (failed? short) (error :unsupported-kana)
+          (if (and (= pos 0)
+                   (or (document-equal? (at short :special) (kw :length))
+                       (document-equal? (at short :special) (kw :geminate))))
+            (error :invalid-initial-mora)
+            (scan s (+ pos 3) (document-vector-conj out short))))))))
+(defn morae [s :string] :document (scan s 0 (document-vector)))
+(defn derive [s :string mark :keyword] :document
+  (let [mapping (document-edn-read
+    "{\"か\" \"が\" \"き\" \"ぎ\" \"く\" \"ぐ\" \"け\" \"げ\" \"こ\" \"ご\" \"さ\" \"ざ\" \"し\" \"じ\" \"す\" \"ず\" \"せ\" \"ぜ\" \"そ\" \"ぞ\" \"た\" \"だ\" \"ち\" \"ぢ\" \"つ\" \"づ\" \"て\" \"で\" \"と\" \"ど\" \"は\" \"ば\" \"ひ\" \"び\" \"ふ\" \"ぶ\" \"へ\" \"べ\" \"ほ\" \"ぼ\"}")
+        half (document-edn-read "{\"は\" \"ぱ\" \"ひ\" \"ぴ\" \"ふ\" \"ぷ\" \"へ\" \"ぺ\" \"ほ\" \"ぽ\"}")
+        source (token s)]
+    (if (failed? source) source
+      (if (not (or (= mark :dakuten) (= mark :handakuten))) (error :unsupported-mark)
+        (option-value-of [:option :document]
+          (document-get (if (= mark :dakuten) mapping half) (at source :kana))
+          (error :unsupported-derivation))))))
+
+;; Controlled forms are data, never eval'ed text. Only k-row operations have
+;; semantics in v0.1. A recognized sound does not imply an implemented operator.
+;; [:ka predicate roles], [:ki source bindings], [:ku frame],
+;; [:ke frame world], [:ko frame proposer]; Japanese keyword aliases accepted.
+(defn evaluate [form :document] :document
+  (if (not (kind? form :vector)) (error :invalid-form)
+    (let [op (item form 0) n (document-count form)]
+      (if (or (document-equal? op (kw :ka)) (document-equal? op (kw :か)))
+        (if (and (= n 3) (kind? (item form 1) :keyword))
+          (ka (option-value-of [:option :keyword] (document-keyword-value (item form 1)) :none) (item form 2))
+          (error :invalid-form))
+        (if (or (document-equal? op (kw :ki)) (document-equal? op (kw :き)))
+          (if (= n 3) (ki (item form 1) (item form 2)) (error :invalid-form))
+          (if (or (document-equal? op (kw :ku)) (document-equal? op (kw :く)))
+            (if (= n 2) (ku (item form 1)) (error :invalid-form))
+            (if (or (document-equal? op (kw :ke)) (document-equal? op (kw :け)))
+              (if (= n 3) (ke (item form 1) (item form 2)) (error :invalid-form))
+              (if (or (document-equal? op (kw :ko)) (document-equal? op (kw :こ)))
+                (if (and (= n 3) (kind? (item form 2) :string))
+                  (ko (item form 1) (option-value-of [:option :string] (document-string-value (item form 2)) ""))
+                  (error :invalid-form))
+                (error :unsupported-operation)))))))))
+
+;; Projection to the existing incidence contract. IDs must now be valid URIs;
+;; a display label is never silently converted into a global identity.
+(defn- incidence-roles [bindings :document i :i64 out :document] :document
+  (if (>= i (document-count bindings)) out
+    (let [value (val-at bindings i)
+          id (option-value-of [:option :string] (document-string-value (at value :id)) "")
+          ref (inc/typed-ref :uri id)]
+      (if (not (inc/ref? ref)) (error :unresolved-identity)
+        (incidence-roles bindings (+ i 1)
+          (document-assoc out (key-at bindings i) (document-set ref)))))))
+(defn lower-proposition [p :document parents :document evidence :document policies :document] :document
+  (if (not (proposition? p)) (error :invalid-proposition)
+    (let [f (at p :frame) s (at f :signature)
+          roles (incidence-roles (at f :bindings) 0 (document-map))]
+      (if (failed? roles) roles
+        (let [block (inc/incidence :kana/statement roles
+                      (document-map (kw :kana/predicate) (at s :predicate)
+                                    (kw :kana/role-types) (at s :roles)
+                                    (kw :kana/profile) (document-string "0.1-research")
+                                    (kw :kana/modality) (kw :asserted))
+                      parents evidence policies)
+              diagnostic (inc/incidence-error block)]
+          (if (inc/ok? diagnostic) block diagnostic))))))
