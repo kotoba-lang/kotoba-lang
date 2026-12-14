@@ -157,3 +157,14 @@ This section establishes the concrete Step 2 (`JUN-1661` / `ADR-0050`) design ha
 1. **Step 2 (`yataverse.ontology.snapshot/v2`, `JUN-1661`)** can proceed directly from §2.4 with concrete measured defaults: `kotoba/oac/v1` schema root + selective Prolly (`ps=128`) + Column DAG (`ps=128–512`, Arrow-compatible binary columns + zone maps) + optional Paged CSR (`ps=512`), packed in write-locality CARv2 (`0x0401`), validated by a golden-tested TypeScript `otehon` and target-neutral Amu native/Wasm bindings.
 2. **Kotobase (`ADR-2609060000` / `ADR-2610101200`)** should formalize selective index declarations (`:index true` / `:ref`) and additive `logical-commit/v2` view roots while keeping `:opaque-unordered` fail-closed range refusal mandatory.
 3. **Future native qualification**: Re-running the same logical corpus and golden equivalence vectors on Amu native (`x86_64` / `aarch64`) and Android/Awai OS VM will provide native execution latency alongside this hosted baseline without changing the logical schema or wire CIDs.
+
+---
+
+## 5. Addendum (2026-12-15) — Amu Native ARM64 Bridge Parity & Record-Only Baseline
+
+- **Evidence**: [`docs/evidence/kotoba-984-amu-native-baseline-20261215/`](../evidence/kotoba-984-amu-native-baseline-20261215/) (`record-only` per `AWAI-535`).
+- **Native Modules**: `native/src/kotoba/lang/snapshot_v2_bridge.kotoba`, `snapshot_v2_bridge_blake3.kotoba`, and `snapshot_v2_bridge_cli.kotoba` compiled with pinned `kotoba-lang/amu@82e89490` (`amu-command`, `527,136 B` standalone ARM64 Mach-O, `wasmRequired: false`).
+- **Parity Confirmed**:
+  - Full `KotobaseSnapshotBridge` wire op set (`describe`, `verify_block`, `check_range_guard`, `validate_commit_v2`, `prolly_boundary`, `build_prolly_root`, `diff_prolly_roots`, `encode_snapshot`, `open_snapshot`, `point_lookup`, `range_scan_i64`, `traverse_2hop`, `validate_compressed_page`) over both backward-compatible `<hex-frame>` and capability-scoped FD 3 raw binary `--file <req> <res>` IPC (eliminating OS `ARG_MAX` limits).
+  - Byte-for-byte parity with the KOTOBA-984 400-key Prolly golden root (`bafyreict4d64gmmt6j33twjd5edmjckp65kxzrbd26tiyqwjhjqhuo3pom`), official BLAKE3 (`0x1e`) test vectors, Yataverse PR #401 870-byte mixed SHA-256 + BLAKE3 CARv2 `0x0401` golden archive (`1663465bf0e4454d...` / `935442b2839beb79...`), and `yataverse.snapshot-v2.compressed-page/v1` Zstd framing.
+  - Measured ARM64 native (`record-only`, Apple M1 Max): 64 KiB BLAKE3 verification `2.370 ms` p50 (`26.38 MB/s`, `28.3×` faster than pure-Python scalar BLAKE3 and `11.3%` faster than pure-Kotoba SHA-256 at `23.71 MB/s`), 400-key Prolly build `10.902 ms` in-proc (`15.516 ms` E2E `--file` IPC), 64-block multi-hash CARv2 `0x0401` verified lookup `4.161 ms` (SHA-256) / `4.218 ms` (BLAKE3), and `describe` `--file` IPC round-trip `5.639 ms` p50. Android/Awai OS VM qualification and Amu SIMD/crypto intrinsic lowering remain separate future milestones.

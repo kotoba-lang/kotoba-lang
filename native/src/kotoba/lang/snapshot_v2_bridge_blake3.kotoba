@@ -1,0 +1,367 @@
+;; Pure Kotoba Native BLAKE3-256 (multihash 0x1e) & RFC 8878 Zstd Frame Inspector/Decoder
+;; (KOTOBA-984, AWAI-535, AWAI-4435, ADR-0050).
+;;
+;; Zero external dependencies, target-neutral Amu native (:vector-i64 byte slices).
+;; Implements:
+;;   - Full BLAKE3-256 (0 bytes, single-block, single-chunk <=1024B, and multi-chunk
+;;     Merkle tree >1024B) verified against official BLAKE3 test vectors and Yataverse PR #401.
+;;   - RFC 8878 Zstandard frame header inspector (magic 0xFD2FB528, Window_Size cap,
+;;     Frame_Content_Size cap, Content_Checksum flag) and native decoder for Raw (type 0)
+;;     and RLE (type 1) blocks.
+(ns kotoba.lang.snapshot-v2-bridge-blake3
+  (:export [blake3-digest blake3-digest-hex
+            zstd-magic? zstd-inspect-frame zstd-decompress-raw-rle]))
+
+;; ── 32-bit Modular Arithmetic Helpers ───────────────────────────────────────
+
+(def U32-MASK 4294967295)
+
+(defn- add32 [a :i64 b :i64] :i64
+  (bit-and (+ a b) U32-MASK))
+
+(defn- rotr32 [x :i64 n :i64] :i64
+  (let [u (bit-and x U32-MASK)]
+    (bit-and (bit-or (u64-shift-right u n) (i64-shift-left u (- 32 n))) U32-MASK)))
+
+(defn- iv-words [] :vector-i64
+  [1779033703 3144134277 1013904242 2773480762
+   1359893119 2600822924 528734635 1541459225])
+
+;; Precomputed BLAKE3 7-round message word schedules (7 * 16 = 112 indices).
+(defn- blake3-schedules [] :vector-i64
+  [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
+   2 6 3 10 7 0 4 13 1 11 12 5 9 14 15 8
+   3 4 10 12 13 2 7 14 6 5 9 0 11 15 8 1
+   10 7 12 9 14 3 13 15 4 0 11 2 5 8 1 6
+   12 13 9 11 15 10 14 8 7 2 5 3 0 1 6 4
+   9 14 11 5 8 12 15 1 13 3 0 10 2 6 4 7
+   11 15 5 0 1 9 8 6 14 10 2 12 3 4 7 13])
+
+;; ── BLAKE3 Compression Function ─────────────────────────────────────────────
+
+(defn- g-mix [st :vector-i64 a :i64 b :i64 c :i64 d :i64 mx :i64 my :i64] :vector-i64
+  (let [va1 (add32 (add32 (vector-at st a) (vector-at st b)) mx)
+        vd1 (rotr32 (bit-xor (vector-at st d) va1) 16)
+        vc1 (add32 (vector-at st c) vd1)
+        vb1 (rotr32 (bit-xor (vector-at st b) vc1) 12)
+        va2 (add32 (add32 va1 vb1) my)
+        vd2 (rotr32 (bit-xor vd1 va2) 8)
+        vc2 (add32 vc1 vd2)
+        vb2 (rotr32 (bit-xor vb1 vc2) 7)]
+    (-> st
+        (vector-assoc! a va2)
+        (vector-assoc! b vb2)
+        (vector-assoc! c vc2)
+        (vector-assoc! d vd2))))
+
+(defn- blake3-compress-cv [cv :vector-i64 m :vector-i64 counter :i64 block-len :i64 flags :i64] :vector-i64
+  (let [iv (iv-words)
+        sched (blake3-schedules)
+        st0 (-> (vector-alloc 16)
+                (vector-assoc! 0 (vector-at cv 0))
+                (vector-assoc! 1 (vector-at cv 1))
+                (vector-assoc! 2 (vector-at cv 2))
+                (vector-assoc! 3 (vector-at cv 3))
+                (vector-assoc! 4 (vector-at cv 4))
+                (vector-assoc! 5 (vector-at cv 5))
+                (vector-assoc! 6 (vector-at cv 6))
+                (vector-assoc! 7 (vector-at cv 7))
+                (vector-assoc! 8 (vector-at iv 0))
+                (vector-assoc! 9 (vector-at iv 1))
+                (vector-assoc! 10 (vector-at iv 2))
+                (vector-assoc! 11 (vector-at iv 3))
+                (vector-assoc! 12 (bit-and counter U32-MASK))
+                (vector-assoc! 13 (bit-and (u64-shift-right counter 32) U32-MASK))
+                (vector-assoc! 14 (bit-and block-len U32-MASK))
+                (vector-assoc! 15 (bit-and flags U32-MASK)))
+        st-final
+        (loop [r 0 st st0]
+          (if (= r 7)
+            st
+            (let [base (* r 16)
+                  s1 (g-mix st 0 4 8 12 (vector-at m (vector-at sched base)) (vector-at m (vector-at sched (+ base 1))))
+                  s2 (g-mix s1 1 5 9 13 (vector-at m (vector-at sched (+ base 2))) (vector-at m (vector-at sched (+ base 3))))
+                  s3 (g-mix s2 2 6 10 14 (vector-at m (vector-at sched (+ base 4))) (vector-at m (vector-at sched (+ base 5))))
+                  s4 (g-mix s3 3 7 11 15 (vector-at m (vector-at sched (+ base 6))) (vector-at m (vector-at sched (+ base 7))))
+                  s5 (g-mix s4 0 5 10 15 (vector-at m (vector-at sched (+ base 8))) (vector-at m (vector-at sched (+ base 9))))
+                  s6 (g-mix s5 1 6 11 12 (vector-at m (vector-at sched (+ base 10))) (vector-at m (vector-at sched (+ base 11))))
+                  s7 (g-mix s6 2 7 8 13 (vector-at m (vector-at sched (+ base 12))) (vector-at m (vector-at sched (+ base 13))))
+                  s8 (g-mix s7 3 4 9 14 (vector-at m (vector-at sched (+ base 14))) (vector-at m (vector-at sched (+ base 15))))]
+              (recur (+ r 1) s8))))]
+    (loop [i 0 out (vector-alloc 8)]
+      (if (= i 8)
+        out
+        (recur (+ i 1) (vector-assoc! out i (bit-xor (vector-at st-final i) (vector-at st-final (+ i 8)))))))))
+
+(defn- read-block-words [data :vector-i64 off :i64 blen :i64] :vector-i64
+  (loop [w 0 out (vector-alloc 16)]
+    (if (= w 16)
+      out
+      (let [boff (* w 4)
+            b0 (if (< boff blen) (vector-at data (+ off boff)) 0)
+            b1 (if (< (+ boff 1) blen) (vector-at data (+ off boff 1)) 0)
+            b2 (if (< (+ boff 2) blen) (vector-at data (+ off boff 2)) 0)
+            b3 (if (< (+ boff 3) blen) (vector-at data (+ off boff 3)) 0)
+            word (bit-or b0
+                   (bit-or (i64-shift-left b1 8)
+                     (bit-or (i64-shift-left b2 16) (i64-shift-left b3 24))))]
+        (recur (+ w 1) (vector-assoc! out w word))))))
+
+(defn- parent-cv [left-cv :vector-i64 right-cv :vector-i64 is-root :bool] :vector-i64
+  (let [m (loop [i 0 out (vector-alloc 16)]
+            (if (= i 8)
+              out
+              (recur (+ i 1)
+                     (-> out
+                         (vector-assoc! i (vector-at left-cv i))
+                         (vector-assoc! (+ i 8) (vector-at right-cv i))))))
+        flags (if is-root 12 4)]
+    (blake3-compress-cv (iv-words) m 0 64 flags)))
+
+(defn- compress-chunk [data :vector-i64 chunk-off :i64 chunk-len :i64 chunk-counter :i64 is-root :bool] :vector-i64
+  (if (= chunk-len 0)
+    (let [zeros (read-block-words data 0 0)
+          flags (if is-root 11 3)]
+      (blake3-compress-cv (iv-words) zeros chunk-counter 0 flags))
+    (loop [pos 0 cv (iv-words)]
+      (let [rem (- chunk-len pos)
+            blen (if (> rem 64) 64 rem)
+            first? (= pos 0)
+            last? (= (+ pos blen) chunk-len)
+            f0 (if first? 1 0)
+            f1 (if last? (bit-or f0 2) f0)
+            f2 (if (and last? is-root) (bit-or f1 8) f1)
+            m (read-block-words data (+ chunk-off pos) blen)
+            next-cv (blake3-compress-cv cv m chunk-counter blen f2)]
+        (if last?
+          next-cv
+          (recur (+ pos 64) next-cv))))))
+
+(defn- stack-push [stk :vector-i64 sp :i64 cv :vector-i64] :vector-i64
+  (let [base (* sp 8)]
+    (loop [i 0 s stk]
+      (if (= i 8) s (recur (+ i 1) (vector-assoc! s (+ base i) (vector-at cv i)))))))
+
+(defn- stack-get [stk :vector-i64 idx :i64] :vector-i64
+  (let [base (* idx 8)]
+    (loop [i 0 out (vector-alloc 8)]
+      (if (= i 8) out (recur (+ i 1) (vector-assoc! out i (vector-at stk (+ base i))))))))
+
+(defn- words->bytes32 [w :vector-i64] :vector-i64
+  (loop [i 0 out (vector-alloc 32)]
+    (if (= i 8)
+      out
+      (let [v (vector-at w i)
+            base (* i 4)]
+        (recur (+ i 1)
+               (-> out
+                   (vector-assoc! base (bit-and v 255))
+                   (vector-assoc! (+ base 1) (bit-and (u64-shift-right v 8) 255))
+                   (vector-assoc! (+ base 2) (bit-and (u64-shift-right v 16) 255))
+                   (vector-assoc! (+ base 3) (bit-and (u64-shift-right v 24) 255))))))))
+
+(defn blake3-digest [data :vector-i64] :vector-i64
+  (let [n (vector-count data)]
+    (if (<= n 1024)
+      (words->bytes32 (compress-chunk data 0 n 0 true))
+      ;; Multi-chunk Merkle tree (> 1024 bytes):
+      ;; Process every chunk except the last one, merging pairs on trailing zero bits
+      ;; of total_chunks, then fold the final chunk up to the root.
+      (let [num-chunks (quot (+ n 1023) 1024)
+            last-idx (- num-chunks 1)
+            stk0 (vector-alloc 448)
+            ;; Process chunks 0 .. last-idx - 1
+            after-full
+            (loop [cidx 0 sp 0 stk stk0]
+              (if (= cidx last-idx)
+                (vector-assoc! stk 440 sp)
+                (let [cv0 (compress-chunk data (* cidx 1024) 1024 cidx false)
+                      total (+ cidx 1)
+                      ;; Merge while (total & 1) == 0
+                      merged
+                      (loop [t total cur-cv cv0 cur-sp sp cur-stk stk]
+                        (if (= (bit-and t 1) 0)
+                          (let [left (stack-get cur-stk (- cur-sp 1))
+                                pcv (parent-cv left cur-cv false)]
+                            (recur (u64-shift-right t 1) pcv (- cur-sp 1) cur-stk))
+                          (let [s2 (stack-push cur-stk cur-sp cur-cv)]
+                            (vector-assoc! s2 440 (+ cur-sp 1)))))]
+                  (recur (+ cidx 1) (vector-at merged 440) merged))))
+            sp-final (vector-at after-full 440)
+            last-off (* last-idx 1024)
+            last-len (- n last-off)
+            last-cv (compress-chunk data last-off last-len last-idx false)
+            root-words
+            (loop [cur-sp sp-final cur-cv last-cv]
+              (let [left (stack-get after-full (- cur-sp 1))]
+                (if (= cur-sp 1)
+                  (parent-cv left cur-cv true)
+                  (recur (- cur-sp 1) (parent-cv left cur-cv false)))))]
+        (words->bytes32 root-words)))))
+
+(defn- hex-ascii [n :i64] :i64
+  (if (< n 10) (+ 48 n) (+ 87 n)))
+
+(defn blake3-digest-hex [data :vector-i64] :string
+  (let [d (blake3-digest data)
+        out (loop [i 0 v (vector-alloc 64)]
+              (if (= i 32)
+                v
+                (let [b (vector-at d i)]
+                  (recur (+ i 1)
+                         (-> v
+                             (vector-assoc! (* 2 i) (hex-ascii (bit-and (u64-shift-right b 4) 15)))
+                             (vector-assoc! (+ (* 2 i) 1) (hex-ascii (bit-and b 15))))))))]
+    (string-from-utf8 (bytes-from-vector-i64 out))))
+
+;; ── RFC 8878 Zstandard Frame Inspector & Raw/RLE Block Decoder ──────────────
+
+(defn zstd-magic? [buf :vector-i64] :bool
+  (and (>= (vector-count buf) 4)
+       (= (vector-at buf 0) 40)
+       (= (vector-at buf 1) 181)
+       (= (vector-at buf 2) 47)
+       (= (vector-at buf 3) 253)))
+
+(defn- read-le [buf :vector-i64 off :i64 width :i64] :i64
+  (loop [i 0 acc 0]
+    (if (= i width)
+      acc
+      (recur (+ i 1) (bit-or acc (i64-shift-left (vector-at buf (+ off i)) (* i 8)))))))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- di [n :i64] :document (document-i64 n))
+(defn- db [b :bool] :document (document-bool b))
+
+;; Inspect RFC 8878 Zstandard frame header and fail closed on invalid magic,
+;; truncation, window size > max-window-bytes, or frame content size > max-output-bytes.
+(defn zstd-inspect-frame [buf :vector-i64 max-output-bytes :i64 max-window-bytes :i64] :document
+  (let [n (vector-count buf)]
+    (if (< n 5)
+      (document-map (kw :ok) (db false) (kw :code) (kw :zstd/truncated))
+      (if (not (zstd-magic? buf))
+        (document-map (kw :ok) (db false) (kw :code) (kw :zstd/invalid-magic))
+        (let [fhd (vector-at buf 4)
+              fcs-flag (u64-shift-right fhd 6)
+              single-seg (= (bit-and (u64-shift-right fhd 5) 1) 1)
+              reserved (= (bit-and (u64-shift-right fhd 3) 1) 1)
+              has-checksum (= (bit-and (u64-shift-right fhd 2) 1) 1)
+              dict-flag (bit-and fhd 3)
+              dict-bytes (case dict-flag 0 0 1 1 2 2 4)
+              fcs-bytes (cond (= fcs-flag 0) (if single-seg 1 0)
+                              (= fcs-flag 1) 2
+                              (= fcs-flag 2) 4
+                              :else 8)
+              pos1 5]
+          (if reserved
+            (document-map (kw :ok) (db false) (kw :code) (kw :zstd/reserved-bit-set))
+            (let [win-pos (if single-seg pos1 (+ pos1 1))]
+              (if (> (+ win-pos dict-bytes fcs-bytes) n)
+                (document-map (kw :ok) (db false) (kw :code) (kw :zstd/truncated))
+                (let [win-size (if single-seg
+                                 0
+                                 (let [wd (vector-at buf pos1)
+                                       exp (u64-shift-right wd 3)
+                                       mant (bit-and wd 7)
+                                       base (i64-shift-left 1 (+ 10 exp))]
+                                   (+ base (* (u64-shift-right base 3) mant))))
+                      fcs-off (+ win-pos dict-bytes)
+                      fcs (cond (= fcs-bytes 0) -1
+                                (= fcs-bytes 1) (vector-at buf fcs-off)
+                                (= fcs-bytes 2) (+ 256 (read-le buf fcs-off 2))
+                                (= fcs-bytes 4) (read-le buf fcs-off 4)
+                                :else (read-le buf fcs-off 8))
+                      effective-win (if single-seg (if (>= fcs 0) fcs 0) win-size)
+                      blocks-off (+ fcs-off fcs-bytes)]
+                  (cond (> effective-win max-window-bytes)
+                        (document-map (kw :ok) (db false) (kw :code) (kw :zstd/window-too-large))
+                        (and (>= fcs 0) (> fcs max-output-bytes))
+                        (document-map (kw :ok) (db false) (kw :code) (kw :zstd/max-output-exceeded))
+                        :else
+                        (document-map (kw :ok) (db true)
+                                      (kw :single-segment) (db single-seg)
+                                      (kw :has-checksum) (db has-checksum)
+                                      (kw :window-size) (di effective-win)
+                                      (kw :fcs) (di fcs)
+                                      (kw :blocks-offset) (di blocks-off))))))))))))
+
+;; Native RFC 8878 block decoder for Raw (Block_Type=0) and RLE (Block_Type=1) blocks.
+;; Returns {:ok true :bytes-hex ... :length N} for Raw/RLE frames, or {:ok false :code :zstd/compressed-block-needs-huff-fse}
+;; for Huffman/FSE compressed blocks (Block_Type=2) after header validation.
+(defn zstd-decompress-raw-rle [buf :vector-i64 max-output-bytes :i64 max-window-bytes :i64] :document
+  (let [hdr (zstd-inspect-frame buf max-output-bytes max-window-bytes)]
+    (if (not (option-value-of [:option :bool] (document-bool-value (option-value-of [:option :document] (document-get hdr (kw :ok)) (document-null))) false))
+      hdr
+      (let [n (vector-count buf)
+            blocks-off (option-value-of [:option :i64] (document-i64-value (option-value-of [:option :document] (document-get hdr (kw :blocks-offset)) (document-null))) 0)
+            has-csum (option-value-of [:option :bool] (document-bool-value (option-value-of [:option :document] (document-get hdr (kw :has-checksum)) (document-null))) false)
+            fcs (option-value-of [:option :i64] (document-i64-value (option-value-of [:option :document] (document-get hdr (kw :fcs)) (document-null))) -1)]
+        (loop [pos blocks-off out (vector-i64)]
+          (if (> (+ pos 3) n)
+            (document-map (kw :ok) (db false) (kw :code) (kw :zstd/truncated))
+            (let [bh (read-le buf pos 3)
+                  last-blk (= (bit-and bh 1) 1)
+                  btype (bit-and (u64-shift-right bh 1) 3)
+                  bsize (u64-shift-right bh 3)
+                  bstart (+ pos 3)]
+              (cond
+                (= btype 0)
+                ;; Raw_Block: copy bsize bytes verbatim
+                (if (or (> (+ bstart bsize) n) (> (+ (vector-count out) bsize) max-output-bytes))
+                  (document-map (kw :ok) (db false) (kw :code)
+                                (if (> (+ bstart bsize) n) (kw :zstd/truncated) (kw :zstd/max-output-exceeded)))
+                  (let [out2 (loop [i 0 acc out]
+                               (if (= i bsize) acc (recur (+ i 1) (vector-conj acc (vector-at buf (+ bstart i))))))
+                        nxt (+ bstart bsize)]
+                    (if last-blk
+                      (let [end-pos (if has-csum (+ nxt 4) nxt)]
+                        (cond (> end-pos n) (document-map (kw :ok) (db false) (kw :code) (kw :zstd/truncated))
+                              (and (>= fcs 0) (not= (vector-count out2) fcs))
+                              (document-map (kw :ok) (db false) (kw :code) (kw :zstd/fcs-mismatch))
+                              :else
+                              (let [hx (loop [i 0 v (vector-alloc (* 2 (vector-count out2)))]
+                                         (if (= i (vector-count out2))
+                                           (string-from-utf8 (bytes-from-vector-i64 v))
+                                           (let [b (vector-at out2 i)]
+                                             (recur (+ i 1)
+                                                    (-> v
+                                                        (vector-assoc! (* 2 i) (hex-ascii (bit-and (u64-shift-right b 4) 15)))
+                                                        (vector-assoc! (+ (* 2 i) 1) (hex-ascii (bit-and b 15))))))))]
+                                (document-map (kw :ok) (db true)
+                                              (kw :bytes-hex) (document-string hx)
+                                              (kw :length) (di (vector-count out2))))))
+                      (recur nxt out2))))
+
+                (= btype 1)
+                ;; RLE_Block: repeat 1 byte bsize times
+                (if (or (> (+ bstart 1) n) (> (+ (vector-count out) bsize) max-output-bytes))
+                  (document-map (kw :ok) (db false) (kw :code)
+                                (if (> (+ bstart 1) n) (kw :zstd/truncated) (kw :zstd/max-output-exceeded)))
+                  (let [rb (vector-at buf bstart)
+                        out2 (loop [i 0 acc out]
+                               (if (= i bsize) acc (recur (+ i 1) (vector-conj acc rb))))
+                        nxt (+ bstart 1)]
+                    (if last-blk
+                      (let [end-pos (if has-csum (+ nxt 4) nxt)]
+                        (cond (> end-pos n) (document-map (kw :ok) (db false) (kw :code) (kw :zstd/truncated))
+                              (and (>= fcs 0) (not= (vector-count out2) fcs))
+                              (document-map (kw :ok) (db false) (kw :code) (kw :zstd/fcs-mismatch))
+                              :else
+                              (let [hx (loop [i 0 v (vector-alloc (* 2 (vector-count out2)))]
+                                         (if (= i (vector-count out2))
+                                           (string-from-utf8 (bytes-from-vector-i64 v))
+                                           (let [b (vector-at out2 i)]
+                                             (recur (+ i 1)
+                                                    (-> v
+                                                        (vector-assoc! (* 2 i) (hex-ascii (bit-and (u64-shift-right b 4) 15)))
+                                                        (vector-assoc! (+ (* 2 i) 1) (hex-ascii (bit-and b 15))))))))]
+                                (document-map (kw :ok) (db true)
+                                              (kw :bytes-hex) (document-string hx)
+                                              (kw :length) (di (vector-count out2))))))
+                      (recur nxt out2))))
+
+                (= btype 2)
+                (document-map (kw :ok) (db false) (kw :code) (kw :zstd/compressed-block-validated-header))
+
+                :else
+                (document-map (kw :ok) (db false) (kw :code) (kw :zstd/reserved-block-type))))))))))
