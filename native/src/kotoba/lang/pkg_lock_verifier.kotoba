@@ -1,0 +1,486 @@
+;; Native Amu-selfhost DefCID / KSL2 Package Lock & Supply-Chain Verifier
+;; (KOTOBA-1045 / KOTOBA-989 / ADR-2608130100).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, zero KBB/JVM/C fallback.
+;;
+;; Enforces:
+;;   - Real cryptographic SHA-256 & CIDv1 dag-cbor (bafyrei...) DefCID verification
+;;     via multiformats.sha256 + multiformats.cid (byte-identical to Node TS verifier)
+;;   - Mutable reference refusal (main/master/HEAD/latest/refs/heads/*) & mandatory DefCID pins
+;;   - Capability-manifest deny-by-default subset & transitive intersection (ADR-2608130100):
+;;     egress off by default, ambient/wildcard capabilities forbidden, zero escalation
+;;   - Monotonic semver + epoch anti-downgrade guard & minimum Amu toolchain version check
+;;   - Diamond-dependency package/module DefCID conflict detection.
+(ns kotoba.lang.pkg-lock-verifier
+  (:export [valid-sha256-hex? compute-module-sha256 compute-def-cid
+            verify-module-defcid mutable-ref? pinned-ref?
+            semver-compare check-anti-downgrade check-amu-min-version
+            network-capability? forbidden-capability?
+            intersect-capabilities check-capability-subset
+            detect-diamond-conflict verify-lock-entry
+            evaluate-lock-fixture evaluate-lock-batch canonical-lock-fixtures])
+  (:require [multiformats.cid :as cid]
+            [multiformats.sha256 :as sha]))
+
+;; ── Document Accessors ──────────────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- vec-has-kw? [v :document target :keyword] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)
+          tdoc (kw target)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (document-equal? (nth-doc v i) tdoc)
+            true
+            (recur (+ i 1))))))))
+
+(defn- verdict-doc [verdict :keyword code :keyword pkg :string def-cid :string] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (kw code)
+    (kw :package) (document-string pkg)
+    (kw :def-cid) (document-string def-cid)))
+
+;; ── UTF-8 Bytes, SHA-256 & CIDv1 DefCID Verification ────────────────────────
+
+(defn- utf8-width [c :i64] :i64
+  (if (< c 128) 1 (if (< c 2048) 2 (if (< c 65536) 3 4))))
+
+(defn- cont-byte [c :i64 shift :i64] :i64
+  (+ 128 (bit-and (u64-shift-right c shift) 63)))
+
+(defn- utf8-into [out :vector-i64 c :i64] :vector-i64
+  (if (< c 128)
+    (vector-conj out c)
+    (if (< c 2048)
+      (vector-conj (vector-conj out (+ 192 (u64-shift-right c 6))) (cont-byte c 0))
+      (if (< c 65536)
+        (vector-conj (vector-conj (vector-conj out (+ 224 (u64-shift-right c 12)))
+                                  (cont-byte c 6))
+                     (cont-byte c 0))
+        (vector-conj (vector-conj (vector-conj (vector-conj out (+ 240 (u64-shift-right c 18)))
+                                               (cont-byte c 12))
+                                  (cont-byte c 6))
+                     (cont-byte c 0))))))
+
+(defn- string-utf8-bytes [s :string] :vector-i64
+  (let [n (string-byte-length s)]
+    (loop [i 0 acc (vector-i64)]
+      (if (>= i n)
+        acc
+        (let [c (string-code-point-at s i)]
+          (recur (+ i (utf8-width c)) (utf8-into acc c)))))))
+
+(defn- lower-hex-char? [cp :i64] :bool
+  (or (and (>= cp 48) (<= cp 57))
+      (and (>= cp 97) (<= cp 102))))
+
+(defn- lower-hex-of-len? [s :string expected-len :i64] :bool
+  (if (not (= (string-byte-length s) expected-len))
+    false
+    (loop [i 0]
+      (if (>= i expected-len)
+        true
+        (if (lower-hex-char? (string-code-point-at s i))
+          (recur (+ i 1))
+          false)))))
+
+(defn valid-sha256-hex? [s :string] :bool
+  (lower-hex-of-len? s 64))
+
+(defn compute-module-sha256 [src :string] :string
+  (sha/digest-hex (string-utf8-bytes src)))
+
+(defn compute-def-cid [sha256-hex :string] :string
+  (if (not (valid-sha256-hex? sha256-hex))
+    ""
+    (cid/cidv1 113 sha256-hex)))
+
+(defn verify-module-defcid [src :string expected-sha :string expected-cid :string] :keyword
+  (if (not (valid-sha256-hex? expected-sha))
+    :pkg/invalid-sha256
+    (if (not (cid/cid-valid? expected-cid))
+      :pkg/invalid-defcid
+      (let [actual-sha (compute-module-sha256 src)]
+        (if (not (= actual-sha expected-sha))
+          :pkg/module-bytes-tampered
+          (let [derived-cid (compute-def-cid actual-sha)]
+            (if (not (= derived-cid expected-cid))
+              :pkg/defcid-mismatch
+              :ok)))))))
+
+;; ── Reference Pinning & Mutable-Ref Rejection ───────────────────────────────
+
+(defn- starts-with? [s :string prefix :string] :bool
+  (= 0 (string-index-of s prefix)))
+
+(defn mutable-ref? [ref :string] :bool
+  (let [n (string-byte-length ref)]
+    (or (= n 0)
+        (= ref "main")
+        (= ref "master")
+        (= ref "HEAD")
+        (= ref "head")
+        (= ref "latest")
+        (= ref "next")
+        (= ref "canary")
+        (= ref "nightly")
+        (= ref "edge")
+        (= ref "dev")
+        (= ref "develop")
+        (= ref "*")
+        (starts-with? ref "refs/heads/")
+        (starts-with? ref "branch:")
+        (>= (string-index-of ref "*") 0)
+        (>= (string-index-of ref "latest") 0))))
+
+(defn pinned-ref? [ref :string] :bool
+  (if (mutable-ref? ref)
+    false
+    (or (lower-hex-of-len? ref 40)
+        (and (starts-with? ref "refs/tags/v")
+             (> (string-byte-length ref) 11)))))
+
+;; ── Semver Comparison, Anti-Downgrade & Amu Toolchain Version Guard ─────────
+
+(defn semver-compare [a-maj :i64 a-min :i64 a-pat :i64 b-maj :i64 b-min :i64 b-pat :i64] :i64
+  (if (< a-maj b-maj) -1
+    (if (> a-maj b-maj) 1
+      (if (< a-min b-min) -1
+        (if (> a-min b-min) 1
+          (if (< a-pat b-pat) -1
+            (if (> a-pat b-pat) 1 0)))))))
+
+(defn check-anti-downgrade
+  [cand-maj :i64 cand-min :i64 cand-pat :i64 cand-epoch :i64
+   prev-maj :i64 prev-min :i64 prev-pat :i64 prev-epoch :i64] :keyword
+  (if (or (< cand-maj 0) (< cand-min 0) (< cand-pat 0)
+          (< prev-maj 0) (< prev-min 0) (< prev-pat 0)
+          (< cand-epoch 1) (< prev-epoch 1))
+    :pkg/invalid-version-or-epoch
+    (if (< (semver-compare cand-maj cand-min cand-pat prev-maj prev-min prev-pat) 0)
+      :pkg/version-downgrade-refused
+      (if (< cand-epoch prev-epoch)
+        :pkg/epoch-downgrade-refused
+        :ok))))
+
+(defn check-amu-min-version
+  [cur-maj :i64 cur-min :i64 cur-pat :i64 min-maj :i64 min-min :i64 min-pat :i64] :keyword
+  (if (or (< cur-maj 0) (< cur-min 0) (< cur-pat 0)
+          (< min-maj 0) (< min-min 0) (< min-pat 0))
+    :pkg/invalid-version-or-epoch
+    (if (< (semver-compare cur-maj cur-min cur-pat min-maj min-min min-pat) 0)
+      :pkg/amu-toolchain-incompatible
+      :ok)))
+
+;; ── Capability-Manifest Deny-by-Default Subset & Intersection (ADR-2608130100)
+
+(defn network-capability? [cap :keyword] :bool
+  (or (= cap :net/http)
+      (= cap :net/tcp)
+      (= cap :net/udp)
+      (= cap :net/dns)
+      (= cap :host/http)
+      (= cap :egress/http)))
+
+(defn forbidden-capability? [cap :keyword] :bool
+  (or (= cap :ambient/all)
+      (= cap :ambient/fs)
+      (= cap :ambient/net)
+      (= cap :cap/wildcard)
+      (= cap :fs/all)
+      (= cap :net/all)))
+
+(defn intersect-capabilities [parent-granted :document edge-granted :document] :document
+  (if (or (not (kind? parent-granted :vector)) (not (kind? edge-granted :vector)))
+    (document-vector)
+    (let [n (document-count edge-granted)]
+      (loop [i 0 out (document-vector)]
+        (if (>= i n)
+          out
+          (let [item (nth-doc edge-granted i)]
+            (if (and (kind? item :keyword)
+                     (not (forbidden-capability? (kw-of item)))
+                     (vec-has-kw? parent-granted (kw-of item))
+                     (not (vec-has-kw? out (kw-of item))))
+              (recur (+ i 1) (document-vector-conj out item))
+              (recur (+ i 1) out))))))))
+
+(defn- scan-policy-grants [granted :document egress-enabled :bool] :keyword
+  (let [n (document-count granted)]
+    (loop [i 0]
+      (if (>= i n)
+        :ok
+        (let [el (nth-doc granted i)]
+          (if (not (kind? el :keyword))
+            :pkg/invalid-capability-manifest
+            (let [c (kw-of el)]
+              (if (forbidden-capability? c)
+                :cap/wildcard-or-ambient-forbidden
+                (if (and (network-capability? c) (not egress-enabled))
+                  :cap/egress-disabled-by-default
+                  (recur (+ i 1)))))))))))
+
+(defn check-capability-subset [policy :document requested :document] :keyword
+  (if (or (kind? policy :null) (not (kind? policy :map)))
+    :cap/ambient-authority-denied
+    (if (and (kind? (at policy :ambient) :bool) (bool-of (at policy :ambient)))
+      :cap/ambient-authority-denied
+      (let [granted (at policy :granted)
+            egress (bool-of (at policy :egress-enabled))]
+        (if (or (not (kind? granted :vector)) (not (kind? requested :vector)))
+          :pkg/invalid-capability-manifest
+          (let [pol-check (scan-policy-grants granted egress)]
+            (if (not (= pol-check :ok))
+              pol-check
+              (let [n (document-count requested)]
+                (loop [i 0]
+                  (if (>= i n)
+                    :ok
+                    (let [el (nth-doc requested i)]
+                      (if (not (kind? el :keyword))
+                        :pkg/invalid-capability-manifest
+                        (let [c (kw-of el)]
+                          (if (forbidden-capability? c)
+                            :cap/wildcard-or-ambient-forbidden
+                            (if (and (network-capability? c) (not egress))
+                              :cap/egress-disabled-by-default
+                              (if (not (vec-has-kw? granted c))
+                                :cap/capability-escalation-denied
+                                (recur (+ i 1))))))))))))))))))
+
+;; ── Diamond-Dependency DefCID Conflict Detector ─────────────────────────────
+
+(defn detect-diamond-conflict [entries :document] :keyword
+  (if (not (kind? entries :vector))
+    :pkg/invalid-lock-entries
+    (let [n (document-count entries)]
+      (loop [i 0]
+        (if (>= i n)
+          :ok
+          (let [ei (nth-doc entries i)
+                pi (str-of (at ei :package))
+                ci (str-of (at ei :def-cid))
+                mi (str-of (at ei :module))
+                mci (str-of (at ei :module-cid))
+                inner
+                (loop [j (+ i 1)]
+                  (if (>= j n)
+                    :ok
+                    (let [ej (nth-doc entries j)
+                          pj (str-of (at ej :package))
+                          cj (str-of (at ej :def-cid))
+                          mj (str-of (at ej :module))
+                          mcj (str-of (at ej :module-cid))]
+                      (if (and (> (string-byte-length pi) 0) (= pi pj) (not (= ci cj)))
+                        :pkg/diamond-defcid-conflict
+                        (if (and (> (string-byte-length mi) 0) (= mi mj) (not (= mci mcj)))
+                          :pkg/module-defcid-conflict
+                          (recur (+ j 1)))))))]
+            (if (not (= inner :ok))
+              inner
+              (recur (+ i 1)))))))))
+
+;; ── Full Lock Entry Verifier ────────────────────────────────────────────────
+
+(defn verify-lock-entry
+  [entry :document policy :document prev-entry :document amu-ver :document module-src :string] :document
+  (if (not (kind? entry :map))
+    (verdict-doc :deny :pkg/missing-lock-entry "" "")
+    (let [pkg (str-of (at entry :package))
+          ref (str-of (at entry :ref))
+          def-cid (str-of (at entry :def-cid))
+          mod-sha (str-of (at entry :module-sha256))
+          mod-cid (str-of (at entry :module-cid))
+          epoch (i64-of (at entry :epoch))
+          ver (at entry :version)
+          min-amu (at entry :min-amu)
+          req-caps (at entry :capabilities)]
+      (if (= 0 (string-byte-length pkg))
+        (verdict-doc :deny :pkg/invalid-package-name "" def-cid)
+        (if (not (pinned-ref? ref))
+          (verdict-doc :deny :pkg/mutable-ref-forbidden pkg def-cid)
+          (if (or (= 0 (string-byte-length def-cid)) (not (cid/cid-valid? def-cid)))
+            (verdict-doc :deny :pkg/missing-or-invalid-defcid pkg def-cid)
+            (if (< epoch 1)
+              (verdict-doc :deny :pkg/invalid-version-or-epoch pkg def-cid)
+              (let [dig-res (verify-module-defcid module-src mod-sha mod-cid)]
+                (if (not (= dig-res :ok))
+                  (verdict-doc :deny dig-res pkg def-cid)
+                  (let [amu-res (check-amu-min-version
+                                  (i64-of (at amu-ver :major))
+                                  (i64-of (at amu-ver :minor))
+                                  (i64-of (at amu-ver :patch))
+                                  (i64-of (at min-amu :major))
+                                  (i64-of (at min-amu :minor))
+                                  (i64-of (at min-amu :patch)))]
+                    (if (not (= amu-res :ok))
+                      (verdict-doc :deny amu-res pkg def-cid)
+                      (let [cap-res (check-capability-subset policy req-caps)]
+                        (if (not (= cap-res :ok))
+                          (verdict-doc :deny cap-res pkg def-cid)
+                          (if (kind? prev-entry :map)
+                            (let [prev-ver (at prev-entry :version)
+                                  dg-res (check-anti-downgrade
+                                           (i64-of (at ver :major))
+                                           (i64-of (at ver :minor))
+                                           (i64-of (at ver :patch))
+                                           epoch
+                                           (i64-of (at prev-ver :major))
+                                           (i64-of (at prev-ver :minor))
+                                           (i64-of (at prev-ver :patch))
+                                           (i64-of (at prev-entry :epoch)))]
+                              (if (not (= dg-res :ok))
+                                (verdict-doc :deny dg-res pkg def-cid)
+                                (verdict-doc :allow :pkg/verified pkg def-cid)))
+                            (verdict-doc :allow :pkg/verified pkg def-cid)))))))))))))))
+
+;; ── Canonical 12-Case Conformance Fixture Batch ─────────────────────────────
+
+(defn evaluate-lock-fixture [fx :document] :document
+  (let [res (verify-lock-entry
+              (at fx :entry)
+              (at fx :policy)
+              (at fx :prev-entry)
+              (at fx :amu-ver)
+              (str-of (at fx :module-src)))
+        matched (and (document-equal? (at res :verdict) (at fx :expected-verdict))
+                     (document-equal? (at res :code) (at fx :expected-code)))]
+    (document-assoc res (kw :matched) (document-bool matched))))
+
+(defn evaluate-lock-batch [fixtures :document] :document
+  (let [n (if (kind? fixtures :vector) (document-count fixtures) 0)]
+    (loop [i 0 allowed 0 denied 0 matched 0]
+      (if (>= i n)
+        (document-map
+          (kw :total) (document-i64 n)
+          (kw :allowed) (document-i64 allowed)
+          (kw :denied) (document-i64 denied)
+          (kw :matched) (document-i64 matched)
+          (kw :all-matched) (document-bool (= matched n)))
+        (let [r (evaluate-lock-fixture (nth-doc fixtures i))
+              is-allow (document-equal? (at r :verdict) (kw :allow))
+              is-match (bool-of (at r :matched))]
+          (recur (+ i 1)
+                 (if is-allow (+ allowed 1) allowed)
+                 (if is-allow denied (+ denied 1))
+                 (if is-match (+ matched 1) matched)))))))
+
+;; Built-in 12-case conformance suite using real SHA-256("hello") & CIDv1 dag-cbor
+;; ("2cf24dba..." -> "bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq"):
+;; 3 allows, 9 fail-closed denies.
+(defn canonical-lock-fixtures [] :document
+  (document-edn-read
+    "[{:id :pos-pure-pkg-verified
+       :entry {:package \"kotoba-lang/json\" :ref \"refs/tags/v1.4.2\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 4 :patch 2} :epoch 3 :min-amu {:major 0 :minor 4 :patch 0} :capabilities []}
+       :policy {:ambient false :egress-enabled false :granted [:fs/read]}
+       :prev-entry {:version {:major 1 :minor 4 :patch 0} :epoch 2}
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :allow :expected-code :pkg/verified}
+      {:id :pos-fs-read-granted
+       :entry {:package \"kotoba-lang/doc-reader\" :ref \"0123456789abcdef0123456789abcdef01234567\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 2 :patch 0} :epoch 2 :min-amu {:major 0 :minor 4 :patch 0} :capabilities [:fs/read]}
+       :policy {:ambient false :egress-enabled false :granted [:fs/read]}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :allow :expected-code :pkg/verified}
+      {:id :pos-explicit-egress-net-http
+       :entry {:package \"kotoba-lang/net-client\" :ref \"refs/tags/v1.0.0\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 0 :patch 0} :epoch 1 :min-amu {:major 0 :minor 4 :patch 0} :capabilities [:net/http]}
+       :policy {:ambient false :egress-enabled true :granted [:net/http]}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :allow :expected-code :pkg/verified}
+      {:id :neg-tampered-module-bytes
+       :entry {:package \"kotoba-lang/json\" :ref \"refs/tags/v1.4.2\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 4 :patch 2} :epoch 3 :min-amu {:major 0 :minor 4 :patch 0} :capabilities []}
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"tampered!\"
+       :expected-verdict :deny :expected-code :pkg/module-bytes-tampered}
+      {:id :neg-defcid-mismatch
+       :entry {:package \"kotoba-lang/json\" :ref \"refs/tags/v1.4.2\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku\" :version {:major 1 :minor 4 :patch 2} :epoch 3 :min-amu {:major 0 :minor 4 :patch 0} :capabilities []}
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :pkg/defcid-mismatch}
+      {:id :neg-mutable-ref-main
+       :entry {:package \"kotoba-lang/json\" :ref \"main\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 4 :patch 2} :epoch 3 :min-amu {:major 0 :minor 4 :patch 0} :capabilities []}
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :pkg/mutable-ref-forbidden}
+      {:id :neg-missing-lock-entry
+       :entry nil
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :pkg/missing-lock-entry}
+      {:id :neg-version-downgrade
+       :entry {:package \"kotoba-lang/json\" :ref \"refs/tags/v1.3.0\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 3 :patch 0} :epoch 3 :min-amu {:major 0 :minor 4 :patch 0} :capabilities []}
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry {:version {:major 1 :minor 4 :patch 2} :epoch 3}
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :pkg/version-downgrade-refused}
+      {:id :neg-epoch-downgrade
+       :entry {:package \"kotoba-lang/json\" :ref \"refs/tags/v1.4.2\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 4 :patch 2} :epoch 1 :min-amu {:major 0 :minor 4 :patch 0} :capabilities []}
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry {:version {:major 1 :minor 4 :patch 2} :epoch 3}
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :pkg/epoch-downgrade-refused}
+      {:id :neg-capability-escalation
+       :entry {:package \"kotoba-lang/json\" :ref \"refs/tags/v1.4.2\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 4 :patch 2} :epoch 3 :min-amu {:major 0 :minor 4 :patch 0} :capabilities [:fs/write]}
+       :policy {:ambient false :egress-enabled false :granted [:fs/read]}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :cap/capability-escalation-denied}
+      {:id :neg-egress-off-by-default
+       :entry {:package \"kotoba-lang/net-client\" :ref \"refs/tags/v1.0.0\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 0 :patch 0} :epoch 1 :min-amu {:major 0 :minor 4 :patch 0} :capabilities [:net/http]}
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :cap/egress-disabled-by-default}
+      {:id :neg-amu-toolchain-too-old
+       :entry {:package \"kotoba-lang/json\" :ref \"refs/tags/v1.4.2\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module-sha256 \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :version {:major 1 :minor 4 :patch 2} :epoch 3 :min-amu {:major 0 :minor 6 :patch 0} :capabilities []}
+       :policy {:ambient false :egress-enabled false :granted []}
+       :prev-entry nil
+       :amu-ver {:major 0 :minor 5 :patch 0}
+       :module-src \"hello\"
+       :expected-verdict :deny :expected-code :pkg/amu-toolchain-incompatible}]"))
