@@ -134,7 +134,8 @@ def main():
         for name in ['generator.cljk',*[x.name for x in authorities]]:
             src=out/name; original=src.read_bytes()
             try:
-                src.write_bytes(original+b' ');invoke(image, 'opening', 'en', expected=7)
+                mutated = original.replace(b':evidence', b':missing-evidence', 1) if name == 'product-defaults.edn' else original + b' '
+                src.write_bytes(mutated);invoke(image, 'opening', 'en', expected=7)
             finally: src.write_bytes(original)
     finally:
         if fd != 3:

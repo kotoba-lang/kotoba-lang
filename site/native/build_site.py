@@ -87,8 +87,8 @@ def main():
  else:
   if not a.packager:raise ValueError('macOS profile requires --packager')
   b=Build(a.output,a.compiler,a.packager,a.libraries,a.grammar)
- # Docs has its own closure and source pins in docs_build.extend.
- base_recipes=(name for name in b.recipes if name!='docs_page')
+ # Docs and Ontology have their own closures and source pins in docs_build/ontology_build.
+ base_recipes=(name for name in b.recipes if name not in ('docs_page','ontology_page'))
  with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs if a.linux_inputs else 1) as pool:
   for _ in pool.map(b.compile,base_recipes):pass
  closures_done=time.monotonic()
@@ -142,6 +142,8 @@ def main():
  extend(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs,min(a.jobs,3))
  from research_build import extend as extend_research
  extend_research(b.output)
+ from ontology_build import extend as extend_ontology
+ extend_ontology(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs)
  (b.output/'builder-timing.json').write_text(json.dumps({
   'closure_compilation':closures_done-start_time,
   'locale_generation':site_done-closures_done,

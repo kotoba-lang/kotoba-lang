@@ -105,7 +105,7 @@ def observe(build,reference=None,port_reference=None):
  if sha(build/'inputs.json')!=receipt['inputsSha256']:raise ValueError('input manifest drift')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')
  files={str(p.relative_to(root)):sha(p) for p in root.rglob('*') if p.is_file()}
- if files!=receipt['files'] or len(files)!=189+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[])):raise ValueError('candidate file/hash drift')
+ if files!=receipt['files'] or len(files)!=189+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[])):raise ValueError('candidate file/hash drift')
  sitemap=ET.parse(root/'sitemap.xml');canonical_urls=set();json.loads((root/'.well-known/kotoba-libraries.json').read_text())
  report={'status':'PASS_NATIVE_SITE_OBSERVATION','buildReceiptSha256':sha(build/'receipt.json'),'files':files,'reference':{},'differences':{},'generatorStampNormalization':sorted(STAMPS),'published':False,'reviewedPortDifferences':{},'normalizationRules':['URL resolution','explicit native generator stamps','head metadata field order (style/script order retained)','equivalent hreflang aria-current true/page','LTR English source islands']}
  programs={}
@@ -191,6 +191,9 @@ def observe(build,reference=None,port_reference=None):
      sp=urlsplit(href).path
      if sp!='/' and sp.lstrip('/') not in files and (sp.rstrip('/')+'/index.html').lstrip('/') not in files:raise ValueError(('research broken route',rel_path,href))
   report['research']={'pages':len(expected_research),'languages':['en','ja'],'sameOriginNavigation':True}
+ if receipt.get('ontologyFiles'):
+  from check_ontology import observe_ontology
+  report['ontology']=observe_ontology(build)
  if report['differences']:report['status']='NATIVE_SITE_DIFFERENCES_REVIEW_REQUIRED'
  (build/'observation.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
  return report

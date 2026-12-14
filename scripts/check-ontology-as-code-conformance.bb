@@ -701,6 +701,58 @@
                "examples: lang/ontology-as-code-examples.kotoba passes L0 + L1"
                (select-keys ex-res [:verdict :module :cid :bytes :decls :reason :detail])))
 
+    ;; Validate Phase 2 canonical claims ontology + legacy EDN semantic parity
+    (let [claims-path "lang/claims.kotoba"
+          claims-res (load-and-validate-module claims-path #{claims-path})
+          raw-parsed (read-pure-forms (slurp claims-path))
+          root (first (:forms raw-parsed))
+          [hdr decls] (split-header-and-decls (drop 2 root))
+          claim-decls (filter #(and (list? %) (= 'claim (first %))) decls)
+          safety-projected (mapv (fn [d]
+                                   (let [m (clause-map (drop 2 d))]
+                                     {:id (second d)
+                                      :claim (:statement m)
+                                      :owner (:owner m)
+                                      :tcb (:tcb m)
+                                      :negative-evidence (mapv #(:source-ref (clause-map (rest %))) (:negative-evidence m))
+                                      :residual-risk (:residual-risk m)}))
+                                 (filter #(= :safety-claim (:kind (clause-map (drop 2 %)))) claim-decls))
+          product-projected (mapv (fn [d]
+                                    (let [m (clause-map (drop 2 d))]
+                                      {:id (second d)
+                                       :status (:qualification m)
+                                       :headline (:headline m)
+                                       :body (:statement m)
+                                       :evidence (mapv #(:source-ref (clause-map (rest %))) (:evidence m))}))
+                                  (filter #(= :product-claim (:kind (clause-map (drop 2 %)))) claim-decls))
+          legacy-safety (edn/read-string (slurp "lang/safety-claims.edn"))
+          legacy-defaults (edn/read-string (slurp "lang/product-defaults.edn"))
+          all-locators (mapcat (fn [d]
+                                 (let [m (clause-map (drop 2 d))]
+                                   (concat (:evidence m) (:negative-evidence m))))
+                               claim-decls)
+          locators-cid-ok? (every? (fn [loc]
+                                     (let [lm (clause-map (rest loc))
+                                           expected-cid (cid-of (encode-dag-cbor {"schema" "kotoba/evidence-ref/v1"
+                                                                                  "source-ref" (:source-ref lm)}))]
+                                       (= expected-cid (nth (:cid lm) 2))))
+                                   all-locators)]
+      (report! (= :accept (:verdict claims-res))
+               "claims: lang/claims.kotoba passes L0 + L1"
+               (select-keys claims-res [:verdict :module :cid :bytes :decls :reason :detail]))
+      (report! (and (= (:safety-claims-as-of hdr) (:kotoba.lang.safety-claims/as-of legacy-safety))
+                    (= (:safety-claims-qualification hdr) (:kotoba.lang.safety-claims/qualification legacy-safety))
+                    (= safety-projected (:claims legacy-safety)))
+               "claims parity: lang/claims.kotoba :safety-claim projection matches lang/safety-claims.edn exactly"
+               {:count (count safety-projected)})
+      (report! (and (= (:product-defaults-as-of hdr) (:as-of legacy-defaults))
+                    (= product-projected (:claims legacy-defaults)))
+               "claims parity: lang/claims.kotoba :product-claim projection matches lang/product-defaults.edn exactly"
+               {:count (count product-projected)})
+      (report! locators-cid-ok?
+               "claims evidence: every evidence-locator CID in lang/claims.kotoba matches canonical DAG-CBOR digest"
+               {:locators (count all-locators)}))
+
     ;; Validate every conformance case
     (doseq [{:keys [id kind expected-reason file]} (:cases manifest)]
       (let [fpath (conf-path file)

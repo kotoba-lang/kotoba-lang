@@ -2,7 +2,11 @@
 
 - **Status:** `research`（2026-12-14）。本リサーチは比較調査・設計入力であり、規範仕様（normative spec）・実装完了・性能ベンチマーク・本番資格（production qualification）の主張ではない。未測定のレイテンシ・スナップショット容量・分岐時間・p95 性能はすべて `unknown` と書く。
 - **Tracking:** Linear [`KOTOBA-1041`](https://linear.app/kotobalabs/issue/KOTOBA-1041)
-- **Companion Design:** [`kotoba-amu-fast-sandbox-design-20261214.ja.md`](./kotoba-amu-fast-sandbox-design-20261214.ja.md)（`:kotoba.fast-sandbox/v1` 設計提案）および [`lang/fast-sandbox-ontology.kotoba`](../lang/fast-sandbox-ontology.kotoba)（`kotoba/oac/v1` 正規 S 式オントロジー）
+- **Companion Design:** [`kotoba-amu-fast-sandbox-design-20261214.ja.md`](./kotoba-amu-fast-sandbox-design-20261214.ja.md)（`:kotoba.fast-sandbox/v1` 設計仕様）および [`lang/fast-sandbox-ontology.kotoba`](../lang/fast-sandbox-ontology.kotoba)（`kotoba/oac/v1` 正規 S 式オントロジー）
+- **Measured Evidence Bundle (Wave 1–2, F1–F4 / G1–G5 PASS):** [`docs/evidence/fast-sandbox-20261214/README.md`](./evidence/fast-sandbox-20261214/README.md) · [`consolidated-receipt.json`](./evidence/fast-sandbox-20261214/consolidated-receipt.json)
+
+> **Wave 1–2 実装・実測アップデート（2026-12-14）**  
+> 本リサーチで整理した Kotoba Dual-Plane Fast Sandbox（`:kotoba.fast-sandbox/v1`）について、F1–F4 の Wave 1 実装とゲート G1–G5 の実測検証が 3 リポジトリの `main` へマージ完了した（Track A: [`kotoba-lang#949`](https://github.com/kotoba-lang/kotoba-lang/pull/949), Track B: [`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924), Track C: [`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78)）。Kotoba 側の直接実測値（`KRS1` 構造化チェックポイント **`268` B**、`gad` Linux 常駐ウォームターン `p50 0.872 ms`、`gad <-> 21mbp` 双方向異種 ISA 再開 `5/5` 一致・`18/18` 負例拒否、`FastSandboxPool` O(1) CoW Fork `p50 0.0447 ms`、`gad` Android 17 Cuttlefish `KSB1` 実機委任 `254.169 ms`）は統合証跡 [`docs/evidence/fast-sandbox-20261214/README.md`](./evidence/fast-sandbox-20261214/README.md) を参照。なお、**外部製品（OpenSandbox vs Cloudflare Sandbox）との同一ハードウェア・同一イメージ横断 p95 ベンチマークは引き続き未実施（`unknown`）** であり、本リサーチ本文の比較表における `unknown` 標記はそのまま保持する。
 - **参照した正本・先行研究:** [`docs/README.md`](./README.md) / [`docs/authority-map.edn`](./authority-map.edn) / [`docs/kotoba-lisp-machine-design.ja.md`](./kotoba-lisp-machine-design.ja.md) / [`docs/stack-architecture-target-neutral.ja.md`](./stack-architecture-target-neutral.ja.md) / [`docs/disk-format-filesystem-research-20261201.md`](./disk-format-filesystem-research-20261201.md) / [`docs/osdk-ts-kotoba-mith-squint-research-20261207.ja.md`](./osdk-ts-kotoba-mith-squint-research-20261207.ja.md) / [`docs/selfhost-native-binary.md`](./selfhost-native-binary.md) / [`docs/native-lease-transport.md`](./native-lease-transport.md)
 
 > **証拠タグ凡例（Mandatory Epistemic Legend）**
@@ -281,6 +285,7 @@ Kotoba / Awai / Itonami スタックには、外部 SaaS スタートアップ�
 
 ### Kotoba / Amu / Awai / Itonami 正本・一次ファイル（検証済み）
 
+- 統合実測証跡バンドル（F0–F4 / G1–G5）: [`docs/evidence/fast-sandbox-20261214/README.md`](./evidence/fast-sandbox-20261214/README.md) / [`consolidated-receipt.json`](./evidence/fast-sandbox-20261214/consolidated-receipt.json)（Track A [`kotoba-lang#949`](https://github.com/kotoba-lang/kotoba-lang/pull/949) · Track B [`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924) · Track C [`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78)）
 - 設計本体（本リサーチの対文書）: [`docs/kotoba-amu-fast-sandbox-design-20261214.ja.md`](./kotoba-amu-fast-sandbox-design-20261214.ja.md)
 - 正規 S-form オントロジー: [`lang/fast-sandbox-ontology.kotoba`](../lang/fast-sandbox-ontology.kotoba)
 - Lisp Machine 統合設計（§5.1 image）: [`docs/kotoba-lisp-machine-design.ja.md`](./kotoba-lisp-machine-design.ja.md)
