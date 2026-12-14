@@ -1,0 +1,265 @@
+;; Native Kotoba :kotoba/spec-markdown Specification, ADR & Drift Validator (KOTOBA-985).
+;;
+;; Checked and executed by the pinned Amu selfhost compiler (native-typed CI).
+;; Pure values only: no host I/O, no ambient authority, no payload-v2 changes.
+;;
+;; Enforces:
+;;   L0: Delegates pure Kotoba S-form lexical purity to kotoba.lang.ontology-as-code
+;;   L1: Extended closed declaration heads (spec-document, spec-section,
+;;       decision-record, non-goal, migration-phase), referential integrity
+;;       across spec/ADR ontology references (:oac/dangling-reference), and
+;;       structural completeness (:oac/invalid-spec-document,
+;;       :oac/invalid-decision-record, :oac/invalid-non-goal,
+;;       :oac/invalid-migration-phase).
+;;   L2: Generated Markdown banner + Ontology DAG-CBOR CID format guard and
+;;       byte-for-byte drift detection (:oac/generated-doc-drift).
+(ns kotoba.lang.spec-markdown
+  (:require [kotoba.lang.ontology-as-code :as oac])
+  (:export [doc-declaration-head-allowed?
+            check-spec-document check-spec-section check-decision-record
+            check-non-goal check-migration-phase
+            render-generated-banner check-generated-banner
+            check-generated-doc-drift]))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+
+(defn- at [m :document k :keyword] :document
+  (if (= :map (document-kind m))
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+
+(defn- text [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kind? [d :document k :keyword] :bool
+  (= k (document-kind d)))
+
+(defn- non-empty-string? [d :document] :bool
+  (and (kind? d :string) (> (string-byte-length (text d)) 0)))
+
+(defn- non-empty-string-vec? [v :document] :bool
+  (if (or (not (kind? v :vector)) (= 0 (document-count v)))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (if (non-empty-string? (nth-doc v i))
+            (recur (+ i 1))
+            false))))))
+
+(defn- all-in-env? [env :document ids :document] :bool
+  (if (not (kind? ids :vector))
+    true
+    (if (not (kind? env :map))
+      false
+      (let [n (document-count ids)]
+        (loop [i 0]
+          (if (>= i n)
+            true
+            (if (document-contains env (nth-doc ids i))
+              (recur (+ i 1))
+              false)))))))
+
+(defn- valid-qualification? [q :document] :bool
+  (or (document-equal? q (kw :default))
+      (document-equal? q (kw :ready-bounded))
+      (document-equal? q (kw :implemented-partial))
+      (document-equal? q (kw :direction-measured))
+      (document-equal? q (kw :direction))
+      (document-equal? q (kw :proposed))
+      (document-equal? q (kw :deprecated))
+      (document-equal? q (kw :blocked))))
+
+(defn- valid-adr-status? [s :document] :bool
+  (or (document-equal? s (kw :proposed))
+      (document-equal? s (kw :accepted))
+      (document-equal? s (kw :superseded))
+      (document-equal? s (kw :deprecated))
+      (document-equal? s (kw :rejected))))
+
+(defn- valid-cidv1-text? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (or (< n 50) (not (= 98 (string-code-point-at s 0))))
+      false
+      (loop [i 1]
+        (if (>= i n)
+          true
+          (let [c (string-code-point-at s i)]
+            (if (or (and (>= c 97) (<= c 122)) (and (>= c 50) (<= c 55)))
+              (recur (+ i 1))
+              false)))))))
+
+;; ── L1: Extended Closed Declaration Heads ───────────────────────────────────
+
+(defn doc-declaration-head-allowed? [head :string] :bool
+  (or (oac/declaration-head-allowed? head)
+      (= head "spec-document")
+      (= head "spec-section")
+      (= head "decision-record")
+      (= head "non-goal")
+      (= head "migration-phase")))
+
+;; ── L1: SpecDocument Validation ─────────────────────────────────────────────
+
+(defn check-spec-document [declared-env :document doc :document] :keyword
+  (if (not (kind? doc :map))
+    :oac/invalid-spec-document
+    (let [title (at doc :title)
+          schema (at doc :schema-version)
+          status (at doc :status)
+          auth (at doc :authority)
+          target (at doc :target-path)
+          imports (at doc :ontology-imports)
+          sections (at doc :sections)
+          proj (at doc :projection)
+          ngs (at doc :non-goals)
+          adrs (at doc :decision-records)
+          phases (at doc :migration-phases)]
+      (if (not (non-empty-string? title))
+        :oac/invalid-spec-document
+        (if (not (non-empty-string? schema))
+          :oac/invalid-spec-document
+          (if (not (valid-qualification? status))
+            :oac/dangling-reference
+            (if (not (non-empty-string? auth))
+              :oac/invalid-spec-document
+              (if (not (non-empty-string? target))
+                :oac/invalid-spec-document
+                (if (not (non-empty-string-vec? imports))
+                  :oac/invalid-spec-document
+                  (if (or (not (kind? sections :vector)) (= 0 (document-count sections)))
+                    :oac/invalid-spec-document
+                    (if (and (not (kind? proj :null))
+                             (or (not (kind? declared-env :map))
+                                 (not (document-contains declared-env proj))))
+                      :oac/dangling-reference
+                      (if (not (all-in-env? declared-env sections))
+                        :oac/dangling-reference
+                        (if (not (all-in-env? declared-env ngs))
+                          :oac/dangling-reference
+                          (if (not (all-in-env? declared-env adrs))
+                            :oac/dangling-reference
+                            (if (not (all-in-env? declared-env phases))
+                              :oac/dangling-reference
+                              :ok)))))))))))))))
+
+;; ── L1: SpecSection Validation & Referential Integrity ──────────────────────
+
+(defn check-spec-section [declared-env :document sec :document] :keyword
+  (if (not (kind? sec :map))
+    :oac/invalid-spec-document
+    (let [ord (at sec :order)
+          heading (at sec :heading)
+          summary (at sec :summary)
+          refs (at sec :references)]
+      (if (not (kind? ord :i64))
+        :oac/invalid-spec-document
+        (if (not (non-empty-string? heading))
+          :oac/invalid-spec-document
+          (if (not (non-empty-string? summary))
+            :oac/invalid-spec-document
+            (if (not (all-in-env? declared-env refs))
+              :oac/dangling-reference
+              :ok)))))))
+
+;; ── L1: DecisionRecord (ADR) Validation ─────────────────────────────────────
+
+(defn check-decision-record [declared-env :document adr :document] :keyword
+  (if (not (kind? adr :map))
+    :oac/invalid-decision-record
+    (let [status (at adr :status)
+          ctx (at adr :context)
+          dec (at adr :decision)
+          cons (at adr :consequences)
+          sup (at adr :superseded-by)
+          claims (at adr :governed-claims)
+          invs (at adr :governed-invariants)]
+      (if (not (valid-adr-status? status))
+        :oac/invalid-decision-record
+        (if (not (non-empty-string? ctx))
+          :oac/invalid-decision-record
+          (if (not (non-empty-string? dec))
+            :oac/invalid-decision-record
+            (if (not (non-empty-string-vec? cons))
+              :oac/invalid-decision-record
+              (if (and (not (kind? sup :null))
+                       (or (not (kind? declared-env :map))
+                           (not (document-contains declared-env sup))))
+                :oac/dangling-reference
+                (if (not (all-in-env? declared-env claims))
+                  :oac/dangling-reference
+                  (if (not (all-in-env? declared-env invs))
+                    :oac/dangling-reference
+                    :ok))))))))))
+
+;; ── L1: NonGoal & MigrationPhase Validation ─────────────────────────────────
+
+(defn check-non-goal [declared-env :document ng :document] :keyword
+  (if (not (kind? ng :map))
+    :oac/invalid-non-goal
+    (if (not (non-empty-string? (at ng :statement)))
+      :oac/invalid-non-goal
+      (if (not (non-empty-string? (at ng :rationale)))
+        :oac/invalid-non-goal
+        (if (not (all-in-env? declared-env (at ng :governed-invariants)))
+          :oac/dangling-reference
+          :ok)))))
+
+(defn check-migration-phase [ph :document] :keyword
+  (if (not (kind? ph :map))
+    :oac/invalid-migration-phase
+    (if (not (kind? (at ph :order) :i64))
+      :oac/invalid-migration-phase
+      (if (not (non-empty-string? (at ph :title)))
+        :oac/invalid-migration-phase
+        (if (not (non-empty-string-vec? (at ph :preconditions)))
+          :oac/invalid-migration-phase
+          (if (not (non-empty-string-vec? (at ph :deliverables)))
+            :oac/invalid-migration-phase
+            (if (not (non-empty-string? (at ph :exit-gate)))
+              :oac/invalid-migration-phase
+              :ok)))))))
+
+;; ── L2: Generated Markdown Banner & Fail-Closed Drift Detection ─────────────
+
+(defn render-generated-banner [source-path :string cid :string] :string
+  (string-concat "<!-- Generated from "
+    (string-concat source-path
+      (string-concat " (Ontology CID: "
+        (string-concat cid "); DO NOT EDIT BY HAND. -->")))))
+
+(defn- first-line [s :string] :string
+  (let [nl (string-index-of s "\n")]
+    (if (< nl 0) s (string-substring s 0 nl))))
+
+(defn check-generated-banner [source-path :string markdown :string] :keyword
+  (let [line (first-line markdown)
+        prefix (string-concat "<!-- Generated from " (string-concat source-path " (Ontology CID: "))
+        suffix "); DO NOT EDIT BY HAND. -->"
+        plen (string-byte-length prefix)
+        slen (string-byte-length suffix)
+        llen (string-byte-length line)]
+    (if (<= llen (+ plen slen))
+      :oac/generated-doc-drift
+      (if (not (= prefix (string-substring line 0 plen)))
+        :oac/generated-doc-drift
+        (if (not (= suffix (string-substring line (- llen slen) llen)))
+          :oac/generated-doc-drift
+          (let [cid (string-substring line plen (- llen slen))]
+            (if (valid-cidv1-text? cid)
+              :ok
+              :oac/generated-doc-drift)))))))
+
+(defn check-generated-doc-drift [source-path :string expected-cid :string
+                                 expected-md :string actual-md :string] :keyword
+  (let [expected-banner (render-generated-banner source-path expected-cid)
+        actual-line (first-line actual-md)]
+    (if (not (= expected-banner actual-line))
+      :oac/generated-doc-drift
+      (if (= expected-md actual-md)
+        :ok
+        :oac/generated-doc-drift))))

@@ -16,6 +16,7 @@
 
 (ns check-ontology-as-code-conformance
   (:require [clojure.edn :as edn]
+            [clojure.java.shell :as shell]
             [clojure.string :as str])
   (:import [java.io ByteArrayOutputStream PushbackReader StringReader]
            [java.security MessageDigest]))
@@ -214,7 +215,11 @@
 (def allowed-decl-heads
   '#{datatype interface class property relation qualification-state
      forbidden-claim claim evidence-locator instance invariant
-     action ruleset projection})
+     action ruleset projection
+     spec-document spec-section decision-record non-goal migration-phase})
+
+(def allowed-adr-statuses
+  #{:proposed :accepted :superseded :deprecated :rejected})
 
 (defn clause-map
   "Extract keyword-headed clauses `(:key val)` from a list of forms."
@@ -283,13 +288,22 @@
            qualification-state (update env :qualifications assoc id m)
            forbidden-claim (update env :forbidden-claims assoc id m)
            claim (update env :claims assoc id m)
+           instance (update env :instances assoc (nth d 2) (clause-map (drop 3 d)))
+           invariant (update env :invariants assoc id m)
            action (update env :actions assoc id m)
            ruleset (update env :rulesets assoc id m)
            projection (update env :projections assoc id m)
+           spec-document (update env :spec-documents assoc id m)
+           spec-section (update env :spec-sections assoc id m)
+           decision-record (update env :decision-records assoc id m)
+           non-goal (update env :non-goals assoc id m)
+           migration-phase (update env :migration-phases assoc id m)
            env))))
    {:datatypes {} :interfaces {} :classes {} :properties {} :relations {}
-    :qualifications {} :forbidden-claims {} :claims {} :actions {}
-    :rulesets {} :projections {}}
+    :qualifications {} :forbidden-claims {} :claims {} :instances {}
+    :invariants {} :actions {} :rulesets {} :projections {}
+    :spec-documents {} :spec-sections {} :decision-records {}
+    :non-goals {} :migration-phases {}}
    decls))
 
 (defn merge-env [a b]
@@ -309,8 +323,10 @@
              res
              (update acc :env merge-env (:env res)))))))
    {:env {:datatypes {} :interfaces {} :classes {} :properties {} :relations {}
-          :qualifications {} :forbidden-claims {} :claims {} :actions {}
-          :rulesets {} :projections {}}}
+          :qualifications {} :forbidden-claims {} :claims {} :instances {}
+          :invariants {} :actions {} :rulesets {} :projections {}
+          :spec-documents {} :spec-sections {} :decision-records {}
+          :non-goals {} :migration-phases {}}}
    imports))
 
 (defn type-known? [env t]
@@ -329,6 +345,17 @@
               (when (some #(str/includes? low (str/lower-case %)) (:patterns fm))
                 fid))
             (:forbidden-claims env)))))
+
+(defn any-declared-id? [env id]
+  (some #(contains? (get env %) id)
+        [:datatypes :interfaces :classes :properties :relations
+         :qualifications :forbidden-claims :claims :instances
+         :invariants :actions :rulesets :projections
+         :spec-documents :spec-sections :decision-records
+         :non-goals :migration-phases]))
+
+(defn non-empty-str? [x] (and (string? x) (not (str/blank? x))))
+(defn non-empty-str-vec? [x] (and (vector? x) (seq x) (every? non-empty-str? x)))
 
 (defn validate-decl [env d]
   (cond
@@ -459,6 +486,93 @@
             {:verdict :reject :reason :oac/invalid-module-header :detail (str "projection " id " requires :loss-declaration vector")}
             :else nil))
 
+        spec-document
+        (let [bad-sec (first (remove #(contains? (:spec-sections env) %) (:sections m)))
+              bad-ng (first (remove #(contains? (:non-goals env) %) (:non-goals m)))
+              bad-adr (first (remove #(contains? (:decision-records env) %) (:decision-records m)))
+              bad-ph (first (remove #(contains? (:migration-phases env) %) (:migration-phases m)))
+              proj (:projection m)]
+          (cond
+            (not (non-empty-str? (:title m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :title")}
+            (not (non-empty-str? (:schema-version m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :schema-version")}
+            (not (contains? (:qualifications env) (:status m)))
+            {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-document " id " unknown :status " (:status m))}
+            (not (non-empty-str? (:authority m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :authority")}
+            (not (non-empty-str? (:target-path m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :target-path")}
+            (not (non-empty-str-vec? (:ontology-imports m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :ontology-imports vector")}
+            (not (and (vector? (:sections m)) (seq (:sections m))))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :sections vector")}
+            (and proj (not (contains? (:projections env) proj)))
+            {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-document " id " unknown :projection " proj)}
+            bad-sec {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-document " id " unknown section " bad-sec)}
+            bad-ng {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-document " id " unknown non-goal " bad-ng)}
+            bad-adr {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-document " id " unknown decision-record " bad-adr)}
+            bad-ph {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-document " id " unknown migration-phase " bad-ph)}
+            :else nil))
+
+        spec-section
+        (let [bad-ref (first (remove #(any-declared-id? env %) (:references m)))
+              proj-ids (mapcat :ids (:project-from-ontology m))
+              bad-proj-id (first (remove #(any-declared-id? env %) proj-ids))]
+          (cond
+            (not (integer? (:order m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-section " id " requires integer :order")}
+            (not (non-empty-str? (:heading m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-section " id " requires non-empty :heading")}
+            (not (non-empty-str? (:summary m)))
+            {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-section " id " requires non-empty :summary")}
+            bad-ref {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-section " id " references unknown ontology ID " bad-ref)}
+            bad-proj-id {:verdict :reject :reason :oac/dangling-reference :detail (str "spec-section " id " projection references unknown ontology ID " bad-proj-id)}
+            :else nil))
+
+        decision-record
+        (let [sup (:superseded-by m)
+              bad-claim (first (remove #(contains? (:claims env) %) (:governed-claims m)))
+              bad-inv (first (remove #(contains? (:invariants env) %) (:governed-invariants m)))]
+          (cond
+            (not (contains? allowed-adr-statuses (:status m)))
+            {:verdict :reject :reason :oac/invalid-decision-record :detail (str "decision-record " id " invalid :status " (:status m))}
+            (not (non-empty-str? (:context m)))
+            {:verdict :reject :reason :oac/invalid-decision-record :detail (str "decision-record " id " requires non-empty :context")}
+            (not (non-empty-str? (:decision m)))
+            {:verdict :reject :reason :oac/invalid-decision-record :detail (str "decision-record " id " requires non-empty :decision")}
+            (not (non-empty-str-vec? (:consequences m)))
+            {:verdict :reject :reason :oac/invalid-decision-record :detail (str "decision-record " id " requires non-empty :consequences string vector")}
+            (and (some? sup) (not (contains? (:decision-records env) sup)))
+            {:verdict :reject :reason :oac/dangling-reference :detail (str "decision-record " id " unknown :superseded-by " sup)}
+            bad-claim {:verdict :reject :reason :oac/dangling-reference :detail (str "decision-record " id " unknown governed claim " bad-claim)}
+            bad-inv {:verdict :reject :reason :oac/dangling-reference :detail (str "decision-record " id " unknown governed invariant " bad-inv)}
+            :else nil))
+
+        non-goal
+        (let [bad-inv (first (remove #(contains? (:invariants env) %) (:governed-invariants m)))]
+          (cond
+            (not (non-empty-str? (:statement m)))
+            {:verdict :reject :reason :oac/invalid-non-goal :detail (str "non-goal " id " requires non-empty :statement")}
+            (not (non-empty-str? (:rationale m)))
+            {:verdict :reject :reason :oac/invalid-non-goal :detail (str "non-goal " id " requires non-empty :rationale")}
+            bad-inv {:verdict :reject :reason :oac/dangling-reference :detail (str "non-goal " id " unknown governed invariant " bad-inv)}
+            :else nil))
+
+        migration-phase
+        (cond
+          (not (integer? (:order m)))
+          {:verdict :reject :reason :oac/invalid-migration-phase :detail (str "migration-phase " id " requires integer :order")}
+          (not (non-empty-str? (:title m)))
+          {:verdict :reject :reason :oac/invalid-migration-phase :detail (str "migration-phase " id " requires non-empty :title")}
+          (not (non-empty-str-vec? (:preconditions m)))
+          {:verdict :reject :reason :oac/invalid-migration-phase :detail (str "migration-phase " id " requires non-empty :preconditions vector")}
+          (not (non-empty-str-vec? (:deliverables m)))
+          {:verdict :reject :reason :oac/invalid-migration-phase :detail (str "migration-phase " id " requires non-empty :deliverables vector")}
+          (not (non-empty-str? (:exit-gate m)))
+          {:verdict :reject :reason :oac/invalid-migration-phase :detail (str "migration-phase " id " requires non-empty :exit-gate")}
+          :else nil)
+
         nil))))
 
 (defn load-and-validate-module [file-path seen]
@@ -514,8 +628,13 @@
           cases (mapv (fn [c]
                         (let [cm (clause-map (drop 2 c))]
                           (assoc cm :id (second c))))
-                      (:cases m))]
-      (assoc m :cases cases :cid (cid-of (encode-dag-cbor (form->ipld root)))))))
+                      (:cases m))
+          spec-cases (mapv (fn [c]
+                             (let [cm (clause-map (drop 2 c))]
+                               (assoc cm :id (second c))))
+                           (:spec-markdown-cases m))]
+      (assoc m :cases cases :spec-markdown-cases spec-cases
+             :cid (cid-of (encode-dag-cbor (form->ipld root)))))))
 
 (defn run-check []
   (let [manifest (parse-manifest (conf-path "manifest.kotoba"))]
@@ -558,6 +677,56 @@
       (report! (= (count neg-reasons) (count (set neg-reasons)))
                "conformance: every negative fixture tests a distinct rejection reason"
                {:count (count neg-reasons) :reasons (vec neg-reasons)}))
+
+    ;; Validate docs/ADR vocabulary + spec SSOT (if declared in manifest)
+    (when-let [docs-vocab (:docs-vocabulary manifest)]
+      (let [res (load-and-validate-module docs-vocab #{docs-vocab})]
+        (report! (= :accept (:verdict res))
+                 (str "docs vocabulary: " docs-vocab " passes L0 + L1")
+                 (select-keys res [:verdict :module :cid :bytes :decls :reason :detail]))))
+
+    (when-let [spec-ssot (:spec-ssot manifest)]
+      (let [res (load-and-validate-module spec-ssot #{spec-ssot})]
+        (report! (= :accept (:verdict res))
+                 (str "spec SSOT: " spec-ssot " passes L0 + L1")
+                 (select-keys res [:verdict :module :cid :bytes :decls :reason :detail]))))
+
+    ;; Validate spec-markdown conformance fixtures & fail-closed drift gate
+    (doseq [{:keys [id kind expected-reason file spec-file]} (:spec-markdown-cases manifest)]
+      (cond
+        (= kind :accept)
+        (let [fpath (conf-path file)
+              res (load-and-validate-module fpath #{fpath})]
+          (report! (= :accept (:verdict res))
+                   (str "spec-markdown case " id " (accept)")
+                   (select-keys res [:verdict :cid :bytes :reason :detail])))
+
+        (= kind :reject)
+        (let [fpath (conf-path file)
+              res (load-and-validate-module fpath #{fpath})]
+          (report! (and (= :reject (:verdict res)) (= expected-reason (:reason res)))
+                   (str "spec-markdown case " id " (reject " expected-reason ")")
+                   (select-keys res [:verdict :reason :detail])))
+
+        (= kind :drift-reject)
+        (let [sp (conf-path spec-file)
+              tp (conf-path file)
+              proc-res (shell/sh "bb" (or (:projector manifest) "scripts/project-ontology-docs.bb")
+                                 "check" "--spec" sp "--target" tp)
+              out (str/trim (str (:out proc-res) (:err proc-res)))
+              hit? (and (not (zero? (:exit proc-res)))
+                        (str/includes? out (pr-str expected-reason)))]
+          (report! hit?
+                   (str "spec-markdown case " id " (drift-reject " expected-reason ")")
+                   {:exit (:exit proc-res) :reason expected-reason :output (subs out 0 (min (count out) 240))}))))
+
+    ;; Live fail-closed zero-drift check for generated docs/lang/ontology-as-code.md
+    (when-let [projector (:projector manifest)]
+      (let [proc-res (shell/sh "bb" projector "check")
+            out (str/trim (str (:out proc-res) (:err proc-res)))]
+        (report! (zero? (:exit proc-res))
+                 "spec-markdown live drift gate: generated docs/lang/ontology-as-code.md matches SSOT byte-for-byte"
+                 {:exit (:exit proc-res) :output (subs out 0 (min (count out) 240))})))
 
     (println)
     (if (seq @failures)
