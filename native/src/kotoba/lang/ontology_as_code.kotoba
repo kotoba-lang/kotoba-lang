@@ -1,0 +1,260 @@
+;; Native Kotoba Ontology-as-Code (OaC) S-form validator (KOTOBA-985).
+;;
+;; Checked and executed by the pinned Amu selfhost compiler (native-typed CI).
+;; Pure values only: no host I/O, no ambient authority, no payload-v2 changes.
+;;
+;; Enforces:
+;;   L0: Pure Kotoba S-form lexical purity (lang/pure-form.edn)
+;;   L1: Closed OaC declaration head set, CID-kind separation, bounded claim
+;;       requirements (TCB, residual risk, forbidden absolute claims, evidence
+;;       locator completeness), cross-module class reference resolution, and
+;;       Action Data != Authority invariants.
+(ns kotoba.lang.ontology-as-code
+  (:export [pure-form-syntax-error declaration-head-allowed?
+            check-cid-slot check-evidence-locator check-claim
+            check-action check-relation-target]))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+
+(defn- at [m :document k :keyword] :document
+  (if (= :map (document-kind m))
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+
+(defn- text [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- bool-val [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- kind? [d :document k :keyword] :bool
+  (= k (document-kind d)))
+
+(defn- non-empty-string? [d :document] :bool
+  (and (kind? d :string) (> (string-byte-length (text d)) 0)))
+
+(defn- non-empty-string-vec? [v :document] :bool
+  (if (or (not (kind? v :vector)) (= 0 (document-count v)))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (if (non-empty-string? (nth-doc v i))
+            (recur (+ i 1))
+            false))))))
+
+(defn- valid-path-vec? [v :document] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (let [el (nth-doc v i)]
+            (if (or (kind? el :string) (kind? el :i64))
+              (recur (+ i 1))
+              false)))))))
+
+;; ── L0: Pure Kotoba S-form lexical purity scanner ───────────────────────────
+;; Refused outside strings and `;` comments (lang/pure-form.edn):
+;;   ' (39), ` (96), ~ (126), @ (64), ^ (94), \ (92),
+;;   and # (35) when NOT immediately followed by { (123).
+
+(defn- utf8-width [c :i64] :i64
+  (if (< c 128) 1 (if (< c 2048) 2 (if (< c 65536) 3 4))))
+
+(defn- refused-char? [c :i64] :bool
+  (or (= c 39) (= c 96) (= c 126) (= c 64) (= c 94) (= c 92)))
+
+(defn pure-form-syntax-error [src :string] :keyword
+  (let [n (string-byte-length src)]
+    (loop [i 0 in-str false esc false in-comment false]
+      (if (>= i n)
+        (if in-str :oac/non-pure-form-syntax :ok)
+        (let [c (string-code-point-at src i)
+              step (utf8-width c)
+              nxt (+ i step)]
+          (if in-comment
+            (recur nxt false false (not (= c 10)))
+            (if in-str
+              (if esc
+                (recur nxt true false false)
+                (if (= c 92)
+                  (recur nxt true true false)
+                  (if (= c 34)
+                    (recur nxt false false false)
+                    (recur nxt true false false))))
+              (if (= c 59)
+                (recur nxt false false true)
+                (if (= c 34)
+                  (recur nxt true false false)
+                  (if (refused-char? c)
+                    :oac/non-pure-form-syntax
+                    (if (= c 35)
+                      (if (and (< nxt n) (= 123 (string-code-point-at src nxt)))
+                        (recur (+ nxt 1) false false false)
+                        :oac/non-pure-form-syntax)
+                      (recur nxt false false false))))))))))))
+
+;; ── L1: Closed OaC declaration head vocabulary ──────────────────────────────
+
+(defn declaration-head-allowed? [head :string] :bool
+  (or (= head "ontology") (= head "datatype") (= head "interface")
+      (= head "class") (= head "property") (= head "relation")
+      (= head "qualification-state") (= head "forbidden-claim")
+      (= head "claim") (= head "evidence-locator") (= head "instance")
+      (= head "invariant") (= head "action") (= head "ruleset")
+      (= head "projection")))
+
+;; ── L1: Strict CID-kind separation ──────────────────────────────────────────
+
+(defn- valid-cidv1-text? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (or (< n 50) (not (= 98 (string-code-point-at s 0))))
+      false
+      (loop [i 1]
+        (if (>= i n)
+          true
+          (let [c (string-code-point-at s i)]
+            (if (or (and (>= c 97) (<= c 122)) (and (>= c 50) (<= c 55)))
+              (recur (+ i 1))
+              false)))))))
+
+(defn check-cid-slot [expected-kind :keyword cid-doc :document] :keyword
+  (if (not (kind? cid-doc :map))
+    :oac/cid-kind-conflation
+    (let [k (at cid-doc :cid-kind)
+          v (at cid-doc :cid)]
+      (if (not (document-equal? k (kw expected-kind)))
+        :oac/cid-kind-conflation
+        (if (and (kind? v :string) (valid-cidv1-text? (text v)))
+          :ok
+          :oac/cid-kind-conflation)))))
+
+;; ── L1: Evidence Locator completeness ───────────────────────────────────────
+
+(defn check-evidence-locator [loc :document] :keyword
+  (if (not (kind? loc :map))
+    :oac/invalid-evidence-locator
+    (let [cid-doc (at loc :cid)
+          p (at loc :path)]
+      (if (not (kind? cid-doc :map))
+        :oac/invalid-evidence-locator
+        (let [cid-status (check-cid-slot :cid/evidence cid-doc)]
+          (if (not (= cid-status :ok))
+            cid-status
+            (if (valid-path-vec? p)
+              :ok
+              :oac/invalid-evidence-locator)))))))
+
+;; ── L1: Bounded Claims & Forbidden Absolutes ────────────────────────────────
+
+(defn- contains-ci-forbidden? [s :string] :bool
+  (or (>= (string-index-of s "unhackable") 0)
+      (>= (string-index-of s "Unhackable") 0)
+      (>= (string-index-of s "unlimited physical storage") 0)
+      (>= (string-index-of s "infinite disk") 0)
+      (>= (string-index-of s "zero copies everywhere") 0)
+      (>= (string-index-of s "universal speed rank") 0)
+      (>= (string-index-of s "agi achieved") 0)
+      (>= (string-index-of s "cid grants authority") 0)))
+
+(defn- valid-qualification? [q :document] :bool
+  (or (document-equal? q (kw :default))
+      (document-equal? q (kw :ready-bounded))
+      (document-equal? q (kw :implemented-partial))
+      (document-equal? q (kw :direction-measured))
+      (document-equal? q (kw :direction))
+      (document-equal? q (kw :proposed))
+      (document-equal? q (kw :deprecated))
+      (document-equal? q (kw :blocked))))
+
+(defn- check-locators [xs :document] :keyword
+  (if (not (kind? xs :vector))
+    :ok
+    (let [n (document-count xs)]
+      (loop [i 0]
+        (if (>= i n)
+          :ok
+          (let [r (check-evidence-locator (nth-doc xs i))]
+            (if (= r :ok) (recur (+ i 1)) r)))))))
+
+(defn check-claim [claim :document] :keyword
+  (if (not (kind? claim :map))
+    :oac/invalid-module-header
+    (let [q (at claim :qualification)
+          stmt (at claim :statement)
+          tcb (at claim :tcb)
+          risk (at claim :residual-risk)
+          ev (at claim :evidence)
+          neg (at claim :negative-evidence)]
+      (if (not (valid-qualification? q))
+        :oac/dangling-reference
+        (if (and (kind? stmt :string) (contains-ci-forbidden? (text stmt)))
+          :oac/forbidden-absolute-claim
+          (if (not (non-empty-string-vec? tcb))
+            :oac/claim-missing-tcb
+            (if (not (non-empty-string-vec? risk))
+              :oac/claim-missing-residual-risk
+              (let [r1 (check-locators ev)]
+                (if (not (= r1 :ok))
+                  r1
+                  (let [r2 (check-locators neg)]
+                    (if (not (= r2 :ok))
+                      r2
+                      (if (and (document-equal? (at claim :kind) (kw :safety-claim))
+                               (or (not (kind? neg :vector)) (= 0 (document-count neg))))
+                        :oac/invalid-evidence-locator
+                        :ok))))))))))))
+
+;; ── L1: Kinetic ActionContract (Data != Authority) ──────────────────────────
+
+(defn- vec-has-kw? [v :document target :keyword] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (document-equal? (nth-doc v i) (kw target))
+            true
+            (recur (+ i 1))))))))
+
+(defn check-action [act :document] :keyword
+  (if (not (kind? act :map))
+    :oac/invalid-module-header
+    (let [eff (at act :effect-row)
+          caps (at act :capabilities)
+          modes (at act :modes)
+          auth (at act :authority-source)
+          receipt (at act :receipt-required)
+          effectful? (and (kind? eff :vector) (> (document-count eff) 0))
+          valid-auth? (or (document-equal? auth (kw :host-grant-intersection))
+                          (document-equal? auth (kw :pure-no-authority)))]
+      (if (not valid-auth?)
+        :oac/authority-mint-from-cid
+        (if (and effectful? (not (document-equal? auth (kw :host-grant-intersection))))
+          :oac/authority-mint-from-cid
+          (if (and effectful? (not (and (kind? receipt :bool) (bool-val receipt))))
+            :oac/authority-mint-from-cid
+            (if (and effectful? (or (not (kind? caps :vector)) (= 0 (document-count caps))))
+              :oac/action-missing-capability
+              (if (and (vec-has-kw? modes :validate-and-execute)
+                       (not (vec-has-kw? modes :validate-only)))
+                :oac/action-missing-capability
+                :ok))))))))
+
+;; ── L1: Relation target resolution ──────────────────────────────────────────
+
+(defn check-relation-target [declared-classes :document rel :document] :keyword
+  (let [dom (at rel :domain)
+        rng (at rel :range)]
+    (if (and (kind? declared-classes :map)
+             (document-contains declared-classes dom)
+             (document-contains declared-classes rng))
+      :ok
+      :oac/dangling-reference)))
