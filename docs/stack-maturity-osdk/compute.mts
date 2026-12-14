@@ -5,7 +5,7 @@
 //   node docs/stack-maturity-osdk/compute.mts
 //   node --test docs/stack-maturity-osdk/maturity.test.mts
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -119,6 +119,9 @@ export interface RepoConsistencyReport {
   readonly surfaceMatrixAsOfSynced: boolean;
   readonly surfaceStatusInvariantsChecked: readonly string[];
   readonly nativeStdlibSuitesRegistered: readonly string[];
+  readonly nativeToolingSuitesRegistered: readonly string[];
+  readonly toolingScriptsPresent: readonly string[];
+  readonly allToolingScriptsPresent: boolean;
   readonly oacLayerWeightSumBp: number;
   readonly oacSurfaceWeightSumBp: number;
   readonly oacStrictCompatBp: number;
@@ -741,6 +744,34 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
       );
     }
   }
+  const requiredNativeToolingSuites = [
+    "native/test/kotoba/lang/pkg_lock_verifier_test.kotoba",
+    "native/test/kotoba/lang/diag_lint_rules_test.kotoba",
+  ] as const;
+  for (const suite of requiredNativeToolingSuites) {
+    if (!registeredTests.includes(suite)) {
+      throw new StackMaturityValidationError(
+        "REPO_CONSISTENCY_MISMATCH",
+        `native/native.json missing registered native tooling suite ${suite}`,
+      );
+    }
+  }
+  const requiredToolingScripts = [
+    "tools/kotoba-pkg-registry.mts",
+    "tools/kotoba-fmt-lint.mts",
+  ] as const;
+  const toolingScriptsPresent: string[] = [];
+  for (const scriptRel of requiredToolingScripts) {
+    const absScriptPath = join(repoRoot, scriptRel);
+    if (!existsSync(absScriptPath)) {
+      throw new StackMaturityValidationError(
+        "REPO_CONSISTENCY_MISMATCH",
+        `Required Wave 3 tooling script missing on disk: ${scriptRel}`,
+      );
+    }
+    toolingScriptsPresent.push(scriptRel);
+  }
+  const allToolingScriptsPresent = toolingScriptsPresent.length === requiredToolingScripts.length;
 
   // 2. lang/aiueos-aosp-compat-ontology.kotoba consistency
   const oacLayerWeightSumBp = sumCapturedIntegers(oacText, /\(:layer-weight-bp\s+(\d+)\)/g);
@@ -826,6 +857,9 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     surfaceMatrixAsOfSynced,
     surfaceStatusInvariantsChecked: requiredInvariants,
     nativeStdlibSuitesRegistered: requiredNativeStdlibSuites,
+    nativeToolingSuitesRegistered: requiredNativeToolingSuites,
+    toolingScriptsPresent,
+    allToolingScriptsPresent,
     oacLayerWeightSumBp,
     oacSurfaceWeightSumBp,
     oacStrictCompatBp,
@@ -873,7 +907,7 @@ function formatSummary(report: StackMaturityReport): string {
   }
   lines.push("");
   lines.push(
-    `Repo Consistency: ok=${report.repoConsistency.ok} (profile=${report.repoConsistency.surfaceStatusProfileVersion}, surfaceAsOf=${report.repoConsistency.surfaceStatusAsOf}, matrixSynced=${report.repoConsistency.surfaceMatrixAsOfSynced}, nativeStdlibSuites=${report.repoConsistency.nativeStdlibSuitesRegistered.length}, oac=${report.repoConsistency.oacLayerWeightSumBp}/${report.repoConsistency.oacSurfaceWeightSumBp}bp, strict=${report.repoConsistency.oacStrictCompatBp}bp, qemu=${report.repoConsistency.oacFoundationQemuBp}bp, 7735hs=${report.repoConsistency.oacReferenceMachineConfirmedDate}, p5=${report.repoConsistency.oacReferenceMachinePhysicalP5Verified}, lspLink=${report.repoConsistency.maturityMdHasLspSetupLink}, x86Linux=${report.repoConsistency.maturityMdHasX86LinuxEvidence}, d6Pending=${report.repoConsistency.maturityMdD6HonestlyPending})`,
+    `Repo Consistency: ok=${report.repoConsistency.ok} (profile=${report.repoConsistency.surfaceStatusProfileVersion}, surfaceAsOf=${report.repoConsistency.surfaceStatusAsOf}, matrixSynced=${report.repoConsistency.surfaceMatrixAsOfSynced}, nativeStdlibSuites=${report.repoConsistency.nativeStdlibSuitesRegistered.length}, nativeToolingSuites=${report.repoConsistency.nativeToolingSuitesRegistered.length}, toolingScripts=${report.repoConsistency.toolingScriptsPresent.length}, oac=${report.repoConsistency.oacLayerWeightSumBp}/${report.repoConsistency.oacSurfaceWeightSumBp}bp, strict=${report.repoConsistency.oacStrictCompatBp}bp, qemu=${report.repoConsistency.oacFoundationQemuBp}bp, 7735hs=${report.repoConsistency.oacReferenceMachineConfirmedDate}, p5=${report.repoConsistency.oacReferenceMachinePhysicalP5Verified}, lspLink=${report.repoConsistency.maturityMdHasLspSetupLink}, x86Linux=${report.repoConsistency.maturityMdHasX86LinuxEvidence}, d6Pending=${report.repoConsistency.maturityMdD6HonestlyPending})`,
   );
   return lines.join("\n");
 }
