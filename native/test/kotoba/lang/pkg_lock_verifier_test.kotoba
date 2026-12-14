@@ -1,0 +1,101 @@
+;; Native Amu-selfhost conformance test suite for kotoba.lang.pkg-lock-verifier
+;; (KOTOBA-1045 / KOTOBA-989 / ADR-2608130100).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.pkg-lock-verifier-test
+  (:require [kotoba.lang.pkg-lock-verifier :as plv]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- hello-sha [] :string
+  "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+
+(defn- hello-cid [] :string
+  "bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq")
+
+(defn main [] :i64
+  (let [;; 1. Cryptographic SHA-256 & CIDv1 dag-cbor parity with Node TS verifier
+        sha-hello (plv/compute-module-sha256 "hello")
+        cid-hello (plv/compute-def-cid sha-hello)
+
+        ;; 2. Capability intersection (deny-by-default transitive narrowing)
+        parent-caps (document-edn-read "[:fs/read :clock/read]")
+        edge-caps (document-edn-read "[:fs/read :fs/write :ambient/all]")
+        narrowed (plv/intersect-capabilities parent-caps edge-caps)
+        ambient-pol (document-edn-read "{:ambient true :egress-enabled false :granted [:fs/read]}")
+        wildcard-pol (document-edn-read "{:ambient false :egress-enabled false :granted [:cap/wildcard]}")
+        safe-pol (document-edn-read "{:ambient false :egress-enabled false :granted [:fs/read]}")
+
+        ;; 3. Diamond conflict detection (clean convergence, package split-brain, module split-brain)
+        diamond-ok (plv/detect-diamond-conflict
+                     (document-edn-read
+                       "[{:package \"kotoba-lang/json\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module \"kotoba.json.core\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\"}
+                         {:package \"kotoba-lang/json\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module \"kotoba.json.core\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\"}]"))
+        diamond-pkg-conflict (plv/detect-diamond-conflict
+                               (document-edn-read
+                                 "[{:package \"kotoba-lang/json\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module \"kotoba.json.a\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\"}
+                                   {:package \"kotoba-lang/json\" :def-cid \"bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku\" :module \"kotoba.json.b\" :module-cid \"bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku\"}]"))
+        diamond-mod-conflict (plv/detect-diamond-conflict
+                               (document-edn-read
+                                 "[{:package \"kotoba-lang/json\" :def-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\" :module \"kotoba.json.core\" :module-cid \"bafyreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq\"}
+                                   {:package \"kotoba-lang/json-fork\" :def-cid \"bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku\" :module \"kotoba.json.core\" :module-cid \"bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku\"}]"))
+
+        ;; 4. Canonical 12-fixture conformance batch (3 allows, 9 fail-closed denies)
+        batch (plv/evaluate-lock-batch (plv/canonical-lock-fixtures))]
+    (+
+      ;; SHA-256 & CIDv1 exact vectors
+      (check (= sha-hello (hello-sha)))
+      (check (= cid-hello (hello-cid)))
+      (check (plv/valid-sha256-hex? sha-hello))
+      (check (not (plv/valid-sha256-hex? "short")))
+      (check (= :ok (plv/verify-module-defcid "hello" (hello-sha) (hello-cid))))
+      (check (= :pkg/module-bytes-tampered (plv/verify-module-defcid "hello!" (hello-sha) (hello-cid))))
+      (check (= :pkg/invalid-defcid (plv/verify-module-defcid "hello" (hello-sha) "QmBadV0")))
+
+      ;; Mutable vs pinned refs
+      (check (plv/mutable-ref? "main"))
+      (check (plv/mutable-ref? "latest"))
+      (check (plv/mutable-ref? "refs/heads/release"))
+      (check (not (plv/pinned-ref? "main")))
+      (check (plv/pinned-ref? "refs/tags/v1.4.2"))
+      (check (plv/pinned-ref? "0123456789abcdef0123456789abcdef01234567"))
+
+      ;; Semver, anti-downgrade & Amu min toolchain version
+      (check (= 1 (plv/semver-compare 1 4 2 1 4 0)))
+      (check (= 0 (plv/semver-compare 1 4 2 1 4 2)))
+      (check (= -1 (plv/semver-compare 1 3 9 1 4 0)))
+      (check (= :ok (plv/check-anti-downgrade 1 4 2 3 1 4 0 2)))
+      (check (= :pkg/version-downgrade-refused (plv/check-anti-downgrade 1 3 9 4 1 4 0 2)))
+      (check (= :pkg/epoch-downgrade-refused (plv/check-anti-downgrade 1 4 2 1 1 4 2 3)))
+      (check (= :pkg/invalid-version-or-epoch (plv/check-anti-downgrade 1 4 2 0 1 4 0 1)))
+      (check (= :ok (plv/check-amu-min-version 0 5 0 0 4 0)))
+      (check (= :pkg/amu-toolchain-incompatible (plv/check-amu-min-version 0 3 9 0 4 0)))
+
+      ;; Capability subset & transitive intersection (ADR-2608130100)
+      (check (= 1 (document-count narrowed)))
+      (check (document-equal? (kw :fs/read) (option-value-of [:option :document] (document-vector-at narrowed 0) (document-null))))
+      (check (= :cap/ambient-authority-denied (plv/check-capability-subset ambient-pol (document-edn-read "[]"))))
+      (check (= :cap/ambient-authority-denied (plv/check-capability-subset (document-null) (document-edn-read "[]"))))
+      (check (= :cap/wildcard-or-ambient-forbidden (plv/check-capability-subset wildcard-pol (document-edn-read "[]"))))
+      (check (= :cap/wildcard-or-ambient-forbidden (plv/check-capability-subset safe-pol (document-edn-read "[:ambient/fs]"))))
+      (check (= :cap/egress-disabled-by-default (plv/check-capability-subset safe-pol (document-edn-read "[:net/http]"))))
+      (check (= :cap/capability-escalation-denied (plv/check-capability-subset safe-pol (document-edn-read "[:fs/write]"))))
+      (check (= :ok (plv/check-capability-subset safe-pol (document-edn-read "[:fs/read]"))))
+
+      ;; Diamond-dependency DefCID conflict detection
+      (check (= :ok diamond-ok))
+      (check (= :pkg/diamond-defcid-conflict diamond-pkg-conflict))
+      (check (= :pkg/module-defcid-conflict diamond-mod-conflict))
+
+      ;; Canonical 12-fixture conformance batch
+      (check (= 12 (i64-of (at batch :total))))
+      (check (= 3 (i64-of (at batch :allowed))))
+      (check (= 9 (i64-of (at batch :denied))))
+      (check (= 12 (i64-of (at batch :matched))))
+      (check (bool-of (at batch :all-matched))))))
