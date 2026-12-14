@@ -1,0 +1,1521 @@
+;; Target-Neutral Amu Native (a) Kotobase Snapshot v2 Bridge Provider
+;; (KOTOBA-984, ADR-0050 §4 #1, ADR-2609060000, ADR-2610101200).
+;;
+;; Checked and compiled by the pinned Amu selfhost compiler (native-typed CI).
+;; Target-neutral (x86_64 / aarch64 native ABI, wasmRequired: false):
+;;   - Pure canonical DAG-CBOR (0x71) + raw (0x55) + CIDv1 (sha2-256) codec
+;;   - Fail-closed CIDv0 rejection (:car/cidv0-rejected) & SHA-256 block verification
+;;   - Exact 64-bit signed I64 lexicographic key encoding & bit-exact 8-byte F64
+;;   - Content-defined Prolly Tree (leaf boundary on key, internal boundary on child CID)
+;;   - Half-open [lo, hi) range scans & :opaque-unordered fail-closed refusal
+;;   - Versioned ADL signalling validator (adlVersion == 1)
+;;   - CARv2 (0x0401 MultihashIndexSorted, dataOffset = 51) packer, binary-search
+;;     index validator, and SHA-256 verified block reader
+;;   - kotobase.logical-commit/v1 & v2 causal epoch, additive schema-evolution-chain,
+;;     and optional additive view-root validator (ADR-2610101200)
+;;   - yataverse.kotobase.bridge/v1 length-prefixed framed DAG-CBOR wire codec & dispatcher
+(ns kotoba.lang.snapshot-v2-bridge
+  (:export [bytes->hex hex->bytes utf8-bytes compare-lex-utf8
+            make-cidv1-dag-cbor make-cidv1-raw validate-cidv1 verify-block
+            encode-i64-key decode-i64-key check-f64-raw8 encode-exact-f64-cbor
+            cbor-encode-doc cbor-decode-doc
+            prolly-boundary? build-prolly-tree-i64 build-prolly-tree-cbor-entries
+            prolly-point-lookup prolly-range-scan-i64 check-range-guard in-half-open-range?
+            csr-traverse-2hop validate-adl-manifest
+            pack-carv2 validate-carv2-header carv2-index-lookup carv2-get-verified-block
+            validate-logical-commit
+            bridge-descriptor encode-bridge-frame decode-bridge-frame
+            dispatch-bridge-request dispatch-bridge-frame dispatch-bridge-frame-hex])
+  (:require [multiformats.cid :as cid]
+            [multiformats.sha256 :as sha]))
+
+;; ── Document & Byte Helpers ─────────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- ds [s :string] :document (document-string s))
+(defn- di [n :i64] :document (document-i64 n))
+(defn- db [b :bool] :document (document-bool b))
+
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- get-k [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- get-s [m :document k :string] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (ds k)) (document-null))
+    (document-null)))
+
+(defn- get-ks [m :document k :keyword s :string] :document
+  (let [v (get-s m s)]
+    (if (not (kind? v :null)) v (get-k m k))))
+
+(defn- nth-doc [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- text-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- hex-digit [n :i64] :string
+  (case n 0 "0" 1 "1" 2 "2" 3 "3" 4 "4" 5 "5" 6 "6" 7 "7"
+          8 "8" 9 "9" 10 "a" 11 "b" 12 "c" 13 "d" 14 "e" "f"))
+
+(defn- hex-nibble [c :i64] :i64
+  (cond (and (>= c 48) (<= c 57)) (- c 48)
+        (and (>= c 97) (<= c 102)) (- c 87)
+        (and (>= c 65) (<= c 70)) (- c 55)
+        :else -1))
+
+(defn- hex-ascii [n :i64] :i64
+  (if (< n 10) (+ 48 n) (+ 87 n)))
+
+(defn bytes->hex [bs :vector-i64] :string
+  (let [n (vector-count bs)]
+    (if (= n 0)
+      ""
+      (let [out (loop [i 0 v (vector-alloc (* 2 n))]
+                  (if (= i n)
+                    v
+                    (let [b (vector-at bs i)
+                          hi (hex-ascii (bit-and (u64-shift-right b 4) 15))
+                          lo (hex-ascii (bit-and b 15))]
+                      (recur (+ i 1)
+                             (vector-assoc! (vector-assoc! v (* 2 i) hi) (+ (* 2 i) 1) lo)))))]
+        (string-from-utf8 (bytes-from-vector-i64 out))))))
+
+(defn hex->bytes [hex :string] :vector-i64
+  (cid/hex->bytes hex))
+
+(defn utf8-bytes [s :string] :vector-i64
+  (vector-i64-from-bytes (string-to-utf8 s)))
+
+(defn- vec-append [a :vector-i64 b :vector-i64] :vector-i64
+  (let [n (vector-count b)]
+    (loop [i 0 acc a]
+      (if (>= i n) acc (recur (+ i 1) (vector-conj acc (vector-at b i)))))))
+
+(defn- vec-slice [v :vector-i64 start :i64 len :i64] :vector-i64
+  (if (or (< start 0) (< len 0) (> (+ start len) (vector-count v)))
+    (vector-i64)
+    (loop [i 0 out (vector-alloc len)]
+      (if (>= i len)
+        out
+        (recur (+ i 1) (vector-assoc! out i (vector-at v (+ start i))))))))
+
+(defn- compare-bytes [a :vector-i64 b :vector-i64] :i64
+  (let [na (vector-count a) nb (vector-count b)
+        m (if (< na nb) na nb)]
+    (loop [i 0]
+      (if (>= i m)
+        (cond (< na nb) -1 (> na nb) 1 :else 0)
+        (let [va (vector-at a i) vb (vector-at b i)]
+          (cond (< va vb) -1 (> va vb) 1 :else (recur (+ i 1))))))))
+
+(defn- constant-time-eq? [a :vector-i64 b :vector-i64] :bool
+  (let [na (vector-count a)]
+    (if (not= na (vector-count b))
+      false
+      (loop [i 0 diff 0]
+        (if (>= i na)
+          (= diff 0)
+          (recur (+ i 1) (bit-or diff (bit-xor (vector-at a i) (vector-at b i)))))))))
+
+(defn compare-lex-utf8 [a :string b :string] :i64
+  (if (string=? a b)
+    0
+    (compare-bytes (utf8-bytes a) (utf8-bytes b))))
+
+(defn- push-u32-le [out :vector-i64 v :i64] :vector-i64
+  (-> out
+      (vector-conj (bit-and v 255))
+      (vector-conj (bit-and (u64-shift-right v 8) 255))
+      (vector-conj (bit-and (u64-shift-right v 16) 255))
+      (vector-conj (bit-and (u64-shift-right v 24) 255))))
+
+(defn- push-u64-le [out :vector-i64 v :i64] :vector-i64
+  (loop [i 0 acc out]
+    (if (= i 8)
+      acc
+      (recur (+ i 1) (vector-conj acc (bit-and (u64-shift-right v (* i 8)) 255))))))
+
+(defn- read-u32-le [buf :vector-i64 off :i64] :i64
+  (bit-or
+    (bit-or (vector-at buf off) (i64-shift-left (vector-at buf (+ off 1)) 8))
+    (bit-or (i64-shift-left (vector-at buf (+ off 2)) 16)
+            (i64-shift-left (vector-at buf (+ off 3)) 24))))
+
+(defn- read-u64-le [buf :vector-i64 off :i64] :i64
+  (loop [i 0 acc 0]
+    (if (= i 8)
+      acc
+      (recur (+ i 1) (bit-or acc (i64-shift-left (vector-at buf (+ off i)) (* i 8)))))))
+
+(defn- push-be [out :vector-i64 n :i64 width :i64] :vector-i64
+  (loop [i (- width 1) acc out]
+    (if (< i 0)
+      acc
+      (recur (- i 1) (vector-conj acc (bit-and (u64-shift-right n (* i 8)) 255))))))
+
+(defn- read-be [buf :vector-i64 off :i64 width :i64] :i64
+  (loop [i 0 acc 0]
+    (if (= i width)
+      acc
+      (recur (+ i 1) (bit-or (i64-shift-left acc 8) (vector-at buf (+ off i)))))))
+
+;; ── CIDv1 (sha2-256, 0x71 / 0x55) & Fail-Closed Block Verification ──────────
+
+(defn make-cidv1-dag-cbor [raw :vector-i64] :string
+  (cid/cidv1 113 (sha/digest-hex raw)))
+
+(defn make-cidv1-raw [raw :vector-i64] :string
+  (cid/cidv1 85 (sha/digest-hex raw)))
+
+(defn validate-cidv1 [cid-str :string] :keyword
+  (let [n (string-byte-length cid-str)]
+    (cond (= n 0) :cid/empty
+          (and (= n 46) (= 0 (string-index-of cid-str "Qm"))) :car/cidv0-rejected
+          (not= 0 (string-index-of cid-str "b")) :cid/unsupported-multibase
+          :else
+          (let [parts (cid/cid->parts cid-str)
+                err (record-get [:ref :multiformats.cid/parts] parts :error)
+                ver (record-get [:ref :multiformats.cid/parts] parts :version)
+                codec (record-get [:ref :multiformats.cid/parts] parts :codec)
+                hc (record-get [:ref :multiformats.cid/parts] parts :hash-code)
+                dsz (record-get [:ref :multiformats.cid/parts] parts :digest-size)]
+            (cond (not= err :none) :cid/invalid
+                  (not= ver 1) :cid/unsupported-version
+                  (not= hc 18) :unsupported-multihash
+                  (not= dsz 32) :cid/invalid-digest-size
+                  (and (not= codec 113) (not= codec 85)) :cid/unsupported-codec
+                  :else :ok)))))
+
+(defn- parse-cid-at [buf :vector-i64 offset :i64] :document
+  (let [n (vector-count buf)]
+    (if (>= offset n)
+      (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+      (if (= (vector-at buf offset) 18)
+        (document-map (kw :ok) (db false) (kw :code) (kw :car/cidv0-rejected))
+        (let [vr (cid/varint-decode buf offset)
+              ve (record-get [:ref :multiformats.cid/varint] vr :error)
+              ver (record-get [:ref :multiformats.cid/varint] vr :value)
+              p1 (record-get [:ref :multiformats.cid/varint] vr :next)]
+          (cond (not= ve :none) (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+                (not= ver 1) (document-map (kw :ok) (db false) (kw :code) (kw :car/cid-version))
+                :else
+                (let [cr (cid/varint-decode buf p1)
+                      ce (record-get [:ref :multiformats.cid/varint] cr :error)
+                      codec (record-get [:ref :multiformats.cid/varint] cr :value)
+                      p2 (record-get [:ref :multiformats.cid/varint] cr :next)
+                      hr (if (= ce :none) (cid/varint-decode buf p2) cr)
+                      he (record-get [:ref :multiformats.cid/varint] hr :error)
+                      hc (record-get [:ref :multiformats.cid/varint] hr :value)
+                      p3 (record-get [:ref :multiformats.cid/varint] hr :next)
+                      lr (if (= he :none) (cid/varint-decode buf p3) hr)
+                      le (record-get [:ref :multiformats.cid/varint] lr :error)
+                      dlen (record-get [:ref :multiformats.cid/varint] lr :value)
+                      p4 (record-get [:ref :multiformats.cid/varint] lr :next)
+                      end (+ p4 dlen)]
+                  (cond (or (not= ce :none) (not= he :none) (not= le :none) (> end n))
+                        (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+                        (not= hc 18)
+                        (document-map (kw :ok) (db false) (kw :code) (kw :unsupported-multihash))
+                        :else
+                        (let [raw-cid (vec-slice buf offset (- end offset))
+                              cid-str (string-concat "b" (cid/base32 raw-cid))]
+                          (document-map (kw :ok) (db true)
+                                        (kw :cid) (ds cid-str)
+                                        (kw :codec) (di codec)
+                                        (kw :hash-code) (di hc)
+                                        (kw :next) (di end)))))))))))
+
+(defn verify-block [cid-str :string payload :vector-i64] :keyword
+  (let [v (validate-cidv1 cid-str)]
+    (if (not= v :ok)
+      v
+      (let [parts (cid/cid->parts cid-str)
+            expected (record-get [:ref :multiformats.cid/parts] parts :digest)
+            actual (cid/hex->bytes (sha/digest-hex payload))]
+        (if (constant-time-eq? expected actual)
+          :ok
+          :block/cid-mismatch)))))
+
+;; ── Exact I64 Lexicographic Key & Bit-Exact 8-Byte F64 ──────────────────────
+
+;; Encodes signed 64-bit integer v in -(2^63)..(2^63-1) to "I<16 lowercase hex>"
+;; using XOR 2^63 on the sign bit so UTF-8 lexicographic order equals signed numeric order.
+(defn encode-i64-key [v :i64] :string
+  (let [top (bit-xor (bit-and (u64-shift-right v 60) 15) 8)]
+    (loop [i 1 out (string-concat "I" (hex-digit top))]
+      (if (= i 16)
+        out
+        (let [nib (bit-and (u64-shift-right v (* (- 15 i) 4)) 15)]
+          (recur (+ i 1) (string-concat out (hex-digit nib))))))))
+
+(defn decode-i64-key [k :string] :document
+  (if (or (not= (string-byte-length k) 17) (not= (string-code-point-at k 0) 73))
+    (document-map (kw :ok) (db false) (kw :code) (kw :key/invalid-i64))
+    (let [n0 (hex-nibble (string-code-point-at k 1))]
+      (if (< n0 0)
+        (document-map (kw :ok) (db false) (kw :code) (kw :key/invalid-i64))
+        (loop [i 2 acc (bit-xor n0 8)]
+          (if (= i 17)
+            (document-map (kw :ok) (db true) (kw :value) (di acc))
+            (let [nib (hex-nibble (string-code-point-at k i))]
+              (if (< nib 0)
+                (document-map (kw :ok) (db false) (kw :code) (kw :key/invalid-i64))
+                (recur (+ i 1) (bit-or (i64-shift-left acc 4) nib))))))))))
+
+(defn check-f64-raw8 [raw8 :vector-i64] :keyword
+  (if (not= (vector-count raw8) 8)
+    :ipld/invalid-f64-length
+    (let [valid-bytes (loop [i 0]
+                        (if (= i 8)
+                          true
+                          (let [b (vector-at raw8 i)]
+                            (if (and (>= b 0) (<= b 255)) (recur (+ i 1)) false))))]
+      (if (not valid-bytes)
+        :ipld/invalid-f64-length
+        (let [b0 (vector-at raw8 0)
+              b1 (vector-at raw8 1)
+              exp (bit-or (i64-shift-left (bit-and b0 127) 4)
+                          (bit-and (u64-shift-right b1 4) 15))]
+          (if (= exp 2047)
+            :ipld/non-finite-f64
+            :ok))))))
+
+(defn encode-exact-f64-cbor [raw8 :vector-i64] :vector-i64
+  (if (not= (check-f64-raw8 raw8) :ok)
+    (vector-i64)
+    ;; Canonical DAG-CBOR map {"f64": bytes(8)} -> 0xa1 0x63 'f' '6' '4' 0x48 <8 bytes>
+    (vec-append [161 99 102 54 52 72] raw8)))
+
+;; ── Canonical DAG-CBOR Encoder & Decoder ────────────────────────────────────
+
+(defn- cbor-head [out :vector-i64 major :i64 n :i64] :vector-i64
+  (let [m (* major 32)]
+    (cond (< n 24) (vector-conj out (+ m n))
+          (< n 256) (push-be (vector-conj out (+ m 24)) n 1)
+          (< n 65536) (push-be (vector-conj out (+ m 25)) n 2)
+          (< n 4294967296) (push-be (vector-conj out (+ m 26)) n 4)
+          :else (push-be (vector-conj out (+ m 27)) n 8))))
+
+(defn- cbor-encode-i64 [out :vector-i64 v :i64] :vector-i64
+  (if (>= v 0)
+    (cbor-head out 0 v)
+    (cbor-head out 1 (- -1 v))))
+
+(defn- cbor-encode-bytes [out :vector-i64 bs :vector-i64] :vector-i64
+  (vec-append (cbor-head out 2 (vector-count bs)) bs))
+
+(defn- cbor-encode-text [out :vector-i64 s :string] :vector-i64
+  (let [bs (utf8-bytes s)]
+    (vec-append (cbor-head out 3 (vector-count bs)) bs)))
+
+(defn- cbor-encode-cid-link [out :vector-i64 cid-str :string] :vector-i64
+  (let [raw (cid/cid->bytes cid-str)
+        payload (vec-append [0] raw)]
+    (vec-append (cbor-head (vector-conj (vector-conj out 216) 42) 2 (vector-count payload))
+                payload)))
+
+(defn- key-str-of [d :document] :string
+  (if (kind? d :string)
+    (text-of d)
+    (if (kind? d :keyword)
+      (let [t (document-edn-print d)]
+        (string-substring t 1 (string-byte-length t)))
+      "")))
+
+;; RFC 8949 / DAG-CBOR canonical map key order: shorter UTF-8 byte length first,
+;; then unsigned UTF-8 byte lexicographic order.
+(defn- cbor-key-cmp [a :string b :string] :i64
+  (let [ba (utf8-bytes a) bb (utf8-bytes b)
+        na (vector-count ba) nb (vector-count bb)]
+    (cond (< na nb) -1
+          (> na nb) 1
+          :else (compare-bytes ba bb))))
+
+(defn- insert-idx [p :vector-i64 at :i64 x :i64] :vector-i64
+  (let [n (vector-count p)]
+    (loop [i 0 out (vector-i64)]
+      (cond (= i n) (if (= at i) (vector-conj out x) out)
+            (= i at) (recur (+ i 1) (vector-conj (vector-conj out x) (vector-at p i)))
+            :else (recur (+ i 1) (vector-conj out (vector-at p i)))))))
+
+(defn- sorted-map-indices [m :document] :vector-i64
+  (let [n (document-count m)]
+    (loop [i 0 p (vector-i64)]
+      (if (= i n)
+        p
+        (let [ki (key-str-of (nth-doc (entry-at m i) 0))
+              slot (loop [j 0]
+                     (if (= j (vector-count p))
+                       j
+                       (let [kj (key-str-of (nth-doc (entry-at m (vector-at p j)) 0))]
+                         (if (< (cbor-key-cmp ki kj) 0) j (recur (+ j 1))))))]
+          (recur (+ i 1) (insert-idx p slot i)))))))
+
+(defn- cbor-encode-into [out :vector-i64 d :document] :vector-i64
+  (cond (kind? d :null) (vector-conj out 246)
+        (kind? d :bool) (vector-conj out (if (bool-of d) 245 244))
+        (kind? d :i64) (cbor-encode-i64 out (i64-of d))
+        (kind? d :string) (cbor-encode-text out (text-of d))
+        (kind? d :keyword) (cbor-encode-text out (document-edn-print d))
+        (kind? d :vector)
+        (let [n (document-count d)]
+          (loop [i 0 acc (cbor-head out 4 n)]
+            (if (= i n) acc (recur (+ i 1) (cbor-encode-into acc (nth-doc d i))))))
+        (kind? d :map)
+        (let [ct (get-k d :__cbor_type)]
+          (cond (document-equal? ct (kw :bytes))
+                (cbor-encode-bytes out (hex->bytes (text-of (get-k d :hex))))
+                (document-equal? ct (kw :cid))
+                (cbor-encode-cid-link out (text-of (get-k d :cid)))
+                (document-equal? ct (kw :f64))
+                (vec-append out (encode-exact-f64-cbor (hex->bytes (text-of (get-k d :hex)))))
+                :else
+                (let [order (sorted-map-indices d)
+                      n (vector-count order)]
+                  (loop [i 0 acc (cbor-head out 5 n)]
+                    (if (= i n)
+                      acc
+                      (let [e (entry-at d (vector-at order i))
+                            k (key-str-of (nth-doc e 0))
+                            v (nth-doc e 1)]
+                        (recur (+ i 1) (cbor-encode-into (cbor-encode-text acc k) v))))))))
+        :else out))
+
+(defn cbor-encode-doc [d :document] :vector-i64
+  (cbor-encode-into (vector-i64) d))
+
+(defn- read-cbor-arg [buf :vector-i64 pos :i64 ai :i64] :document
+  (let [n (vector-count buf)]
+    (cond (< ai 24) (document-map (kw :ok) (db true) (kw :val) (di ai) (kw :next) (di pos))
+          (= ai 24)
+          (if (> (+ pos 1) n)
+            (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+            (let [v (vector-at buf pos)]
+              (if (< v 24)
+                (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-canonical-int))
+                (document-map (kw :ok) (db true) (kw :val) (di v) (kw :next) (di (+ pos 1))))))
+          (= ai 25)
+          (if (> (+ pos 2) n)
+            (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+            (let [v (read-be buf pos 2)]
+              (if (< v 256)
+                (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-canonical-int))
+                (document-map (kw :ok) (db true) (kw :val) (di v) (kw :next) (di (+ pos 2))))))
+          (= ai 26)
+          (if (> (+ pos 4) n)
+            (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+            (let [v (read-be buf pos 4)]
+              (if (< v 65536)
+                (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-canonical-int))
+                (document-map (kw :ok) (db true) (kw :val) (di v) (kw :next) (di (+ pos 4))))))
+          (= ai 27)
+          (if (> (+ pos 8) n)
+            (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+            (let [v (read-be buf pos 8)]
+              (if (and (>= v 0) (< v 4294967296))
+                (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-canonical-int))
+                (document-map (kw :ok) (db true) (kw :val) (di v) (kw :next) (di (+ pos 8))))))
+          :else (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-canonical-ai)))))
+
+(defn- cbor-decode-at [buf :vector-i64 pos :i64] :document
+  (let [n (vector-count buf)]
+    (if (>= pos n)
+      (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+      (let [ib (vector-at buf pos)
+            p1 (+ pos 1)
+            major (u64-shift-right ib 5)
+            ai (bit-and ib 31)]
+        (cond
+          (= major 0)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              ar
+              (document-map (kw :ok) (db true) (kw :value) (get-k ar :val) (kw :next) (get-k ar :next))))
+
+          (= major 1)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              ar
+              (document-map (kw :ok) (db true) (kw :value) (di (- -1 (i64-of (get-k ar :val)))) (kw :next) (get-k ar :next))))
+
+          (= major 2)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              ar
+              (let [len (i64-of (get-k ar :val))
+                    start (i64-of (get-k ar :next))
+                    end (+ start len)]
+                (if (or (< len 0) (> end n))
+                  (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+                  (document-map (kw :ok) (db true)
+                                (kw :value) (document-map (kw :__cbor_type) (kw :bytes)
+                                                          (kw :hex) (ds (bytes->hex (vec-slice buf start len))))
+                                (kw :next) (di end))))))
+
+          (= major 3)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              ar
+              (let [len (i64-of (get-k ar :val))
+                    start (i64-of (get-k ar :next))
+                    end (+ start len)]
+                (if (or (< len 0) (> end n))
+                  (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+                  (let [s (string-from-utf8 (bytes-from-vector-i64 (vec-slice buf start len)))]
+                    (document-map (kw :ok) (db true) (kw :value) (ds s) (kw :next) (di end)))))))
+
+          (= major 4)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              ar
+              (let [cnt (i64-of (get-k ar :val))
+                    start (i64-of (get-k ar :next))]
+                (loop [i 0 cur start acc (document-vector)]
+                  (if (= i cnt)
+                    (document-map (kw :ok) (db true) (kw :value) acc (kw :next) (di cur))
+                    (let [ir (cbor-decode-at buf cur)]
+                      (if (not (bool-of (get-k ir :ok)))
+                        ir
+                        (recur (+ i 1) (i64-of (get-k ir :next))
+                               (document-vector-conj acc (get-k ir :value))))))))))
+
+          (= major 5)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              ar
+              (let [cnt (i64-of (get-k ar :val))
+                    start (i64-of (get-k ar :next))]
+                (loop [i 0 cur start acc (document-map) has-prev false prev-k ""]
+                  (if (= i cnt)
+                    (if (and (= cnt 1) (document-contains acc (ds "f64")))
+                      (let [fv (get-s acc "f64")]
+                        (if (and (kind? fv :map) (document-equal? (get-k fv :__cbor_type) (kw :bytes)))
+                          (let [raw8 (hex->bytes (text-of (get-k fv :hex)))
+                                fchk (check-f64-raw8 raw8)]
+                            (if (= fchk :ok)
+                              (document-map (kw :ok) (db true)
+                                            (kw :value) (document-map (kw :__cbor_type) (kw :f64) (kw :hex) (get-k fv :hex))
+                                            (kw :next) (di cur))
+                              (document-map (kw :ok) (db false) (kw :code) (kw fchk))))
+                          (document-map (kw :ok) (db true) (kw :value) acc (kw :next) (di cur))))
+                      (document-map (kw :ok) (db true) (kw :value) acc (kw :next) (di cur)))
+                    (let [kr (cbor-decode-at buf cur)]
+                      (if (not (bool-of (get-k kr :ok)))
+                        kr
+                        (let [kd (get-k kr :value)]
+                          (if (not (kind? kd :string))
+                            (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-string-key))
+                            (let [ks (text-of kd)]
+                              (if (and has-prev (<= (cbor-key-cmp ks prev-k) 0))
+                                (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-canonical-key-order))
+                                (let [vr (cbor-decode-at buf (i64-of (get-k kr :next)))]
+                                  (if (not (bool-of (get-k vr :ok)))
+                                    vr
+                                    (recur (+ i 1) (i64-of (get-k vr :next))
+                                           (document-assoc acc kd (get-k vr :value))
+                                           true ks))))))))))))))
+
+          (= major 6)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              ar
+              (let [tag (i64-of (get-k ar :val))]
+                (if (not= tag 42)
+                  (document-map (kw :ok) (db false) (kw :code) (kw :cbor/unsupported-tag))
+                  (let [br (cbor-decode-at buf (i64-of (get-k ar :next)))]
+                    (if (not (bool-of (get-k br :ok)))
+                      br
+                      (let [bv (get-k br :value)]
+                        (if (not (and (kind? bv :map) (document-equal? (get-k bv :__cbor_type) (kw :bytes))))
+                          (document-map (kw :ok) (db false) (kw :code) (kw :cbor/invalid-tag42))
+                          (let [raw (hex->bytes (text-of (get-k bv :hex)))]
+                            (if (or (< (vector-count raw) 2) (not= (vector-at raw 0) 0))
+                              (document-map (kw :ok) (db false) (kw :code) (kw :cbor/invalid-tag42))
+                              (let [pr (parse-cid-at raw 1)]
+                                (if (not (bool-of (get-k pr :ok)))
+                                  pr
+                                  (if (not= (i64-of (get-k pr :next)) (vector-count raw))
+                                    (document-map (kw :ok) (db false) (kw :code) (kw :cbor/invalid-tag42))
+                                    (document-map (kw :ok) (db true)
+                                                  (kw :value) (document-map (kw :__cbor_type) (kw :cid) (kw :cid) (get-k pr :cid))
+                                                  (kw :next) (get-k br :next)))))))))))))))
+
+          (= major 7)
+          (cond (= ai 20) (document-map (kw :ok) (db true) (kw :value) (db false) (kw :next) (di p1))
+                (= ai 21) (document-map (kw :ok) (db true) (kw :value) (db true) (kw :next) (di p1))
+                (= ai 22) (document-map (kw :ok) (db true) (kw :value) (document-null) (kw :next) (di p1))
+                (= ai 27)
+                (if (> (+ p1 8) n)
+                  (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+                  (let [raw8 (vec-slice buf p1 8)
+                        fchk (check-f64-raw8 raw8)]
+                    (if (= fchk :ok)
+                      (document-map (kw :ok) (db true)
+                                    (kw :value) (document-map (kw :__cbor_type) (kw :f64) (kw :hex) (ds (bytes->hex raw8)))
+                                    (kw :next) (di (+ p1 8)))
+                      (document-map (kw :ok) (db false) (kw :code) (kw :cbor/non-finite-float)))))
+                :else (document-map (kw :ok) (db false) (kw :code) (kw :cbor/unsupported-simple)))
+
+          :else (document-map (kw :ok) (db false) (kw :code) (kw :cbor/invalid-major)))))))
+
+(defn cbor-decode-doc [buf :vector-i64] :document
+  (let [r (cbor-decode-at buf 0)]
+    (if (not (bool-of (get-k r :ok)))
+      r
+      (if (not= (i64-of (get-k r :next)) (vector-count buf))
+        (document-map (kw :ok) (db false) (kw :code) (kw :cbor/trailing-bytes))
+        (document-map (kw :ok) (db true) (kw :value) (get-k r :value))))))
+
+;; ── Prolly Tree (Content-Defined Chunking) & Range Guard ────────────────────
+
+(defn prolly-boundary? [item-key :string target-chunk :i64] :bool
+  (arena-scope
+    (let [mask (if (> (- target-chunk 1) 1) (- target-chunk 1) 1)
+          h (sha/digest-hex (utf8-bytes item-key))
+          n0 (hex-nibble (string-code-point-at h 60))
+          n1 (hex-nibble (string-code-point-at h 61))
+          n2 (hex-nibble (string-code-point-at h 62))
+          n3 (hex-nibble (string-code-point-at h 63))
+          tail (bit-or (i64-shift-left n0 12)
+                       (bit-or (i64-shift-left n1 8)
+                               (bit-or (i64-shift-left n2 4) n3)))]
+      (= 0 (bit-and tail mask)))))
+
+(defn check-range-guard [comparator :keyword lo :string hi :string] :keyword
+  (cond (= comparator :opaque-unordered) :kotobase.storage/opaque-unordered-range-refused
+        (not= comparator :lexicographic-utf8) :kotobase.storage/unknown-ordered-map-declaration
+        (and (> (string-byte-length lo) 0) (> (string-byte-length hi) 0)
+             (>= (compare-lex-utf8 lo hi) 0)) :kotobase.storage/empty-ordered-map-range
+        :else :ok))
+
+(defn in-half-open-range? [k :string lo :string hi :string] :bool
+  (and (or (= (string-byte-length lo) 0) (>= (compare-lex-utf8 k lo) 0))
+       (or (= (string-byte-length hi) 0) (< (compare-lex-utf8 k hi) 0))))
+
+;; ── Direct CBOR-byte Prolly Tree Builder & Reader (Unbounded Chunk Size) ────
+;; Bypasses the 32-element :document vector cap at pinned Amu 82e89490 by
+;; streaming CBOR node payloads directly in :vector-i64 byte buffers.
+
+;; Skip one canonical CBOR item in buf starting at pos; returns next offset or -1 on error.
+(defn- cbor-skip-at [buf :vector-i64 pos :i64] :i64
+  (let [n (vector-count buf)]
+    (if (>= pos n)
+      -1
+      (let [ib (vector-at buf pos)
+            p1 (+ pos 1)
+            major (u64-shift-right ib 5)
+            ai (bit-and ib 31)]
+        (cond
+          (or (= major 0) (= major 1))
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (bool-of (get-k ar :ok)) (i64-of (get-k ar :next)) -1))
+          (or (= major 2) (= major 3))
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              -1
+              (let [end (+ (i64-of (get-k ar :next)) (i64-of (get-k ar :val)))]
+                (if (> end n) -1 end))))
+          (= major 4)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              -1
+              (let [cnt (i64-of (get-k ar :val))]
+                (loop [i 0 cur (i64-of (get-k ar :next))]
+                  (if (= i cnt)
+                    cur
+                    (let [nxt (cbor-skip-at buf cur)]
+                      (if (< nxt 0) -1 (recur (+ i 1) nxt))))))))
+          (= major 5)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok)))
+              -1
+              (let [cnt (i64-of (get-k ar :val))]
+                (loop [i 0 cur (i64-of (get-k ar :next))]
+                  (if (= i cnt)
+                    cur
+                    (let [nk (cbor-skip-at buf cur)]
+                      (if (< nk 0)
+                        -1
+                        (let [nv (cbor-skip-at buf nk)]
+                          (if (< nv 0) -1 (recur (+ i 1) nv))))))))))
+          (= major 6)
+          (let [ar (read-cbor-arg buf p1 ai)]
+            (if (not (bool-of (get-k ar :ok))) -1 (cbor-skip-at buf (i64-of (get-k ar :next)))))
+          (= major 7)
+          (cond (or (= ai 20) (= ai 21) (= ai 22)) p1
+                (= ai 27) (if (> (+ p1 8) n) -1 (+ p1 8))
+                :else -1)
+          :else -1)))))
+
+(defn- read-cbor-text-at [buf :vector-i64 pos :i64] :document
+  (if (>= pos (vector-count buf))
+    (document-map (kw :ok) (db false))
+    (let [ib (vector-at buf pos)]
+      (if (not= (u64-shift-right ib 5) 3)
+        (document-map (kw :ok) (db false))
+        (let [ar (read-cbor-arg buf (+ pos 1) (bit-and ib 31))]
+          (if (not (bool-of (get-k ar :ok)))
+            (document-map (kw :ok) (db false))
+            (let [len (i64-of (get-k ar :val))
+                  start (i64-of (get-k ar :next))
+                  end (+ start len)]
+              (if (> end (vector-count buf))
+                (document-map (kw :ok) (db false))
+                (document-map (kw :ok) (db true)
+                              (kw :text) (ds (string-from-utf8 (bytes-from-vector-i64 (vec-slice buf start len))))
+                              (kw :next) (di end))))))))))
+
+;; Assemble {"kind": "leaf", "entries": <array of cnt pre-encoded [k, v] pairs>}
+(defn- finish-prolly-leaf [chunk-bytes :vector-i64 cnt :i64] :vector-i64
+  (let [hdr (cbor-head [162 100 107 105 110 100 100 108 101 97 102
+                        103 101 110 116 114 105 101 115] 4 cnt)]
+    (vec-append hdr chunk-bytes)))
+
+;; Assemble {"kind": "internal", "children": <array of cnt pre-encoded [maxKey, tag42(cid)] pairs>}
+(defn- finish-prolly-internal [grp-bytes :vector-i64 cnt :i64] :vector-i64
+  (let [hdr (cbor-head [162 100 107 105 110 100 104 105 110 116 101 114 110 97 108
+                        104 99 104 105 108 100 114 101 110] 4 cnt)]
+    (vec-append hdr grp-bytes)))
+
+;; Build a canonical Prolly Tree from a CBOR-encoded array of [key, val] pairs
+;; (arbitrary number of entries, zero :document 32-element cap).
+(defn build-prolly-tree-cbor-entries [entries-cbor :vector-i64 target-chunk :i64] :document
+  (let [nbytes (vector-count entries-cbor)]
+    (if (or (= nbytes 0) (not= (u64-shift-right (vector-at entries-cbor 0) 5) 4))
+      (document-map (kw :root-cid) (document-null) (kw :block-count) (di 0) (kw :blocks) (document-map))
+      (let [ar (read-cbor-arg entries-cbor 1 (bit-and (vector-at entries-cbor 0) 31))
+            n (if (bool-of (get-k ar :ok)) (i64-of (get-k ar :val)) 0)
+            start-pos (if (bool-of (get-k ar :ok)) (i64-of (get-k ar :next)) 0)]
+        (if (= n 0)
+          (document-map (kw :root-cid) (document-null) (kw :block-count) (di 0) (kw :blocks) (document-map))
+          (let [max-chunk (* target-chunk 4)
+                ;; Leaf level: stream raw CBOR pairs directly into chunk-bytes.
+                ;; Store summaries as CBOR array of [maxKey, cidStr] pairs in :vector-i64!
+                leaf-res
+                (loop [i 0 pos start-pos chunk-bs (vector-i64) chunk-cnt 0 last-k ""
+                       sum-bs (vector-i64) sum-cnt 0 blocks (document-map)]
+                  (if (= i n)
+                    (if (> chunk-cnt 0)
+                      (let [raw (finish-prolly-leaf chunk-bs chunk-cnt)
+                            c (make-cidv1-dag-cbor raw)
+                            hx (bytes->hex raw)
+                            sum2 (cbor-encode-text (cbor-encode-text (vector-conj sum-bs 130) last-k) c)]
+                        (document-map (kw :sum-hex) (ds (bytes->hex (vec-append (cbor-head (vector-i64) 4 (+ sum-cnt 1)) sum2)))
+                                      (kw :sum-cnt) (di (+ sum-cnt 1))
+                                      (kw :blocks) (document-assoc blocks (ds c) (ds hx))))
+                      (document-map (kw :sum-hex) (ds (bytes->hex (vec-append (cbor-head (vector-i64) 4 sum-cnt) sum-bs)))
+                                    (kw :sum-cnt) (di sum-cnt)
+                                    (kw :blocks) blocks))
+                    (let [pair-end (cbor-skip-at entries-cbor pos)
+                          ;; Pair starts with 0x82 (array of 2), followed by text key
+                          kr (read-cbor-text-at entries-cbor (+ pos 1))
+                          k (text-of (get-k kr :text))
+                          pair-bs (vec-slice entries-cbor pos (- pair-end pos))
+                          cb2 (vec-append chunk-bs pair-bs)
+                          cc2 (+ chunk-cnt 1)]
+                      (if (or (prolly-boundary? k target-chunk) (>= cc2 max-chunk))
+                        (let [raw (finish-prolly-leaf cb2 cc2)
+                              c (make-cidv1-dag-cbor raw)
+                              hx (bytes->hex raw)
+                              sum2 (cbor-encode-text (cbor-encode-text (vector-conj sum-bs 130) k) c)]
+                          (recur (+ i 1) pair-end (vector-i64) 0 ""
+                                 sum2 (+ sum-cnt 1)
+                                 (document-assoc blocks (ds c) (ds hx))))
+                        (recur (+ i 1) pair-end cb2 cc2 k sum-bs sum-cnt blocks)))))]
+            ;; Internal levels: boundary strictly on child CID string!
+            (loop [lvl-bs (hex->bytes (text-of (get-k leaf-res :sum-hex)))
+                   ln (i64-of (get-k leaf-res :sum-cnt))
+                   blocks (get-k leaf-res :blocks)]
+              (if (<= ln 1)
+                (let [la (read-cbor-arg lvl-bs 1 (bit-and (vector-at lvl-bs 0) 31))
+                      p0 (+ (i64-of (get-k la :next)) 1)
+                      kr (read-cbor-text-at lvl-bs p0)
+                      cr (read-cbor-text-at lvl-bs (i64-of (get-k kr :next)))]
+                  (document-map (kw :root-cid) (get-k cr :text)
+                                (kw :block-count) (di (document-count blocks))
+                                (kw :blocks) blocks))
+                (let [la (read-cbor-arg lvl-bs 1 (bit-and (vector-at lvl-bs 0) 31))
+                      lpos (i64-of (get-k la :next))
+                      nxt
+                      (loop [i 0 pos lpos grp-bs (vector-i64) grp-cnt 0 last-mk ""
+                             nsum-bs (vector-i64) nsum-cnt 0 blks blocks]
+                        (if (= i ln)
+                          (if (> grp-cnt 0)
+                            (let [raw (finish-prolly-internal grp-bs grp-cnt)
+                                  c (make-cidv1-dag-cbor raw)
+                                  hx (bytes->hex raw)
+                                  ns2 (cbor-encode-text (cbor-encode-text (vector-conj nsum-bs 130) last-mk) c)]
+                              (document-map (kw :sum-hex) (ds (bytes->hex (vec-append (cbor-head (vector-i64) 4 (+ nsum-cnt 1)) ns2)))
+                                            (kw :sum-cnt) (di (+ nsum-cnt 1))
+                                            (kw :blocks) (document-assoc blks (ds c) (ds hx))))
+                            (document-map (kw :sum-hex) (ds (bytes->hex (vec-append (cbor-head (vector-i64) 4 nsum-cnt) nsum-bs)))
+                                          (kw :sum-cnt) (di nsum-cnt)
+                                          (kw :blocks) blks))
+                          (let [kr (read-cbor-text-at lvl-bs (+ pos 1))
+                                mk (text-of (get-k kr :text))
+                                cr (read-cbor-text-at lvl-bs (i64-of (get-k kr :next)))
+                                cc (text-of (get-k cr :text))
+                                next-pos (i64-of (get-k cr :next))
+                                item-bs (cbor-encode-cid-link (cbor-encode-text [130] mk) cc)
+                                gb2 (vec-append grp-bs item-bs)
+                                gc2 (+ grp-cnt 1)]
+                            (if (or (prolly-boundary? cc target-chunk) (>= gc2 max-chunk))
+                              (let [raw (finish-prolly-internal gb2 gc2)
+                                    c (make-cidv1-dag-cbor raw)
+                                    hx (bytes->hex raw)
+                                    ns2 (cbor-encode-text (cbor-encode-text (vector-conj nsum-bs 130) mk) c)]
+                                (recur (+ i 1) next-pos (vector-i64) 0 ""
+                                       ns2 (+ nsum-cnt 1)
+                                       (document-assoc blks (ds c) (ds hx))))
+                              (recur (+ i 1) next-pos gb2 gc2 mk nsum-bs nsum-cnt blks)))))]
+                  (recur (hex->bytes (text-of (get-k nxt :sum-hex)))
+                         (i64-of (get-k nxt :sum-cnt))
+                         (get-k nxt :blocks)))))))))))
+
+(defn build-prolly-tree-i64 [entries :document target-chunk :i64] :document
+  (build-prolly-tree-cbor-entries (cbor-encode-doc entries) target-chunk))
+
+(defn- fetch-verified-raw-block [blocks :document cid-str :string] :document
+  (let [v (validate-cidv1 cid-str)]
+    (if (not= v :ok)
+      (document-map (kw :ok) (db false) (kw :code) (kw v))
+      (let [hd (get-s blocks cid-str)]
+        (if (not (kind? hd :string))
+          (document-map (kw :ok) (db false) (kw :code) (kw :block/missing))
+          (let [raw (hex->bytes (text-of hd))
+                chk (verify-block cid-str raw)]
+            (if (not= chk :ok)
+              (document-map (kw :ok) (db false) (kw :code) (kw chk))
+              (document-map (kw :ok) (db true) (kw :hex) hd))))))))
+
+(defn- fetch-verified-cbor-block [blocks :document cid-str :string] :document
+  (let [rr (fetch-verified-raw-block blocks cid-str)]
+    (if (not (bool-of (get-k rr :ok)))
+      rr
+      (cbor-decode-doc (hex->bytes (text-of (get-k rr :hex)))))))
+
+;; Parse a Prolly node directly on raw CBOR bytes without decoding all entries into a :document vector.
+;; Returns {:ok true :kind "leaf"|"internal" :count N :items-pos offset}
+(defn- inspect-prolly-node-raw [raw :vector-i64] :document
+  (if (or (< (vector-count raw) 12) (not= (vector-at raw 0) 162))
+    (document-map (kw :ok) (db false) (kw :code) (kw :prolly/invalid-node-kind))
+    (let [k1 (read-cbor-text-at raw 1)]
+      (if (or (not (bool-of (get-k k1 :ok))) (not (string=? (text-of (get-k k1 :text)) "kind")))
+        (document-map (kw :ok) (db false) (kw :code) (kw :prolly/invalid-node-kind))
+        (let [v1 (read-cbor-text-at raw (i64-of (get-k k1 :next)))
+              kind (text-of (get-k v1 :text))
+              k2 (read-cbor-text-at raw (i64-of (get-k v1 :next)))
+              arr-pos (i64-of (get-k k2 :next))]
+          (if (or (not (bool-of (get-k k2 :ok)))
+                  (>= arr-pos (vector-count raw))
+                  (not= (u64-shift-right (vector-at raw arr-pos) 5) 4))
+            (document-map (kw :ok) (db false) (kw :code) (kw :prolly/invalid-node-kind))
+            (let [ar (read-cbor-arg raw (+ arr-pos 1) (bit-and (vector-at raw arr-pos) 31))]
+              (if (not (bool-of (get-k ar :ok)))
+                (document-map (kw :ok) (db false) (kw :code) (kw :cbor/truncated))
+                (document-map (kw :ok) (db true)
+                              (kw :kind) (ds kind)
+                              (kw :count) (get-k ar :val)
+                              (kw :items-pos) (get-k ar :next))))))))))
+
+(defn prolly-point-lookup [blocks :document root-cid :string target-key :string] :document
+  (loop [cur-cid root-cid]
+    (let [rr (fetch-verified-raw-block blocks cur-cid)]
+      (if (not (bool-of (get-k rr :ok)))
+        rr
+        (let [raw (hex->bytes (text-of (get-k rr :hex)))
+              info (inspect-prolly-node-raw raw)]
+          (if (not (bool-of (get-k info :ok)))
+            info
+            (let [kind (text-of (get-k info :kind))
+                  cnt (i64-of (get-k info :count))
+                  start (i64-of (get-k info :items-pos))]
+              (cond
+                (string=? kind "leaf")
+                (loop [i 0 pos start]
+                  (if (= i cnt)
+                    (document-map (kw :ok) (db true) (kw :found) (db false) (kw :value) (document-null))
+                    (let [kr (read-cbor-text-at raw (+ pos 1))
+                          ek (text-of (get-k kr :text))
+                          vpos (i64-of (get-k kr :next))]
+                      (if (string=? ek target-key)
+                        (let [vr (cbor-decode-at raw vpos)]
+                          (if (bool-of (get-k vr :ok))
+                            (document-map (kw :ok) (db true) (kw :found) (db true) (kw :value) (get-k vr :value))
+                            vr))
+                        (recur (+ i 1) (cbor-skip-at raw vpos))))))
+
+                (string=? kind "internal")
+                (if (= cnt 0)
+                  (document-map (kw :ok) (db true) (kw :found) (db false) (kw :value) (document-null))
+                  (let [chosen
+                        (loop [i 0 pos start last-cid ""]
+                          (if (= i cnt)
+                            last-cid
+                            (let [kr (read-cbor-text-at raw (+ pos 1))
+                                  mk (text-of (get-k kr :text))
+                                  lr (cbor-decode-at raw (i64-of (get-k kr :next)))
+                                  cc (text-of (get-k (get-k lr :value) :cid))
+                                  nxt (i64-of (get-k lr :next))]
+                              (if (<= (compare-lex-utf8 target-key mk) 0)
+                                cc
+                                (recur (+ i 1) nxt cc)))))]
+                    (recur chosen)))
+
+                :else
+                (document-map (kw :ok) (db false) (kw :code) (kw :prolly/invalid-node-kind))))))))))
+
+(defn- prolly-scan-walk [blocks :document cid-str :string lo-k :string hi-k :string acc :document] :document
+  (let [rr (fetch-verified-raw-block blocks cid-str)]
+    (if (not (bool-of (get-k rr :ok)))
+      rr
+      (let [raw (hex->bytes (text-of (get-k rr :hex)))
+            info (inspect-prolly-node-raw raw)]
+        (if (not (bool-of (get-k info :ok)))
+          info
+          (let [kind (text-of (get-k info :kind))
+                cnt (i64-of (get-k info :count))
+                start (i64-of (get-k info :items-pos))]
+            (cond
+              (string=? kind "leaf")
+              (loop [i 0 pos start out acc]
+                (if (= i cnt)
+                  (document-map (kw :ok) (db true) (kw :hits) out)
+                  (let [kr (read-cbor-text-at raw (+ pos 1))
+                        ek (text-of (get-k kr :text))
+                        vpos (i64-of (get-k kr :next))]
+                    (if (in-half-open-range? ek lo-k hi-k)
+                      (let [vr (cbor-decode-at raw vpos)]
+                        (if (not (bool-of (get-k vr :ok)))
+                          vr
+                          (recur (+ i 1) (i64-of (get-k vr :next))
+                                 (document-vector-conj out (document-vector (ds ek) (get-k vr :value))))))
+                      (recur (+ i 1) (cbor-skip-at raw vpos) out)))))
+
+              (string=? kind "internal")
+              (loop [i 0 pos start out acc prev-gt-hi false]
+                (if (or (= i cnt) prev-gt-hi)
+                  (document-map (kw :ok) (db true) (kw :hits) out)
+                  (let [kr (read-cbor-text-at raw (+ pos 1))
+                        mk (text-of (get-k kr :text))
+                        lr (cbor-decode-at raw (i64-of (get-k kr :next)))
+                        cc (text-of (get-k (get-k lr :value) :cid))
+                        nxt (i64-of (get-k lr :next))]
+                    (if (< (compare-lex-utf8 mk lo-k) 0)
+                      (recur (+ i 1) nxt out false)
+                      (let [sr (prolly-scan-walk blocks cc lo-k hi-k out)]
+                        (if (not (bool-of (get-k sr :ok)))
+                          sr
+                          (recur (+ i 1) nxt (get-k sr :hits) (>= (compare-lex-utf8 mk hi-k) 0))))))))
+
+              :else
+              (document-map (kw :ok) (db false) (kw :code) (kw :prolly/invalid-node-kind)))))))))
+
+(defn prolly-range-scan-i64 [blocks :document root-cid :string comparator :keyword lo :i64 hi :i64] :document
+  (let [lo-k (encode-i64-key lo)
+        hi-k (encode-i64-key hi)
+        guard (check-range-guard comparator lo-k hi-k)]
+    (if (not= guard :ok)
+      (document-map (kw :ok) (db false) (kw :code) (kw guard))
+      (prolly-scan-walk blocks root-cid lo-k hi-k (document-vector)))))
+
+;; ── Verified 2-Hop CSR / Adjacency Traversal ────────────────────────────────
+
+(defn- doc-vec-has-i64? [v :document target :i64] :bool
+  (let [n (document-count v)]
+    (loop [i 0]
+      (if (= i n)
+        false
+        (if (= (i64-of (nth-doc v i)) target) true (recur (+ i 1)))))))
+
+(defn- insert-sorted-unique-i64 [v :document x :i64] :document
+  (if (doc-vec-has-i64? v x)
+    v
+    (let [n (document-count v)]
+      (loop [i 0 out (document-vector) inserted false]
+        (if (= i n)
+          (if inserted out (document-vector-conj out (di x)))
+          (let [cur (i64-of (nth-doc v i))]
+            (if (and (not inserted) (< x cur))
+              (recur (+ i 1) (document-vector-conj (document-vector-conj out (di x)) (di cur)) true)
+              (recur (+ i 1) (document-vector-conj out (di cur)) inserted))))))))
+
+(defn csr-traverse-2hop [blocks :document root-cid :string start-eid :i64] :document
+  (let [rr (fetch-verified-cbor-block blocks root-cid)]
+    (if (not (bool-of (get-k rr :ok)))
+      rr
+      (let [adj (get-s (get-k rr :value) "adj")
+            k1 (string-from-i64 start-eid)
+            hop1 (get-s adj k1)]
+        (if (not (kind? hop1 :vector))
+          (document-map (kw :ok) (db true) (kw :nodes) (document-vector))
+          (let [n1 (document-count hop1)]
+            (loop [i 0 out (document-vector)]
+              (if (= i n1)
+                (document-map (kw :ok) (db true) (kw :nodes) out)
+                (let [mid (i64-of (nth-doc hop1 i))
+                      out1 (insert-sorted-unique-i64 out mid)
+                      hop2 (get-s adj (string-from-i64 mid))
+                      out2 (if (kind? hop2 :vector)
+                             (let [n2 (document-count hop2)]
+                               (loop [j 0 acc out1]
+                                 (if (= j n2)
+                                   acc
+                                   (recur (+ j 1) (insert-sorted-unique-i64 acc (i64-of (nth-doc hop2 j)))))))
+                             out1)]
+                  (recur (+ i 1) out2))))))))))
+
+;; ── Versioned ADL Signalling Validator ──────────────────────────────────────
+
+(defn validate-adl-manifest [manifest :document] :keyword
+  (if (not (kind? manifest :map))
+    :snapshot-v2/invalid-manifest
+    (let [av (get-ks manifest :adl-version "adl_version")
+          av2 (if (kind? av :null) (get-s manifest "adlVersion") av)]
+      (if (or (not (kind? av2 :i64)) (not= (i64-of av2) 1))
+        :snapshot-v2/unsupported-adl-version
+        (let [sc (get-ks manifest :schema "schema")]
+          (if (not (kind? sc :string))
+            :snapshot-v2/missing-schema
+            (let [s (text-of sc)]
+              (if (or (string=? s "yataverse.ontology.snapshot/v2")
+                      (string=? s "kotoba/oac/v1")
+                      (= 0 (string-index-of s "kotoba.layout.")))
+                :ok
+                :snapshot-v2/unsupported-schema))))))))
+
+;; ── CARv2 (0x0401 MultihashIndexSorted, dataOffset = 51) ────────────────────
+
+(defn- carv2-pragma [] :vector-i64
+  [10 161 103 118 101 114 115 105 111 110 2])
+
+(defn validate-carv2-header [bytes :vector-i64] :document
+  (let [total (vector-count bytes)
+        pragma (carv2-pragma)]
+    (if (< total 51)
+      (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+      (if (not (constant-time-eq? (vec-slice bytes 0 11) pragma))
+        (document-map (kw :ok) (db false) (kw :code) (kw :car/invalid-pragma))
+        (let [data-offset (read-u64-le bytes 27)
+              data-size (read-u64-le bytes 35)
+              index-offset (read-u64-le bytes 43)]
+          (cond (not= data-offset 51)
+                (document-map (kw :ok) (db false) (kw :code) (kw :car/invalid-data-offset))
+                (or (< data-size 0) (> (+ data-offset data-size) total))
+                (document-map (kw :ok) (db false) (kw :code) (kw :car/bad-data-range))
+                (and (not= index-offset 0) (or (< index-offset (+ data-offset data-size)) (>= index-offset total)))
+                (document-map (kw :ok) (db false) (kw :code) (kw :car/bad-index-offset))
+                :else
+                (document-map (kw :ok) (db true)
+                              (kw :data-offset) (di data-offset)
+                              (kw :data-size) (di data-size)
+                              (kw :index-offset) (di index-offset))))))))
+
+;; Sort index records [[digest-hex payload-offset] ...] ascending by digest bytes.
+(defn- sort-index-recs [recs :document] :document
+  (let [n (document-count recs)]
+    (loop [i 0 out (document-vector)]
+      (if (= i n)
+        out
+        (let [rec (nth-doc recs i)
+              dh (text-of (nth-doc rec 0))
+              m (document-count out)
+              inserted
+              (loop [j 0 acc (document-vector) done false]
+                (if (= j m)
+                  (if done acc (document-vector-conj acc rec))
+                  (let [cur (nth-doc out j)
+                        ch (text-of (nth-doc cur 0))]
+                    (if (and (not done) (< (compare-lex-utf8 dh ch) 0))
+                      (recur (+ j 1) (document-vector-conj (document-vector-conj acc rec) cur) true)
+                      (recur (+ j 1) (document-vector-conj acc cur) done)))))]
+          (recur (+ i 1) inserted))))))
+
+;; Pack roots (vector of CID strings) and blocks (vector of [cid-str hex-payload])
+;; into a canonical CARv2 archive with dataOffset=51 and MultihashIndexSorted (0x0401).
+(defn pack-carv2 [roots :document blocks :document] :vector-i64
+  (let [root-links (let [rn (document-count roots)]
+                     (loop [i 0 acc (document-vector)]
+                       (if (= i rn)
+                         acc
+                         (recur (+ i 1) (document-vector-conj acc (document-map (kw :__cbor_type) (kw :cid)
+                                                                                (kw :cid) (nth-doc roots i)))))))
+        hdr-cbor (cbor-encode-doc (document-map (ds "roots") root-links (ds "version") (di 1)))
+        hdr-framed (vec-append (cid/varint (vector-count hdr-cbor)) hdr-cbor)
+        bn (document-count blocks)
+        built (loop [i 0 payload hdr-framed pos (vector-count hdr-framed) recs (document-vector)]
+                (if (= i bn)
+                  (document-map (kw :v1) (ds (bytes->hex payload)) (kw :recs) recs)
+                  (let [pair (nth-doc blocks i)
+                        c (text-of (nth-doc pair 0))
+                        raw-blk (hex->bytes (text-of (nth-doc pair 1)))
+                        parts (cid/cid->parts c)
+                        raw-cid (record-get [:ref :multiformats.cid/parts] parts :raw)
+                        dig (record-get [:ref :multiformats.cid/parts] parts :digest)
+                        frame-body-len (+ (vector-count raw-cid) (vector-count raw-blk))
+                        vpref (cid/varint frame-body-len)
+                        frame-len (+ (vector-count vpref) frame-body-len)
+                        p2 (vec-append (vec-append (vec-append payload vpref) raw-cid) raw-blk)]
+                    (recur (+ i 1) p2 (+ pos frame-len)
+                           (document-vector-conj recs (document-vector (ds (bytes->hex dig)) (di pos)))))))
+        v1-bytes (hex->bytes (text-of (get-k built :v1)))
+        sorted-recs (sort-index-recs (get-k built :recs))
+        rcnt (document-count sorted-recs)
+        ;; Encode MultihashIndexSorted (0x0401):
+        ;; uvarint(0x0401) || u32(1) || u64(0x12) || u32(1) || u32(40) || u64(40*rcnt) || entries
+        idx-head (-> (cid/varint 1025)
+                     (push-u32-le 1)
+                     (push-u64-le 18)
+                     (push-u32-le 1)
+                     (push-u32-le 40)
+                     (push-u64-le (* 40 rcnt)))
+        idx-bytes (loop [i 0 acc idx-head]
+                    (if (= i rcnt)
+                      acc
+                      (let [r (nth-doc sorted-recs i)
+                            dig-bs (hex->bytes (text-of (nth-doc r 0)))
+                            off (i64-of (nth-doc r 1))]
+                        (recur (+ i 1) (push-u64-le (vec-append acc dig-bs) off)))))
+        data-size (vector-count v1-bytes)
+        index-offset (+ 51 data-size)
+        header (-> (vec-append (carv2-pragma) [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0])
+                   (push-u64-le 51)
+                   (push-u64-le data-size)
+                   (push-u64-le index-offset))]
+    (vec-append (vec-append header v1-bytes) idx-bytes)))
+
+(defn carv2-index-lookup [bytes :vector-i64 index-offset :i64 target-cid :string] :document
+  (let [cv (validate-cidv1 target-cid)]
+    (if (not= cv :ok)
+      (document-map (kw :ok) (db false) (kw :code) (kw cv))
+      (let [total (vector-count bytes)
+            target-digest (record-get [:ref :multiformats.cid/parts] (cid/cid->parts target-cid) :digest)
+            cr (cid/varint-decode bytes index-offset)
+            ce (record-get [:ref :multiformats.cid/varint] cr :error)
+            codec (record-get [:ref :multiformats.cid/varint] cr :value)
+            p0 (record-get [:ref :multiformats.cid/varint] cr :next)]
+        (cond (not= ce :none) (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+              (not= codec 1025) (document-map (kw :ok) (db false) (kw :code) (kw :car/unsupported-index-codec))
+              (> (+ p0 4) total) (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+              :else
+              (let [code-count (read-u32-le bytes p0)]
+                (loop [ci 0 pos (+ p0 4) found false found-off 0]
+                  (if (= ci code-count)
+                    (if found
+                      (document-map (kw :ok) (db true) (kw :found) (db true) (kw :payload-offset) (di found-off))
+                      (document-map (kw :ok) (db true) (kw :found) (db false) (kw :payload-offset) (di -1)))
+                    (if (> (+ pos 12) total)
+                      (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+                      (let [mh-code (read-u64-le bytes pos)
+                            width-count (read-u32-le bytes (+ pos 8))]
+                        (if (not= mh-code 18)
+                          (document-map (kw :ok) (db false) (kw :code) (kw :carv2/blake3-index-forbidden))
+                          (let [wres
+                                (loop [wi 0 wpos (+ pos 12) f found fo found-off]
+                                  (if (= wi width-count)
+                                    (document-map (kw :ok) (db true) (kw :pos) (di wpos) (kw :found) (db f) (kw :off) (di fo))
+                                    (if (> (+ wpos 12) total)
+                                      (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+                                      (let [width (read-u32-le bytes wpos)
+                                            blen (read-u64-le bytes (+ wpos 4))
+                                            estart (+ wpos 12)
+                                            eend (+ estart blen)]
+                                        (cond (or (not= width 40) (< blen 0) (not= (rem blen 40) 0) (> eend total))
+                                              (document-map (kw :ok) (db false) (kw :code) (kw :car/invalid-index-width))
+                                              :else
+                                              (let [ecnt (quot blen 40)
+                                                    ;; Verify strictly ascending digest order
+                                                    sorted? (loop [ei 1]
+                                                              (if (>= ei ecnt)
+                                                                true
+                                                                (let [prev (vec-slice bytes (+ estart (* (- ei 1) 40)) 32)
+                                                                      curr (vec-slice bytes (+ estart (* ei 40)) 32)]
+                                                                  (if (< (compare-bytes prev curr) 0)
+                                                                    (recur (+ ei 1))
+                                                                    false))))]
+                                                (if (not sorted?)
+                                                  (document-map (kw :ok) (db false) (kw :code) (kw :car/unsorted-index))
+                                                  ;; Binary search over sorted 40-byte entries
+                                                  (let [bsr (loop [lo 0 hi (- ecnt 1)]
+                                                              (if (> lo hi)
+                                                                (document-map (kw :found) (db false) (kw :off) (di 0))
+                                                                (let [mid (quot (+ lo hi) 2)
+                                                                      eoff (+ estart (* mid 40))
+                                                                      dig (vec-slice bytes eoff 32)
+                                                                      cmp (compare-bytes dig target-digest)]
+                                                                  (cond (= cmp 0) (document-map (kw :found) (db true)
+                                                                                                (kw :off) (di (read-u64-le bytes (+ eoff 32))))
+                                                                        (< cmp 0) (recur (+ mid 1) hi)
+                                                                        :else (recur lo (- mid 1))))))]
+                                                    (recur (+ wi 1) eend
+                                                           (or f (bool-of (get-k bsr :found)))
+                                                           (if (bool-of (get-k bsr :found)) (i64-of (get-k bsr :off)) fo))))))))))]
+                            (if (not (bool-of (get-k wres :ok)))
+                              wres
+                              (recur (+ ci 1) (i64-of (get-k wres :pos))
+                                     (bool-of (get-k wres :found)) (i64-of (get-k wres :off))))))))))))))))
+
+(defn carv2-get-verified-block [bytes :vector-i64 target-cid :string] :document
+  (let [hdr (validate-carv2-header bytes)]
+    (if (not (bool-of (get-k hdr :ok)))
+      hdr
+      (let [data-offset (i64-of (get-k hdr :data-offset))
+            data-size (i64-of (get-k hdr :data-size))
+            index-offset (i64-of (get-k hdr :index-offset))]
+        (if (= index-offset 0)
+          (document-map (kw :ok) (db false) (kw :code) (kw :car/missing-index))
+          (let [lr (carv2-index-lookup bytes index-offset target-cid)]
+            (if (not (bool-of (get-k lr :ok)))
+              lr
+              (if (not (bool-of (get-k lr :found)))
+                (document-map (kw :ok) (db false) (kw :code) (kw :block/missing))
+                (let [file-off (+ data-offset (i64-of (get-k lr :payload-offset)))
+                      data-end (+ data-offset data-size)
+                      fr (cid/varint-decode bytes file-off)
+                      fe (record-get [:ref :multiformats.cid/varint] fr :error)
+                      flen (record-get [:ref :multiformats.cid/varint] fr :value)
+                      fstart (record-get [:ref :multiformats.cid/varint] fr :next)
+                      fend (+ fstart flen)]
+                  (if (or (not= fe :none) (> fend data-end))
+                    (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+                    (let [pc (parse-cid-at bytes fstart)]
+                      (if (not (bool-of (get-k pc :ok)))
+                        pc
+                        (let [frame-cid (text-of (get-k pc :cid))
+                              bstart (i64-of (get-k pc :next))
+                              blen (- fend bstart)]
+                          (cond (not (string=? frame-cid target-cid))
+                                (document-map (kw :ok) (db false) (kw :code) (kw :block/cid-mismatch))
+                                (< blen 0)
+                                (document-map (kw :ok) (db false) (kw :code) (kw :car/truncated))
+                                :else
+                                (let [payload (vec-slice bytes bstart blen)
+                                      chk (verify-block target-cid payload)]
+                                  (if (not= chk :ok)
+                                    (document-map (kw :ok) (db false) (kw :code) (kw chk))
+                                    (document-map (kw :ok) (db true)
+                                                  (kw :cid) (ds target-cid)
+                                                  (kw :payload-hex) (ds (bytes->hex payload)))))))))))))))))))
+
+;; ── kotobase.logical-commit/v1 & v2 Validator (ADR-2610101200) ──────────────
+
+(defn- printable-ascii? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (= n 0)
+      false
+      (loop [i 0]
+        (if (= i n)
+          true
+          (let [c (string-code-point-at s i)]
+            (if (and (>= c 33) (<= c 126)) (recur (+ i 1)) false)))))))
+
+(defn- str-vec-contains? [v :document target :string] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (= i n)
+          false
+          (if (string=? (text-of (nth-doc v i)) target) true (recur (+ i 1))))))))
+
+(defn- valid-optional-view-root [commit :document k :keyword s :string] :keyword
+  (let [v (get-ks commit k s)]
+    (if (kind? v :null)
+      :ok
+      (if (not (kind? v :string))
+        :commit/invalid-view-root
+        (let [cv (validate-cidv1 (text-of v))]
+          (if (= cv :ok) :ok cv))))))
+
+(defn- check-schema-evolution [commit :document parents :document parents-map :document] :keyword
+  (let [c-schema (text-of (get-ks commit :schema-root "schema_root"))
+        c-mode (get-ks commit :schema-evolution-mode "schema_evolution_mode")
+        c-chain (get-ks commit :schema-evolution-chain "schema_evolution_chain")
+        c-breaking (get-ks commit :breaking-changes "breaking_changes")
+        pn (document-count parents)]
+    (cond
+      (or (document-equal? c-mode (kw :breaking))
+          (and (kind? c-mode :string) (string=? (text-of c-mode) "breaking"))
+          (and (kind? c-breaking :vector) (> (document-count c-breaking) 0)))
+      :incompatible-schema-evolution
+
+      (= pn 0) :ok
+
+      :else
+      (let [all-equal (loop [i 0]
+                        (if (= i pn)
+                          true
+                          (let [pc (get-s parents-map (text-of (nth-doc parents i)))
+                                ps (text-of (get-ks pc :schema-root "schema_root"))]
+                            (if (string=? ps c-schema) (recur (+ i 1)) false))))]
+        (if all-equal
+          :ok
+          ;; Schema evolved across branches: require monotonic additive schema-evolution-chain
+          (if (or (not (kind? c-chain :vector))
+                  (< (document-count c-chain) 2)
+                  (not (string=? (text-of (nth-doc c-chain (- (document-count c-chain) 1))) c-schema)))
+            :incompatible-schema-evolution
+            (let [base-schema (text-of (nth-doc c-chain 0))]
+              (loop [i 0]
+                (if (= i pn)
+                  :ok
+                  (let [pc (get-s parents-map (text-of (nth-doc parents i)))
+                        ps (text-of (get-ks pc :schema-root "schema_root"))
+                        p-mode (get-ks pc :schema-evolution-mode "schema_evolution_mode")
+                        p-chain (get-ks pc :schema-evolution-chain "schema_evolution_chain")]
+                    (cond
+                      (or (document-equal? p-mode (kw :breaking))
+                          (and (kind? p-mode :string) (string=? (text-of p-mode) "breaking")))
+                      :incompatible-schema-evolution
+                      (not (str-vec-contains? c-chain ps))
+                      :incompatible-schema-evolution
+                      (and (kind? p-chain :vector) (> (document-count p-chain) 0)
+                           (not (string=? (text-of (nth-doc p-chain 0)) base-schema)))
+                      :incompatible-schema-evolution
+                      :else (recur (+ i 1)))))))))))))
+
+(defn validate-logical-commit [commit :document parents-map :document] :keyword
+  (if (not (kind? commit :map))
+    :commit/invalid-commit
+    (let [fmt (text-of (get-ks commit :format "format"))
+          is-v1 (string=? fmt "kotobase.logical-commit/v1")
+          is-v2 (string=? fmt "kotobase.logical-commit/v2")
+          parents (get-ks commit :parents "parents")
+          epoch-d (get-ks commit :epoch "epoch")
+          db-id (text-of (get-ks commit :database-id "database_id"))
+          model-root (text-of (get-ks commit :model-contract-root "model_contract_root"))
+          adm-root (text-of (get-ks commit :admission-policy-root "admission_policy_root"))]
+      (cond
+        (not (or is-v1 is-v2)) :commit/unknown-format
+        (not (kind? parents :vector)) :commit/invalid-parents
+        (not (kind? epoch-d :i64)) :invalid-epoch
+        :else
+        (let [pn (document-count parents)
+              epoch (i64-of epoch-d)]
+          (cond
+            (and is-v1 (> pn 1)) :commit/v1-too-many-parents
+            (and is-v2 (< pn 2)) :commit/v2-requires-merge-parents
+            (and is-v2 (> pn 16)) :commit/too-many-parents
+            (and is-v2 (not (string=? (text-of (get-ks commit :merge-policy "merge_policy")) "kotobase.merge/v1")))
+            :commit/invalid-merge-policy
+            :else
+            ;; Verify parents are printable ASCII, strictly ascending, and present in parents-map
+            (let [pchk
+                  (loop [i 0 max-ep -1]
+                    (if (= i pn)
+                      (document-map (kw :ok) (db true) (kw :max-epoch) (di max-ep))
+                      (let [pid (text-of (nth-doc parents i))]
+                        (cond
+                          (not (printable-ascii? pid))
+                          (document-map (kw :ok) (db false) (kw :code) (kw :commit/non-ascii-parent))
+                          (and (> i 0) (<= (compare-lex-utf8 pid (text-of (nth-doc parents (- i 1)))) 0))
+                          (document-map (kw :ok) (db false) (kw :code) (kw :commit/unsorted-or-duplicate-parents))
+                          (not (document-contains parents-map (ds pid)))
+                          (document-map (kw :ok) (db false) (kw :code) (kw :commit/missing-parent))
+                          :else
+                          (let [pc (get-s parents-map pid)
+                                pep (i64-of (get-ks pc :epoch "epoch"))
+                                pdb (text-of (get-ks pc :database-id "database_id"))
+                                pmr (text-of (get-ks pc :model-contract-root "model_contract_root"))
+                                par (text-of (get-ks pc :admission-policy-root "admission_policy_root"))]
+                            (cond
+                              (not (string=? pdb db-id))
+                              (document-map (kw :ok) (db false) (kw :code) (kw :database-mismatch))
+                              (or (not (string=? pmr model-root)) (not (string=? par adm-root)))
+                              (document-map (kw :ok) (db false) (kw :code) (kw :incompatible-heads))
+                              :else (recur (+ i 1) (if (> pep max-ep) pep max-ep))))))))]
+              (if (not (bool-of (get-k pchk :ok)))
+                (kw-of (get-k pchk :code))
+                (let [expected-epoch (if (= pn 0) 0 (+ 1 (i64-of (get-k pchk :max-epoch))))]
+                  (if (not= epoch expected-epoch)
+                    :invalid-epoch
+                    (let [se (check-schema-evolution commit parents parents-map)]
+                      (if (not= se :ok)
+                        se
+                        (let [r1 (valid-optional-view-root commit :column-root "column_root")]
+                          (if (not= r1 :ok)
+                            r1
+                            (let [r2 (valid-optional-view-root commit :csr-root "csr_root")]
+                              (if (not= r2 :ok)
+                                r2
+                                (let [r3 (valid-optional-view-root commit :oac-schema-cid "oac_schema_cid")]
+                                  (if (not= r3 :ok)
+                                    r3
+                                    (valid-optional-view-root commit :carv2-hint "carv2_hint")))))))))))))))))))
+
+;; ── yataverse.kotobase.bridge/v1 Framed Wire Codec & Dispatcher ─────────────
+
+(defn bridge-descriptor [] :document
+  (document-map
+    (ds "protocolVersion") (ds "yataverse.kotobase.bridge/v1")
+    (ds "providerId") (ds "kotoba-amu-native-bridge-v1")
+    (ds "role") (ds "kotobase-direct-binding")
+    (ds "target") (ds "amu-native-aarch64")
+    (ds "transport") (ds "framed-ipc-dag-cbor")
+    (ds "wasmRequired") (db false)
+    (ds "supportsExactI64") (db true)
+    (ds "supportsBitExactF64") (db true)
+    (ds "carv2IndexCodec") (di 1025)
+    (ds "carv2DataOffset") (di 51)))
+
+(defn encode-bridge-frame [envelope :document] :vector-i64
+  (let [payload (cbor-encode-doc envelope)]
+    (vec-append (push-u32-le (vector-i64) (vector-count payload)) payload)))
+
+(defn decode-bridge-frame [frame :vector-i64] :document
+  (let [n (vector-count frame)]
+    (if (< n 4)
+      (document-map (kw :ok) (db false) (kw :code) (kw :bridge/truncated-frame))
+      (let [expected (read-u32-le frame 0)]
+        (if (or (= expected 0) (not= (+ 4 expected) n))
+          (document-map (kw :ok) (db false) (kw :code) (kw :bridge/frame-length-mismatch))
+          (cbor-decode-doc (vec-slice frame 4 expected)))))))
+
+(defn- ok-resp [req-id :i64 result :document] :document
+  (document-map (ds "ok") (db true)
+                (ds "protocol") (ds "yataverse.kotobase.bridge/v1")
+                (ds "requestId") (di req-id)
+                (ds "result") result))
+
+(defn- err-resp [req-id :i64 code :keyword msg :string] :document
+  (document-map (ds "ok") (db false)
+                (ds "protocol") (ds "yataverse.kotobase.bridge/v1")
+                (ds "requestId") (di req-id)
+                (ds "code") (ds (document-edn-print (kw code)))
+                (ds "message") (ds msg)))
+
+(defn- extract-bytes-from-doc [d :document] :vector-i64
+  (cond (and (kind? d :map) (document-equal? (get-k d :__cbor_type) (kw :bytes)))
+        (hex->bytes (text-of (get-k d :hex)))
+        (kind? d :string) (hex->bytes (text-of d))
+        :else (vector-i64)))
+
+(defn- parse-comparator-kw [s :string] :keyword
+  (cond (string=? s ":lexicographic-utf8") :lexicographic-utf8
+        (string=? s "lexicographic-utf8") :lexicographic-utf8
+        (string=? s ":opaque-unordered") :opaque-unordered
+        (string=? s "opaque-unordered") :opaque-unordered
+        :else :unknown))
+
+(defn dispatch-bridge-request [req :document] :document
+  (if (not (kind? req :map))
+    (err-resp 0 :bridge/invalid-request "request must be a map")
+    (let [proto (text-of (get-s req "protocol"))
+          req-id (i64-of (get-s req "requestId"))
+          op (text-of (get-s req "op"))]
+      (if (not (string=? proto "yataverse.kotobase.bridge/v1"))
+        (err-resp req-id :bridge/unsupported-protocol "unsupported bridge protocol version")
+        (cond
+          (string=? op "describe")
+          (ok-resp req-id (bridge-descriptor))
+
+          (string=? op "verify_block")
+          (let [c (text-of (get-s req "cid"))
+                payload (extract-bytes-from-doc (get-s req "payload"))
+                chk (verify-block c payload)]
+            (if (= chk :ok)
+              (ok-resp req-id (document-map (ds "verified") (db true) (ds "cid") (ds c)))
+              (err-resp req-id chk "block CID verification failed")))
+
+          (string=? op "check_range_guard")
+          (let [cmp (parse-comparator-kw (text-of (get-s req "comparator")))
+                lo (text-of (get-s req "lo"))
+                hi (text-of (get-s req "hi"))
+                chk (check-range-guard cmp lo hi)]
+            (if (= chk :ok)
+              (ok-resp req-id (document-map (ds "allowed") (db true)))
+              (err-resp req-id chk "range query refused fail-closed")))
+
+          (string=? op "validate_commit_v2")
+          (let [commit (get-s req "commit")
+                pmap (get-s req "parents")
+                chk (validate-logical-commit commit (if (kind? pmap :map) pmap (document-map)))]
+            (if (= chk :ok)
+              (ok-resp req-id (document-map (ds "valid") (db true)))
+              (err-resp req-id chk "logical commit validation failed")))
+
+          (string=? op "prolly_boundary")
+          (let [tc-d (get-s req "targetChunk")
+                tc (if (kind? tc-d :i64) (i64-of tc-d) 128)
+                entries-cbor-d (get-s req "entriesCbor")
+                entries (get-s req "entries")]
+            (cond
+              (not (kind? entries-cbor-d :null))
+              (let [built (build-prolly-tree-cbor-entries (extract-bytes-from-doc entries-cbor-d) tc)]
+                (ok-resp req-id (document-map (ds "rootCid") (get-k built :root-cid)
+                                              (ds "blockCount") (get-k built :block-count))))
+              (kind? entries :vector)
+              (let [built (build-prolly-tree-i64 entries tc)]
+                (ok-resp req-id (document-map (ds "rootCid") (get-k built :root-cid)
+                                              (ds "blockCount") (get-k built :block-count))))
+              :else
+              (let [key (text-of (get-s req "key"))]
+                (ok-resp req-id (document-map (ds "boundary") (db (prolly-boundary? key tc)))))))
+
+          (string=? op "point_lookup")
+          (let [root-cid (text-of (get-s req "rootCid"))
+                key (text-of (get-s req "key"))
+                blocks (get-s req "blocks")
+                car-d (get-s req "carv2")]
+            (if (kind? blocks :map)
+              (let [lr (prolly-point-lookup blocks root-cid key)]
+                (if (bool-of (get-k lr :ok))
+                  (ok-resp req-id (document-map (ds "found") (get-k lr :found) (ds "value") (get-k lr :value)))
+                  (err-resp req-id (kw-of (get-k lr :code)) "point lookup failed")))
+              (let [car-bs (extract-bytes-from-doc car-d)
+                    br (carv2-get-verified-block car-bs root-cid)]
+                (if (bool-of (get-k br :ok))
+                  (ok-resp req-id (document-map (ds "cid") (get-k br :cid) (ds "payloadHex") (get-k br :payload-hex)))
+                  (err-resp req-id (kw-of (get-k br :code)) "CARv2 block lookup failed")))))
+
+          (string=? op "range_scan_i64")
+          (let [root-cid (text-of (get-s req "rootCid"))
+                blocks (get-s req "blocks")
+                cmp-d (get-s req "comparator")
+                cmp (if (kind? cmp-d :string) (parse-comparator-kw (text-of cmp-d)) :lexicographic-utf8)
+                lo (i64-of (get-s req "lo"))
+                hi (i64-of (get-s req "hi"))
+                sr (prolly-range-scan-i64 blocks root-cid cmp lo hi)]
+            (if (bool-of (get-k sr :ok))
+              (ok-resp req-id (document-map (ds "hits") (get-k sr :hits)))
+              (err-resp req-id (kw-of (get-k sr :code)) "range scan refused or failed")))
+
+          (string=? op "traverse_2hop")
+          (let [root-cid (text-of (get-s req "rootCid"))
+                blocks (get-s req "blocks")
+                start-eid (i64-of (get-s req "startEid"))
+                tr (csr-traverse-2hop blocks root-cid start-eid)]
+            (if (bool-of (get-k tr :ok))
+              (ok-resp req-id (document-map (ds "nodes") (get-k tr :nodes)))
+              (err-resp req-id (kw-of (get-k tr :code)) "2-hop traversal failed")))
+
+          :else
+          (err-resp req-id :bridge/unsupported-op "unsupported bridge operation"))))))
+
+(defn dispatch-bridge-frame [frame :vector-i64] :vector-i64
+  (let [dec (decode-bridge-frame frame)]
+    (if (not (bool-of (get-k dec :ok)))
+      (encode-bridge-frame (err-resp 0 (kw-of (get-k dec :code)) "invalid bridge wire frame"))
+      (encode-bridge-frame (dispatch-bridge-request (get-k dec :value))))))
+
+(defn dispatch-bridge-frame-hex [hex-frame :string] :string
+  (if (not (cid/hex-valid? hex-frame))
+    (bytes->hex (encode-bridge-frame (err-resp 0 :bridge/invalid-hex-frame "invalid hex frame")))
+    (bytes->hex (dispatch-bridge-frame (hex->bytes hex-frame)))))

@@ -216,6 +216,47 @@
      forbidden-claim claim evidence-locator instance invariant
      action ruleset projection})
 
+(def allowed-index-roles #{:eavt :avet :vaet :aevt})
+(def allowed-key-visibilities #{:ordered-plaintext :opaque-unordered})
+(def allowed-storage-tiers #{:inline-datom :columnar-arrow :external-fbl})
+(def allowed-temporal-modes #{:tx-only :bitemporal})
+
+(defn check-schema-optimization-clauses [id m]
+  (let [roles (:index-roles m)
+        vis (:key-visibility m)
+        tier (:storage-tier m)
+        tmode (:temporal-mode m)]
+    (cond
+      (and (contains? m :index-roles)
+           (or (not (set? roles))
+               (empty? roles)
+               (some #(not (contains? allowed-index-roles %)) roles)))
+      {:verdict :reject :reason :oac/invalid-index-role
+       :detail (str id " invalid :index-roles " (pr-str roles))}
+
+      (and (contains? m :key-visibility)
+           (not (contains? allowed-key-visibilities vis)))
+      {:verdict :reject :reason :oac/invalid-key-visibility
+       :detail (str id " invalid :key-visibility " (pr-str vis))}
+
+      (and (= vis :opaque-unordered)
+           (set? roles)
+           (contains? roles :avet))
+      {:verdict :reject :reason :oac/opaque-unordered-avet-range-conflict
+       :detail (str id " :key-visibility :opaque-unordered forbids ordered :avet in :index-roles")}
+
+      (and (contains? m :storage-tier)
+           (not (contains? allowed-storage-tiers tier)))
+      {:verdict :reject :reason :oac/invalid-storage-tier
+       :detail (str id " invalid :storage-tier " (pr-str tier))}
+
+      (and (contains? m :temporal-mode)
+           (not (contains? allowed-temporal-modes tmode)))
+      {:verdict :reject :reason :oac/invalid-temporal-mode
+       :detail (str id " invalid :temporal-mode " (pr-str tmode))}
+
+      :else nil)))
+
 (defn clause-map
   "Extract keyword-headed clauses `(:key val)` from a list of forms."
   [clauses]
@@ -351,7 +392,7 @@
             bad-ext {:verdict :reject :reason :oac/dangling-reference :detail (str "class " id " extends unknown class " bad-ext)}
             bad-imp {:verdict :reject :reason :oac/dangling-reference :detail (str "class " id " implements unknown interface " bad-imp)}
             (not (type-known? env id-kind)) {:verdict :reject :reason :oac/dangling-reference :detail (str "class " id " unknown identity-kind " id-kind)}
-            :else nil))
+            :else (check-schema-optimization-clauses (str "class " id) m)))
 
         property
         (cond
@@ -359,7 +400,7 @@
           {:verdict :reject :reason :oac/dangling-reference :detail (str "property " id " unknown domain " (:domain m))}
           (not (type-known? env (:range m)))
           {:verdict :reject :reason :oac/dangling-reference :detail (str "property " id " unknown range " (:range m))}
-          :else nil)
+          :else (check-schema-optimization-clauses (str "property " id) m))
 
         relation
         (cond

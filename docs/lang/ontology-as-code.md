@@ -109,6 +109,27 @@ Only the following 15 declaration/value heads are admitted in `kotoba/oac/v1`. A
 
 Value constructor form: `(cid <cid-kind-kw> "<cidv1-base32>")` — constructs a kind-tagged CID reference. Bare untyped CID strings in CID-typed slots MUST be rejected or checked against the slot's declared CID kind.
 
+### 3.1.1 Extended Columnar/Vector Datatypes & Schema-Optimization Metadata (`KOTOBA-984`)
+
+So that Kotoba (`kotoba/oac/v1`), Kotobase selective indexing (`ADR-kotoba-ipld-layout-and-schema-optimization.md` §2.3), and Yataverse `snapshot/v2` share a single declarative SSOT without altering `payload-v2` Definition CIDs, `lang/ontology-as-code.kotoba` defines two additional canonical datatypes and five pure-data schema-optimization metadata properties:
+
+**Extended Datatypes (refused in `payload-v2` DefCID like `:kotoba/F32`):**
+
+| Datatype | `:ipld-kind` | `:arrow-type` | `:xsd-type` | Wire / Metadata Contract |
+| --- | --- | --- | --- | --- |
+| `:kotoba/Decimal128` | `:bytes` | `"decimal128"` | `"xsd:decimal"` | Exact 16-byte signed two's-complement unscaled little-endian integer with `:precision` (`1..38`) and `:scale` metadata; refused in `payload-v2` DefCID. |
+| `:kotoba/Vector` | `:bytes` | `"fixed_size_list<float32>"` | `"xsd:base64Binary"` | Packed IEEE-754 little-endian `float32` vector with `:dimension` and `:similarity-metric` (`#{:cosine :dot :l2}`) metadata; refused in `payload-v2` DefCID. |
+
+**Declarative Schema-Optimization Metadata Properties (pure data — NEVER affecting `payload-v2` DefCID or minting authority):**
+
+| Property | Allowed Values / Shape | Default / Rule | Fail-Closed L1 Rejection Code |
+| --- | --- | --- | --- |
+| `:index-roles` (`:kotoba/index-roles`) | Non-empty set subset of `#{:eavt :avet :vaet :aevt}` | Defaults to `#{:eavt}` (selective indexing per `KOTOBA-984` ADR §2.3) | `:oac/invalid-index-role` |
+| `:key-visibility` (`:kotoba/key-visibility`) | `:ordered-plaintext` \| `:opaque-unordered` | `:opaque-unordered` enforces fail-closed range refusal (`:kotobase.storage/opaque-unordered-range-refused` per `ADR-2609060000`) and MUST NOT be paired with `:avet` in `:index-roles` | `:oac/invalid-key-visibility`, `:oac/opaque-unordered-avet-range-conflict` |
+| `:storage-tier` (`:kotoba/storage-tier`) | `:inline-datom` \| `:columnar-arrow` \| `:external-fbl` | Routes large bytes, vectors, and analytics out of small-block Datom indexes | `:oac/invalid-storage-tier` |
+| `:temporal-mode` (`:kotoba/temporal-mode`) | `:tx-only` \| `:bitemporal` | Declares transaction-time only vs bitemporal history tracking | `:oac/invalid-temporal-mode` |
+| `:loss-declaration` (`:kotoba/loss-declaration`) | Vector of explicit loss codes / descriptions | Required on every `(projection ...)` naming distinctions collapsed when projecting to OSDK binary links, Arrow tables, JSON-LD, or Turtle | `:oac/invalid-module-header` |
+
 ### 3.2 Normative S-Form Example: `ProgramVersion`, `Review`, `SafetyClaim`, and `Action`
 
 Full validated examples live in [`lang/ontology-as-code-examples.kotoba`](../../lang/ontology-as-code-examples.kotoba). Excerpt:
@@ -206,7 +227,7 @@ OaC extends the four verification layers from [`docs/lang/form-ontology-and-deri
 Checkers evaluate L0 before L1, and L1 before L2, returning structured rejection codes so negative conformance fixtures assert exact failure reasons rather than generic errors:
 
 - L0: `:oac/non-pure-form-syntax`, `:block/missing`, `:block/cid-mismatch`, `:block/not-canonical`
-- L1: `:oac/invalid-module-header`, `:oac/unknown-declaration-head`, `:oac/cid-kind-conflation`, `:oac/dangling-reference`, `:oac/claim-missing-tcb`, `:oac/claim-missing-residual-risk`, `:oac/forbidden-absolute-claim`, `:oac/invalid-evidence-locator`, `:oac/authority-mint-from-cid`, `:oac/action-missing-capability`
+- L1: `:oac/invalid-module-header`, `:oac/unknown-declaration-head`, `:oac/cid-kind-conflation`, `:oac/dangling-reference`, `:oac/claim-missing-tcb`, `:oac/claim-missing-residual-risk`, `:oac/forbidden-absolute-claim`, `:oac/invalid-evidence-locator`, `:oac/authority-mint-from-cid`, `:oac/action-missing-capability`, `:oac/invalid-index-role`, `:oac/invalid-key-visibility`, `:oac/opaque-unordered-avet-range-conflict`, `:oac/invalid-storage-tier`, `:oac/invalid-temporal-mode`
 - L2: `:query/*`, `:update/*`, `:derivation/*`, `:identity/form-cid-as-defcid` (preserving every code from [`lang/form-ontology.edn`](../../lang/form-ontology.edn))
 
 ---
@@ -259,12 +280,13 @@ Existing `lang/*.edn` authorities and their hardcoded site SHA-256 pins MUST NOT
 
 The conformance suite under [`lang/ontology-as-code-conformance/`](../../lang/ontology-as-code-conformance/manifest.kotoba) exercises both L0 lexical/IPLD purity and L1 schema/security/identity invariants:
 
-- **Positive fixtures (4):**
+- **Positive fixtures (5):**
   - `positive/minimal_ontology_module.kotoba` — minimal complete ontology module covering all core declaration heads
   - `positive/program_version_and_review.kotoba` — KOTOBA-985 `ProgramVersion` + `Review` + `EvidenceLocator` + `RuleSet` with strict CID separation
   - `positive/safety_and_product_claims.kotoba` — `SafetyClaim` + `ProductDefault` with TCB, negative evidence, residual risk, valid qualification states
   - `positive/action_validate_and_execute.kotoba` — kinetic `ActionContract` with effect row, capabilities, `validate-only` + `validate-and-execute`, receipt requirement, and host-grant authority
-- **Negative fixtures (10, each asserting a distinct fail-closed rejection code):**
+  - `positive/schema_optimization_extensions.kotoba` — `KOTOBA-984` `:kotoba/Decimal128` + `:kotoba/Vector` + `:index-roles` + `:key-visibility` + `:storage-tier` + `:temporal-mode` + `:loss-declaration`
+- **Negative fixtures (15, each asserting a distinct fail-closed rejection code):**
   - `negative/cid_kind_conflation.kotoba` -> `:oac/cid-kind-conflation`
   - `negative/claim_missing_tcb.kotoba` -> `:oac/claim-missing-tcb`
   - `negative/claim_missing_residual_risk.kotoba` -> `:oac/claim-missing-residual-risk`
@@ -275,6 +297,11 @@ The conformance suite under [`lang/ontology-as-code-conformance/`](../../lang/on
   - `negative/unknown_declaration_head.kotoba` -> `:oac/unknown-declaration-head`
   - `negative/invalid_evidence_locator.kotoba` -> `:oac/invalid-evidence-locator`
   - `negative/action_missing_capability.kotoba` -> `:oac/action-missing-capability`
+  - `negative/invalid_index_role.kotoba` -> `:oac/invalid-index-role`
+  - `negative/opaque_unordered_avet_conflict.kotoba` -> `:oac/opaque-unordered-avet-range-conflict`
+  - `negative/invalid_key_visibility.kotoba` -> `:oac/invalid-key-visibility`
+  - `negative/invalid_storage_tier.kotoba` -> `:oac/invalid-storage-tier`
+  - `negative/invalid_temporal_mode.kotoba` -> `:oac/invalid-temporal-mode`
 
 ### Verification Commands
 
