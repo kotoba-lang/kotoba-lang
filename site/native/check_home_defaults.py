@@ -124,8 +124,14 @@ def main():
             src.write_bytes(original)
         src = out / 'product-defaults.edn'; original = src.read_bytes()
         try:
-            src.write_bytes(original + b' ')
-            invoke(image, 'en', 'defaults', expected=7)
+            # Schema-driven OaC ProductDefault refusals: missing evidence, forbidden claim, bad schema
+            for mutated in (
+                original.replace(b':evidence', b':missing-evidence', 1),
+                original.replace(b'not an infinite-disk claim.', b'claims unlimited physical storage.', 1),
+                b'{:kotoba.lang.product-defaults/schema :invalid :claims []}',
+            ):
+                src.write_bytes(mutated)
+                invoke(image, 'en', 'defaults', expected=7)
         finally:
             src.write_bytes(original)
     finally:

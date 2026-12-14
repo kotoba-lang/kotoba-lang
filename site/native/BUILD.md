@@ -247,3 +247,25 @@ source hashes, unsafe links, unterminated fences, unsupported diagrams, escaped
 HTML, UTF-8 text starting with digits, and the source-size bound. Candidate files must remain unchanged by those
 controls. `verify_site.py` includes the Docs content observation, and
 `publish_site.py` requires its successful receipt bound to the final build.
+
+## Native Ontology-as-Code Web Publication (`kotoba/oac/v1`)
+
+After `docs_build.extend` and `research_build.extend`, `build_site.py` runs
+`ontology_build.extend` using the compiled native Kotoba producer
+`ontology_page` (`site/native/oac_sform.kotoba`, `site/native/ontology_page.kotoba`,
+`test/site/native/ontology_page_file.kotoba`). It validates L0 pure-form syntax,
+computes canonical DAG-CBOR CIDv1 values directly in Kotoba, and emits:
+
+- `/ns/kotoba/index.html` (human-readable dereferenceable reference with term and claim anchors)
+- `/ns/kotoba.kotoba` and `/ns/kotoba/claims.kotoba` (canonical pure Kotoba S-form sources)
+- `/ns/kotoba.jsonld` (JSON-LD 1.1 graph)
+- `/ns/kotoba.ttl` (RDF/Turtle vocabulary graph)
+- `/ns/kotoba.osdk.json` (Palantir OSDK metadata projection with explicit loss declaration)
+- `/.well-known/kotoba-ontology.json` (discovery manifest with computed DAG-CBOR CIDs and SHA-256 pins)
+- Updated `_headers` Content-Type / Cache-Control rules and re-derived `sitemap.xml`
+
+Run the observer and real native refusal controls with:
+
+```sh
+python3 site/native/check_ontology.py --build /absolute/path/new-build-directory
+```

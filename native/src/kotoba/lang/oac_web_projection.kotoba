@@ -1,0 +1,167 @@
+;; Native Kotoba Ontology-as-Code (OaC) Web Publication & Schema-Driven
+;; Site Projection Validator (KOTOBA-985).
+;;
+;; Checked and executed by the pinned Amu selfhost compiler (native-typed CI).
+;; Pure values only: no host I/O, no ambient authority, no payload-v2 changes.
+(ns kotoba.lang.oac-web-projection
+  (:export [keyword->badge check-projection-manifest check-safety-claims-doc
+            check-product-defaults-doc]))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+
+(defn- at [m :document k :keyword] :document
+  (if (= :map (document-kind m))
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+
+(defn- text [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- bool-val [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- kind? [d :document k :keyword] :bool
+  (= k (document-kind d)))
+
+(defn- non-empty-str? [d :document] :bool
+  (and (kind? d :string) (> (string-byte-length (text d)) 0)))
+
+(defn- non-empty-str-vec? [v :document] :bool
+  (if (or (not (kind? v :vector)) (= 0 (document-count v)))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (if (non-empty-str? (nth-doc v i))
+            (recur (+ i 1))
+            false))))))
+
+(defn- valid-cidv1-text? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (or (< n 50) (not (= 98 (string-code-point-at s 0))))
+      false
+      (loop [i 1]
+        (if (>= i n)
+          true
+          (let [c (string-code-point-at s i)]
+            (if (or (and (>= c 97) (<= c 122)) (and (>= c 50) (<= c 55)))
+              (recur (+ i 1))
+              false)))))))
+
+(defn- forbidden-absolute? [s :string] :bool
+  (or (>= (string-index-of s "unhackable") 0)
+      (>= (string-index-of s "Unhackable") 0)
+      (>= (string-index-of s "100% secure") 0)
+      (>= (string-index-of s "zero tcb") 0)
+      (>= (string-index-of s "unlimited physical storage") 0)
+      (>= (string-index-of s "infinite disk") 0)
+      (>= (string-index-of s "zero copies everywhere") 0)
+      (>= (string-index-of s "universal speed rank") 0)
+      (>= (string-index-of s "agi achieved") 0)
+      (>= (string-index-of s "cid grants authority") 0)))
+
+;; Generic keyword-to-badge projection eliminating hardcoded claim-id cond tables.
+(defn keyword->badge [kw-doc :document] :string
+  (if (not (kind? kw-doc :keyword))
+    ""
+    (let [s (document-edn-print kw-doc)
+          n (string-byte-length s)]
+      (if (or (<= n 1) (not (= 58 (string-code-point-at s 0))))
+        ""
+        (let [buf (vector-alloc (- n 1))
+              ok (loop [i 1]
+                   (if (= i n)
+                     true
+                     (let [c (string-code-point-at s i)]
+                       (cond (and (>= c 97) (<= c 122))
+                             (let [u (vector-assoc! buf (- i 1) (- c 32))] (recur (+ i 1)))
+                             (or (and (>= c 65) (<= c 90)) (and (>= c 48) (<= c 57)) (= c 45))
+                             (let [u (vector-assoc! buf (- i 1) c)] (recur (+ i 1)))
+                             :else false))))]
+          (if ok (string-from-utf8 (bytes-from-vector-i64 buf)) ""))))))
+
+;; Validates /.well-known/kotoba-ontology.json discovery manifest invariants.
+(defn check-projection-manifest [manifest :document] :keyword
+  (if (not (kind? manifest :map))
+    :oac/invalid-module-header
+    (let [sv (at manifest :schema-version)
+          iri (at manifest :iri-base)
+          ocid (at manifest :ontology-cid)
+          ccid (at manifest :claims-ontology-cid)
+          data-not-auth (at manifest :data-is-not-authority)
+          p2-mod (at manifest :payload-v2-modified)]
+      (if (or (not (and (kind? sv :string) (= (text sv) "kotoba/oac/v1")))
+              (not (and (kind? iri :string) (= (text iri) "https://kotoba-lang.org/ns/kotoba#"))))
+        :oac/invalid-module-header
+        (if (or (not (and (kind? ocid :string) (valid-cidv1-text? (text ocid))))
+                (not (and (kind? ccid :string) (valid-cidv1-text? (text ccid)))))
+          :oac/cid-kind-conflation
+          (if (or (not (and (kind? data-not-auth :bool) (bool-val data-not-auth)))
+                  (not (and (kind? p2-mod :bool) (not (bool-val p2-mod)))))
+            :oac/authority-mint-from-cid
+            :ok))))))
+
+;; Schema-driven bounded SafetyClaims document validator (no hardcoded count = 8).
+(defn check-safety-claims-doc [doc :document] :keyword
+  (if (not (kind? doc :map))
+    :oac/invalid-module-header
+    (let [date (at doc :kotoba.lang.safety-claims/as-of)
+          qual (keyword->badge (at doc :kotoba.lang.safety-claims/qualification))
+          xs (at doc :claims)]
+      (if (or (not (non-empty-str? date)) (= qual "") (not (kind? xs :vector)) (= 0 (document-count xs)))
+        :oac/invalid-module-header
+        (let [n (document-count xs)]
+          (loop [i 0]
+            (if (>= i n)
+              :ok
+              (let [c (nth-doc xs i)
+                    badge (keyword->badge (at c :id))
+                    stmt (at c :claim)
+                    tcb (at c :tcb)
+                    risk (at c :residual-risk)
+                    neg (at c :negative-evidence)]
+                (cond
+                  (or (not (kind? c :map)) (= badge "") (not (non-empty-str? stmt)))
+                  :oac/invalid-module-header
+                  (forbidden-absolute? (text stmt))
+                  :oac/forbidden-absolute-claim
+                  (not (non-empty-str-vec? tcb))
+                  :oac/claim-missing-tcb
+                  (not (non-empty-str-vec? risk))
+                  :oac/claim-missing-residual-risk
+                  (not (non-empty-str-vec? neg))
+                  :oac/invalid-evidence-locator
+                  :else (recur (+ i 1)))))))))))
+
+;; Schema-driven bounded ProductDefaults document validator (no hardcoded count = 10).
+(defn check-product-defaults-doc [doc :document] :keyword
+  (if (not (kind? doc :map))
+    :oac/invalid-module-header
+    (let [schema (at doc :kotoba.lang.product-defaults/schema)
+          xs (at doc :claims)]
+      (if (or (not (document-equal? schema (kw :kotoba.lang.product-defaults/v1)))
+              (not (kind? xs :vector))
+              (= 0 (document-count xs)))
+        :oac/invalid-module-header
+        (let [n (document-count xs)]
+          (loop [i 0]
+            (if (>= i n)
+              :ok
+              (let [c (nth-doc xs i)
+                    st (at c :status)
+                    hl (at c :headline)
+                    body (at c :body)
+                    ev (at c :evidence)]
+                (cond
+                  (or (not (kind? c :map)) (not (kind? st :keyword))
+                      (not (non-empty-str? hl)) (not (non-empty-str? body)))
+                  :oac/invalid-module-header
+                  (or (forbidden-absolute? (text hl)) (forbidden-absolute? (text body)))
+                  :oac/forbidden-absolute-claim
+                  (not (non-empty-str-vec? ev))
+                  :oac/invalid-evidence-locator
+                  :else (recur (+ i 1)))))))))))

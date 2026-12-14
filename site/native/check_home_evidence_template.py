@@ -120,7 +120,8 @@ def main():
         for name in ('generator.cljk','embench-parity.json','safety-claims.edn','docs-release.edn'):
             src=out/name; original=src.read_bytes()
             try:
-                src.write_bytes(original+b' ');invoke(image, 'en', expected=7)
+                mutated = original.replace(b':tcb', b':missing-tcb', 1) if name == 'safety-claims.edn' else original + b' '
+                src.write_bytes(mutated);invoke(image, 'en', expected=7)
             finally: src.write_bytes(original)
     finally:
         if fd != 3:

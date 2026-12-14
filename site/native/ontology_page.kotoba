@@ -1,0 +1,795 @@
+(ns site.native.ontology-page
+  (:export [render-sform render-jsonld render-turtle render-osdk render-html
+            render-manifest render-headers])
+  (:require [site.native.oac-sform :as sf] [multiformats.sha256 :as sha]))
+
+;; Native Kotoba Web Dereferenceability & Publication Publisher (kotoba/oac/v1).
+;; Generates deterministic HTML, JSON-LD 1.1, RDF/Turtle, OSDK metadata,
+;; .well-known/kotoba-ontology.json, and Cloudflare _headers directly from
+;; canonical pure Kotoba S-form modules (lang/ontology-as-code.kotoba and
+;; lang/claims.kotoba). Zero hardcoded CIDs, zero Python rendering.
+
+(defn- size [s :string] :i64 (string-byte-length s))
+(defn- width [c :i64] :i64 (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+(defn- cat2 [a :string b :string] :string (string-concat a b))
+(defn- cat3 [a :string b :string c :string] :string (string-concat (string-concat a b) c))
+(defn- cat4 [a :string b :string c :string d :string] :string (cat2 (cat2 a b) (cat2 c d)))
+(defn- cat5 [a :string b :string c :string d :string e :string] :string (cat2 (cat3 a b c) (cat2 d e)))
+(defn- cat6 [a :string b :string c :string d :string e :string f :string] :string (cat2 (cat3 a b c) (cat3 d e f)))
+(defn- sha-hex [s :string] :string
+  (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 s))))
+
+;; Binary-carry string builder (identical pattern to site.native.docs-page).
+(defn- builder [] [:map :i64 :string] (typed-map-new [:map :i64 :string]))
+(defn- slot [slots [:map :i64 :string] i :i64] :string
+  (option-value-of [:option :string] (typed-map-get [:map :i64 :string] slots i) ""))
+(defn- b-add [slots [:map :i64 :string] text :string] [:map :i64 :string]
+  (if (= (size text) 0)
+    slots
+    (loop [level 0 pending text out slots]
+      (let [older (slot out level)]
+        (if (= (size older) 0)
+          (typed-map-assoc [:map :i64 :string] out level pending)
+          (recur (+ level 1) (string-concat older pending)
+                 (typed-map-assoc [:map :i64 :string] out level "")))))))
+(defn- b-join [slots [:map :i64 :string]] :string
+  (loop [i 0 out ""]
+    (if (>= i (typed-map-count [:map :i64 :string] slots))
+      out
+      (let [chunk (slot slots i)]
+        (recur (+ i 1) (if (= (size chunk) 0) out (string-concat chunk out)))))))
+
+(defn- esc-html [s :string] :string
+  (let [n (size s)]
+    (loop [i 0 start 0 out (builder)]
+      (if (>= i n)
+        (b-join (b-add out (string-substring s start n)))
+        (let [c (string-code-point-at s i) nxt (+ i (width c))
+              rep (case c 34 "&quot;" 38 "&amp;" 60 "&lt;" 62 "&gt;" "")]
+          (if (= (size rep) 0)
+            (recur nxt start out)
+            (recur nxt nxt (b-add out (cat2 (string-substring s start i) rep)))))))))
+
+(defn- esc-json [s :string] :string
+  (let [n (size s)]
+    (loop [i 0 start 0 out (builder)]
+      (if (>= i n)
+        (cat3 "\"" (b-join (b-add out (string-substring s start n))) "\"")
+        (let [c (string-code-point-at s i) nxt (+ i (width c))
+              rep (case c 34 "\\\"" 92 "\\\\" 10 "\\n" 13 "\\r" 9 "\\t" "")]
+          (if (= (size rep) 0)
+            (recur nxt start out)
+            (recur nxt nxt (b-add out (cat2 (string-substring s start i) rep)))))))))
+
+(defn- esc-ttl [s :string] :string (esc-json s))
+
+;; ============================================================================
+;; S-form Extraction Helpers
+;; ============================================================================
+
+(defn- root-bounds [src :string] :vector-i64
+  (if (not (sf/pure-form-ok? src))
+    (vector-i64 -1 -1)
+    (let [n (size src) s (sf/skip-ws src 0) e (if (< s n) (sf/form-end src s) -1)]
+      (if (or (< e 0) (not (= (sf/skip-ws src e) n)) (not (= (string-code-point-at src s) 40)))
+        (vector-i64 -1 -1)
+        (let [h (sf/list-nth-span src s e 0)
+              hs (vector-at h 0) he (vector-at h 1)]
+          (if (and (>= hs 0) (string=? (string-substring src hs he) "ontology"))
+            (vector-i64 s e)
+            (vector-i64 -1 -1)))))))
+
+(defn- span-text [src :string sp :vector-i64] :string
+  (let [s (vector-at sp 0) e (vector-at sp 1)]
+    (if (or (< s 0) (<= e s)) "" (string-substring src s e))))
+
+(defn- span-str [src :string sp :vector-i64] :string
+  (let [s (vector-at sp 0) e (vector-at sp 1)]
+    (if (and (>= s 0) (>= (- e s) 2) (= (string-code-point-at src s) 34))
+      (sf/unquote-string src s e)
+      "")))
+
+(defn- strip-colon [kw :string] :string
+  (if (and (> (size kw) 0) (= (string-code-point-at kw 0) 58))
+    (string-substring kw 1 (size kw))
+    kw))
+
+(defn- kw-local [kw :string] :string
+  (let [bare (strip-colon kw)
+        slash (string-index-of bare "/")]
+    (if (< slash 0) bare (string-substring bare (+ slash 1) (size bare)))))
+
+(defn- kw-ns [kw :string] :string
+  (let [bare (strip-colon kw)
+        slash (string-index-of bare "/")]
+    (if (< slash 0) "" (string-substring bare 0 slash))))
+
+(defn- kw->iri [kw :string iri-base :string] :string
+  (let [ns (kw-ns kw) loc (kw-local kw)]
+    (cond
+      (string=? ns "kotoba") (cat2 iri-base loc)
+      (string=? ns "cid") (cat3 iri-base "cid/" loc)
+      (string=? ns "oac") (cat3 iri-base "oac/" loc)
+      (string=? ns "host") (cat3 iri-base "host/" loc)
+      (string=? ns "action") (cat3 iri-base "action/" loc)
+      (= (size ns) 0) (cat2 iri-base loc)
+      :else (cat4 iri-base ns "/" loc))))
+
+(defn- kw->anchor [kw :string] :string
+  (let [ns (kw-ns kw) loc (kw-local kw)]
+    (cond
+      (string=? ns "kotoba") loc
+      (= (size ns) 0) loc
+      :else (cat3 ns "/" loc))))
+
+(defn- kw->ttl-term [kw :string iri-base :string] :string
+  (let [ns (kw-ns kw) loc (kw-local kw)]
+    (if (and (string=? ns "kotoba") (< (string-index-of loc "/") 0))
+      (cat2 "kotoba:" loc)
+      (cat3 "<" (kw->iri kw iri-base) ">"))))
+
+(defn- clause-str [src :string s :i64 e :i64 skip-n :i64 key :string] :string
+  (span-str src (sf/clause-val-span src s e skip-n key)))
+
+(defn- clause-tok [src :string s :i64 e :i64 skip-n :i64 key :string] :string
+  (span-text src (sf/clause-val-span src s e skip-n key)))
+
+(defn- seq-str-json-array [src :string sp :vector-i64] :string
+  (let [s (vector-at sp 0) e (vector-at sp 1)]
+    (if (< s 0)
+      "[]"
+      (let [first-p (if (= (string-code-point-at src s) 35) (+ s 2) (+ s 1))
+            limit (- e 1)]
+        (loop [p (sf/skip-ws src first-p) idx 0 out (b-add (builder) "[")]
+          (if (>= p limit)
+            (b-join (b-add out "]"))
+            (let [ce (sf/form-end src p)]
+              (if (or (< ce 0) (> ce limit))
+                "[]"
+                (let [sep (if (= idx 0) "" ", ")
+                      val (if (= (string-code-point-at src p) 34)
+                            (esc-json (sf/unquote-string src p ce))
+                            (esc-json (strip-colon (string-substring src p ce))))]
+                  (recur (sf/skip-ws src ce) (+ idx 1) (b-add out (cat2 sep val))))))))))))
+
+(defn- seq-iri-json-array [src :string sp :vector-i64 iri-base :string] :string
+  (let [s (vector-at sp 0) e (vector-at sp 1)]
+    (if (< s 0)
+      "[]"
+      (let [first-p (if (= (string-code-point-at src s) 35) (+ s 2) (+ s 1))
+            limit (- e 1)]
+        (loop [p (sf/skip-ws src first-p) idx 0 out (b-add (builder) "[")]
+          (if (>= p limit)
+            (b-join (b-add out "]"))
+            (let [ce (sf/form-end src p)]
+              (if (or (< ce 0) (> ce limit))
+                "[]"
+                (let [sep (if (= idx 0) "" ", ")
+                      tok (string-substring src p ce)
+                      iri (kw->iri tok iri-base)]
+                  (recur (sf/skip-ws src ce) (+ idx 1) (b-add out (cat2 sep (esc-json iri)))))))))))))
+
+(defn- seq-join-plain [src :string sp :vector-i64 glue :string] :string
+  (let [s (vector-at sp 0) e (vector-at sp 1)]
+    (if (< s 0)
+      ""
+      (let [first-p (if (= (string-code-point-at src s) 35) (+ s 2) (+ s 1))
+            limit (- e 1)]
+        (loop [p (sf/skip-ws src first-p) idx 0 out (builder)]
+          (if (>= p limit)
+            (b-join out)
+            (let [ce (sf/form-end src p)]
+              (if (or (< ce 0) (> ce limit))
+                ""
+                (let [sep (if (= idx 0) "" glue)
+                      val (if (= (string-code-point-at src p) 34)
+                            (sf/unquote-string src p ce)
+                            (string-substring src p ce))]
+                  (recur (sf/skip-ws src ce) (+ idx 1) (b-add out (cat2 sep val))))))))))))
+
+(defn- count-decls-of [src :string head-want :string kind-want :string] :i64
+  (let [rb (root-bounds src) rs (vector-at rb 0) re (vector-at rb 1)]
+    (if (< rs 0)
+      0
+      (let [limit (- re 1)]
+        (loop [p (sf/skip-ws src (+ rs 1)) idx 0 cnt 0]
+          (if (>= p limit)
+            cnt
+            (let [ce (sf/form-end src p)]
+              (if (or (< ce 0) (> ce limit))
+                cnt
+                (if (and (>= idx 2) (= (string-code-point-at src p) 40))
+                  (let [hd (span-text src (sf/list-nth-span src p ce 0))
+                        match-hd (string=? hd head-want)
+                        match-kind (if (= (size kind-want) 0)
+                                     true
+                                     (string=? (clause-tok src p ce 2 ":kind") kind-want))]
+                    (recur (sf/skip-ws src ce) (+ idx 1) (if (and match-hd match-kind) (+ cnt 1) cnt)))
+                  (recur (sf/skip-ws src ce) (+ idx 1) cnt))))))))))
+
+;; ============================================================================
+;; Mode 1: Canonical S-form pass-through (verified L0 + ontology root)
+;; ============================================================================
+
+(defn render-sform [src :string] [:option :string]
+  (let [rb (root-bounds src)
+        cid (if (>= (vector-at rb 0) 0) (sf/form-dag-cbor-cid src) "")]
+    (if (= (size cid) 0)
+      (option-none-of [:option :string])
+      (option-some-of [:option :string] src))))
+
+;; ============================================================================
+;; Mode 2: JSON-LD 1.1 Projection (/ns/kotoba.jsonld)
+;; ============================================================================
+
+(defn- decl->jsonld [src :string s :i64 e :i64 iri-base :string] :string
+  (let [hd (span-text src (sf/list-nth-span src s e 0))
+        id (span-text src (sf/list-nth-span src s e 1))]
+    (if (or (= (size hd) 0) (= (size id) 0) (= (string-code-point-at hd 0) 58))
+      ""
+      (let [meaning (clause-str src s e 2 ":meaning")]
+        (cond
+          (string=? hd "datatype")
+          (let [ik (strip-colon (clause-tok src s e 2 ":ipld-kind"))
+                ck (clause-tok src s e 2 ":cid-kind")
+                df (sf/clause-val-span src s e 2 ":disjoint-from")
+                base (cat5 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                           ", \"@type\": [\"rdfs:Datatype\", \"kotoba:Datatype\"], \"rdfs:label\": " (esc-json (strip-colon id))
+                           (cat2 ", \"kotoba:ipldKind\": " (esc-json ik)))
+                with-cid (if (> (size ck) 0)
+                           (cat4 base ", \"kotoba:cidKind\": " (esc-json (strip-colon ck))
+                                 (cat2 ", \"kotoba:disjointFrom\": " (seq-iri-json-array src df iri-base)))
+                           base)]
+            (cat3 with-cid ", \"rdfs:comment\": " (cat2 (esc-json meaning) "}")))
+
+          (string=? hd "interface")
+          (cat6 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                ", \"@type\": [\"rdfs:Class\", \"kotoba:Interface\"], \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat4 ", \"rdfs:subClassOf\": " (seq-iri-json-array src (sf/clause-val-span src s e 2 ":extends") iri-base)
+                      ", \"kotoba:properties\": " (seq-iri-json-array src (sf/clause-val-span src s e 2 ":properties") iri-base))
+                (cat3 ", \"rdfs:comment\": " (esc-json meaning) "}"))
+
+          (string=? hd "class")
+          (cat6 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                ", \"@type\": [\"rdfs:Class\", \"kotoba:Class\"], \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat4 ", \"rdfs:subClassOf\": " (seq-iri-json-array src (sf/clause-val-span src s e 2 ":extends") iri-base)
+                      ", \"kotoba:implements\": " (seq-iri-json-array src (sf/clause-val-span src s e 2 ":implements") iri-base))
+                (cat5 ", \"kotoba:identityKind\": " (esc-json (kw->iri (clause-tok src s e 2 ":identity-kind") iri-base))
+                      ", \"rdfs:comment\": " (esc-json meaning) "}"))
+
+          (string=? hd "property")
+          (cat6 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                ", \"@type\": [\"rdf:Property\", \"kotoba:Property\"], \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat4 ", \"rdfs:domain\": " (esc-json (kw->iri (clause-tok src s e 2 ":domain") iri-base))
+                      ", \"rdfs:range\": " (esc-json (kw->iri (clause-tok src s e 2 ":range") iri-base)))
+                (cat5 ", \"kotoba:cardinality\": " (esc-json (strip-colon (clause-tok src s e 2 ":cardinality")))
+                      ", \"kotoba:identityRole\": " (esc-json (strip-colon (clause-tok src s e 2 ":identity-role")))
+                      (cat3 ", \"rdfs:comment\": " (esc-json meaning) "}")))
+
+          (string=? hd "relation")
+          (cat6 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                ", \"@type\": [\"rdf:Property\", \"kotoba:Relation\"], \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat4 ", \"rdfs:domain\": " (esc-json (kw->iri (clause-tok src s e 2 ":domain") iri-base))
+                      ", \"rdfs:range\": " (esc-json (kw->iri (clause-tok src s e 2 ":range") iri-base)))
+                (cat5 ", \"kotoba:cardinality\": " (esc-json (strip-colon (clause-tok src s e 2 ":cardinality")))
+                      ", \"kotoba:direction\": " (esc-json (strip-colon (clause-tok src s e 2 ":direction")))
+                      (cat3 ", \"rdfs:comment\": " (esc-json meaning) "}")))
+
+          (string=? hd "qualification-state")
+          (cat6 "    {\"@id\": " (esc-json (cat3 iri-base "qualification/" (strip-colon id)))
+                ", \"@type\": \"kotoba:QualificationState\", \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat2 ", \"kotoba:presentTenseAllowed\": " (clause-tok src s e 2 ":present-tense-allowed"))
+                (cat3 ", \"rdfs:comment\": " (esc-json meaning) "}"))
+
+          (string=? hd "forbidden-claim")
+          (cat6 "    {\"@id\": " (esc-json (cat3 iri-base "forbidden-claim/" (strip-colon id)))
+                ", \"@type\": \"kotoba:ForbiddenClaim\", \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat2 ", \"kotoba:patterns\": " (seq-str-json-array src (sf/clause-val-span src s e 2 ":patterns")))
+                (cat3 ", \"rdfs:comment\": " (esc-json (clause-str src s e 2 ":reason")) "}"))
+
+          (string=? hd "invariant")
+          (cat6 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                ", \"@type\": \"kotoba:Invariant\", \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat4 ", \"kotoba:layer\": " (esc-json (strip-colon (clause-tok src s e 2 ":layer")))
+                      ", \"kotoba:code\": " (esc-json (strip-colon (clause-tok src s e 2 ":code"))))
+                (cat3 ", \"rdfs:comment\": " (esc-json meaning) "}"))
+
+          (string=? hd "ruleset")
+          (cat6 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                ", \"@type\": \"kotoba:RuleSet\", \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat2 ", \"kotoba:version\": " (esc-json (clause-str src s e 2 ":version")))
+                ", \"kotoba:deterministic\": true}")
+
+          (string=? hd "projection")
+          (cat6 "    {\"@id\": " (esc-json (kw->iri id iri-base))
+                ", \"@type\": \"kotoba:ProjectionContract\", \"rdfs:label\": " (esc-json (strip-colon id))
+                (cat4 ", \"kotoba:target\": " (esc-json (strip-colon (clause-tok src s e 2 ":target")))
+                      ", \"kotoba:route\": " (esc-json (clause-str src s e 2 ":route")))
+                (cat5 ", \"kotoba:mediaType\": " (esc-json (clause-str src s e 2 ":media-type"))
+                      ", \"kotoba:lossDeclaration\": " (seq-str-json-array src (sf/clause-val-span src s e 2 ":loss-declaration"))
+                      (cat3 ", \"rdfs:comment\": " (esc-json meaning) "}")))
+
+          (string=? hd "claim")
+          (let [kind (clause-tok src s e 2 ":kind")
+                is-safety (string=? kind ":safety-claim")
+                prefix (if is-safety "claim/" "product-default/")
+                ctype (if is-safety "kotoba:SafetyClaim" "kotoba:ProductDefault")
+                qual (strip-colon (clause-tok src s e 2 ":qualification"))
+                stmt (clause-str src s e 2 ":statement")
+                owner (clause-str src s e 2 ":owner")]
+            (cat6 "    {\"@id\": " (esc-json (cat3 iri-base prefix (strip-colon id)))
+                  ", \"@type\": " (esc-json ctype)
+                  (cat4 ", \"rdfs:label\": " (esc-json (strip-colon id))
+                        ", \"kotoba:qualificationState\": " (esc-json qual))
+                  (cat5 ", \"kotoba:claimOwner\": " (esc-json owner)
+                        ", \"kotoba:claimStatement\": " (esc-json stmt)
+                        (cat5 ", \"kotoba:tcb\": " (seq-str-json-array src (sf/clause-val-span src s e 2 ":tcb"))
+                              ", \"kotoba:residualRisk\": " (seq-str-json-array src (sf/clause-val-span src s e 2 ":residual-risk")) "}"))))
+
+          :else "")))))
+
+(defn- append-jsonld-decls [src :string iri-base :string out [:map :i64 :string] first-already :bool] [:map :i64 :string]
+  (let [rb (root-bounds src) rs (vector-at rb 0) re (vector-at rb 1) limit (- re 1)]
+    (loop [p (sf/skip-ws src (+ rs 1)) idx 0 emitted first-already acc out]
+      (if (>= p limit)
+        acc
+        (let [ce (sf/form-end src p)]
+          (if (or (< ce 0) (> ce limit))
+            acc
+            (if (and (>= idx 2) (= (string-code-point-at src p) 40))
+              (let [entry (decl->jsonld src p ce iri-base)]
+                (if (= (size entry) 0)
+                  (recur (sf/skip-ws src ce) (+ idx 1) emitted acc)
+                  (recur (sf/skip-ws src ce) (+ idx 1) true
+                         (b-add acc (cat2 (if emitted ",\n" "") entry)))))
+              (recur (sf/skip-ws src ce) (+ idx 1) emitted acc))))))))
+
+(defn render-jsonld [core-src :string claims-src :string] [:option :string]
+  (let [rb (root-bounds core-src) rs (vector-at rb 0) re (vector-at rb 1)
+        cb (root-bounds claims-src) cs (vector-at cb 0)
+        core-cid (if (>= rs 0) (sf/form-dag-cbor-cid core-src) "")
+        claims-cid (if (>= cs 0) (sf/form-dag-cbor-cid claims-src) "")]
+    (if (or (= (size core-cid) 0) (= (size claims-cid) 0))
+      (option-none-of [:option :string])
+      (let [iri-base (clause-str core-src rs re 2 ":iri-base")
+            schema-v (clause-str core-src rs re 2 ":schema-version")
+            status (strip-colon (clause-tok core-src rs re 2 ":status"))
+            as-of (clause-str core-src rs re 2 ":as-of")
+            auth (clause-str core-src rs re 2 ":authority")
+            hdr (cat5 "{\n  \"@context\": {\n    \"kotoba\": " (esc-json iri-base)
+                      ",\n    \"rdf\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#\",\n    \"rdfs\": \"http://www.w3.org/2000/01/rdf-schema#\",\n    \"prov\": \"http://www.w3.org/ns/prov#\",\n    \"xsd\": \"http://www.w3.org/2001/XMLSchema#\"\n  },\n  \"@graph\": [\n    {\"@id\": "
+                      (esc-json iri-base)
+                      (cat5 ", \"@type\": \"kotoba:Ontology\", \"kotoba:schemaVersion\": " (esc-json schema-v)
+                            ", \"kotoba:status\": " (esc-json status)
+                            (cat5 ", \"kotoba:asOf\": " (esc-json as-of)
+                                  ", \"kotoba:authority\": " (esc-json auth)
+                                  (cat5 ", \"kotoba:ontologyCid\": " (esc-json core-cid)
+                                        ", \"kotoba:claimsOntologyCid\": " (esc-json claims-cid)
+                                        ", \"kotoba:dataIsNotAuthority\": true, \"kotoba:lossDeclaration\": [\"Pure-form keyword/symbol distinction flattened to JSON-LD @id strings\", \"Signed i64 values beyond 2^53-1 serialized as typed decimal strings\"]}"))))
+            b1 (b-add (builder) hdr)
+            b2 (append-jsonld-decls core-src iri-base b1 true)
+            b3 (append-jsonld-decls claims-src iri-base b2 true)]
+        (option-some-of [:option :string] (b-join (b-add b3 "\n  ]\n}\n")))))))
+
+;; ============================================================================
+;; Mode 3: RDF/Turtle Projection (/ns/kotoba.ttl)
+;; ============================================================================
+
+(defn- seq-ttl-objects [src :string sp :vector-i64 iri-base :string] :string
+  (let [s (vector-at sp 0) e (vector-at sp 1)]
+    (if (< s 0)
+      ""
+      (let [first-p (if (= (string-code-point-at src s) 35) (+ s 2) (+ s 1))
+            limit (- e 1)]
+        (loop [p (sf/skip-ws src first-p) idx 0 out (builder)]
+          (if (>= p limit)
+            (b-join out)
+            (let [ce (sf/form-end src p)]
+              (if (or (< ce 0) (> ce limit))
+                ""
+                (let [sep (if (= idx 0) "" ", ")
+                      term (kw->ttl-term (string-substring src p ce) iri-base)]
+                  (recur (sf/skip-ws src ce) (+ idx 1) (b-add out (cat2 sep term))))))))))))
+
+(defn- decl->turtle [src :string s :i64 e :i64 iri-base :string] :string
+  (let [hd (span-text src (sf/list-nth-span src s e 0))
+        id (span-text src (sf/list-nth-span src s e 1))]
+    (if (or (= (size hd) 0) (= (size id) 0) (= (string-code-point-at hd 0) 58))
+      ""
+      (let [meaning (clause-str src s e 2 ":meaning")]
+        (cond
+          (string=? hd "datatype")
+          (cat4 (kw->ttl-term id iri-base) " a rdfs:Datatype, kotoba:Datatype ;\n  rdfs:label "
+                (esc-ttl (strip-colon id))
+                (cat5 " ;\n  kotoba:ipldKind " (esc-ttl (strip-colon (clause-tok src s e 2 ":ipld-kind")))
+                      " ;\n  rdfs:comment " (esc-ttl meaning) " .\n\n"))
+
+          (string=? hd "interface")
+          (let [ext (seq-ttl-objects src (sf/clause-val-span src s e 2 ":extends") iri-base)]
+            (cat4 (kw->ttl-term id iri-base) " a rdfs:Class, kotoba:Interface ;\n  rdfs:label "
+                  (esc-ttl (strip-colon id))
+                  (cat3 (if (> (size ext) 0) (cat2 " ;\n  rdfs:subClassOf " ext) "")
+                        " ;\n  rdfs:comment " (cat2 (esc-ttl meaning) " .\n\n"))))
+
+          (string=? hd "class")
+          (let [ext (seq-ttl-objects src (sf/clause-val-span src s e 2 ":extends") iri-base)
+                imp (seq-ttl-objects src (sf/clause-val-span src s e 2 ":implements") iri-base)]
+            (cat4 (kw->ttl-term id iri-base) " a rdfs:Class, kotoba:Class ;\n  rdfs:label "
+                  (esc-ttl (strip-colon id))
+                  (cat4 (if (> (size ext) 0) (cat2 " ;\n  rdfs:subClassOf " ext) "")
+                        (if (> (size imp) 0) (cat2 " ;\n  kotoba:implements " imp) "")
+                        (cat2 " ;\n  kotoba:identityKind " (kw->ttl-term (clause-tok src s e 2 ":identity-kind") iri-base))
+                        (cat3 " ;\n  rdfs:comment " (esc-ttl meaning) " .\n\n"))))
+
+          (string=? hd "property")
+          (cat5 (kw->ttl-term id iri-base) " a rdf:Property, kotoba:Property ;\n  rdfs:label "
+                (esc-ttl (strip-colon id))
+                (cat4 " ;\n  rdfs:domain " (kw->ttl-term (clause-tok src s e 2 ":domain") iri-base)
+                      " ;\n  rdfs:range " (kw->ttl-term (clause-tok src s e 2 ":range") iri-base))
+                (cat3 " ;\n  rdfs:comment " (esc-ttl meaning) " .\n\n"))
+
+          (string=? hd "relation")
+          (cat5 (kw->ttl-term id iri-base) " a rdf:Property, kotoba:Relation ;\n  rdfs:label "
+                (esc-ttl (strip-colon id))
+                (cat4 " ;\n  rdfs:domain " (kw->ttl-term (clause-tok src s e 2 ":domain") iri-base)
+                      " ;\n  rdfs:range " (kw->ttl-term (clause-tok src s e 2 ":range") iri-base))
+                (cat3 " ;\n  rdfs:comment " (esc-ttl meaning) " .\n\n"))
+
+          (string=? hd "qualification-state")
+          (cat4 "<" iri-base "qualification/"
+                (cat4 (strip-colon id) "> a kotoba:QualificationState ;\n  rdfs:label " (esc-ttl (strip-colon id))
+                      (cat3 " ;\n  rdfs:comment " (esc-ttl meaning) " .\n\n")))
+
+          (string=? hd "forbidden-claim")
+          (cat4 "<" iri-base "forbidden-claim/"
+                (cat4 (strip-colon id) "> a kotoba:ForbiddenClaim ;\n  rdfs:label " (esc-ttl (strip-colon id))
+                      (cat3 " ;\n  rdfs:comment " (esc-ttl (clause-str src s e 2 ":reason")) " .\n\n")))
+
+          (string=? hd "invariant")
+          (cat4 (kw->ttl-term id iri-base) " a kotoba:Invariant ;\n  rdfs:label "
+                (esc-ttl (strip-colon id))
+                (cat3 " ;\n  rdfs:comment " (esc-ttl meaning) " .\n\n"))
+
+          (string=? hd "projection")
+          (cat4 (kw->ttl-term id iri-base) " a kotoba:ProjectionContract ;\n  rdfs:label "
+                (esc-ttl (strip-colon id))
+                (cat5 " ;\n  kotoba:route " (esc-ttl (clause-str src s e 2 ":route"))
+                      " ;\n  rdfs:comment " (esc-ttl meaning) " .\n\n"))
+
+          (string=? hd "claim")
+          (let [kind (clause-tok src s e 2 ":kind")
+                is-safety (string=? kind ":safety-claim")
+                prefix (if is-safety "claim/" "product-default/")
+                ctype (if is-safety "kotoba:SafetyClaim" "kotoba:ProductDefault")]
+            (cat4 "<" iri-base prefix
+                  (cat4 (strip-colon id) "> a " ctype
+                        (cat5 " ;\n  rdfs:label " (esc-ttl (strip-colon id))
+                              " ;\n  kotoba:qualificationState " (esc-ttl (strip-colon (clause-tok src s e 2 ":qualification")))
+                              (cat3 " ;\n  kotoba:claimStatement " (esc-ttl (clause-str src s e 2 ":statement")) " .\n\n")))))
+
+          :else "")))))
+
+(defn- append-turtle-decls [src :string iri-base :string out [:map :i64 :string]] [:map :i64 :string]
+  (let [rb (root-bounds src) rs (vector-at rb 0) re (vector-at rb 1) limit (- re 1)]
+    (loop [p (sf/skip-ws src (+ rs 1)) idx 0 acc out]
+      (if (>= p limit)
+        acc
+        (let [ce (sf/form-end src p)]
+          (if (or (< ce 0) (> ce limit))
+            acc
+            (if (and (>= idx 2) (= (string-code-point-at src p) 40))
+              (recur (sf/skip-ws src ce) (+ idx 1) (b-add acc (decl->turtle src p ce iri-base)))
+              (recur (sf/skip-ws src ce) (+ idx 1) acc))))))))
+
+(defn render-turtle [core-src :string claims-src :string] [:option :string]
+  (let [rb (root-bounds core-src) rs (vector-at rb 0) re (vector-at rb 1)
+        cb (root-bounds claims-src) cs (vector-at cb 0)
+        core-cid (if (>= rs 0) (sf/form-dag-cbor-cid core-src) "")
+        claims-cid (if (>= cs 0) (sf/form-dag-cbor-cid claims-src) "")]
+    (if (or (= (size core-cid) 0) (= (size claims-cid) 0))
+      (option-none-of [:option :string])
+      (let [iri-base (clause-str core-src rs re 2 ":iri-base")
+            schema-v (clause-str core-src rs re 2 ":schema-version")
+            hdr (cat6 "@prefix kotoba: <" iri-base "> .\n@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n@prefix prov: <http://www.w3.org/ns/prov#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n<"
+                      iri-base
+                      "> a kotoba:Ontology ;\n  kotoba:schemaVersion "
+                      (cat4 (esc-ttl schema-v) " ;\n  kotoba:ontologyCid " (esc-ttl core-cid)
+                            (cat4 " ;\n  kotoba:claimsOntologyCid " (esc-ttl claims-cid)
+                                  " ;\n  kotoba:lossDeclaration \"Action effect-row and capability intersection semantics stay outside RDF/OWL\" ;\n  rdfs:comment \"Derived RDF/Turtle projection of canonical Kotoba S-form ontology (Data != Authority).\" .\n\n" "")))
+            b1 (b-add (builder) hdr)
+            b2 (append-turtle-decls core-src iri-base b1)
+            b3 (append-turtle-decls claims-src iri-base b2)]
+        (option-some-of [:option :string] (b-join b3))))))
+
+;; ============================================================================
+;; Mode 4: Palantir OSDK Metadata Projection (/ns/kotoba.osdk.json)
+;; ============================================================================
+
+(defn- collect-osdk-kind [src :string head-want :string iri-base :string] :string
+  (let [rb (root-bounds src) rs (vector-at rb 0) re (vector-at rb 1) limit (- re 1)]
+    (loop [p (sf/skip-ws src (+ rs 1)) idx 0 cnt 0 out (b-add (builder) "[")]
+      (if (>= p limit)
+        (b-join (b-add out "]"))
+        (let [ce (sf/form-end src p)]
+          (if (or (< ce 0) (> ce limit))
+            "[]"
+            (if (and (>= idx 2) (= (string-code-point-at src p) 40))
+              (let [hd (span-text src (sf/list-nth-span src p ce 0))
+                    id (span-text src (sf/list-nth-span src p ce 1))]
+                (if (string=? hd head-want)
+                  (let [sep (if (= cnt 0) "" ",\n")
+                        meaning (clause-str src p ce 2 ":meaning")
+                        item
+                        (cond
+                          (string=? hd "class")
+                          (cat6 "    {\"apiName\": " (esc-json (kw-local id))
+                                ", \"iri\": " (esc-json (kw->iri id iri-base))
+                                (cat4 ", \"identityKind\": " (esc-json (strip-colon (clause-tok src p ce 2 ":identity-kind")))
+                                      ", \"requiredProperties\": " (seq-str-json-array src (sf/clause-val-span src p ce 2 ":required")))
+                                (cat5 ", \"optionalProperties\": " (seq-str-json-array src (sf/clause-val-span src p ce 2 ":optional"))
+                                      ", \"description\": " (esc-json meaning) "}"))
+                          (string=? hd "relation")
+                          (cat6 "    {\"apiName\": " (esc-json (kw-local id))
+                                ", \"iri\": " (esc-json (kw->iri id iri-base))
+                                (cat4 ", \"domain\": " (esc-json (kw-local (clause-tok src p ce 2 ":domain")))
+                                      ", \"range\": " (esc-json (kw-local (clause-tok src p ce 2 ":range"))))
+                                (cat5 ", \"cardinality\": " (esc-json (strip-colon (clause-tok src p ce 2 ":cardinality")))
+                                      ", \"direction\": " (esc-json (strip-colon (clause-tok src p ce 2 ":direction")))
+                                      (cat3 ", \"description\": " (esc-json meaning) "}")))
+                          :else
+                          (cat6 "    {\"apiName\": " (esc-json (kw-local id))
+                                ", \"iri\": " (esc-json (kw->iri id iri-base))
+                                ", \"description\": " (cat2 (esc-json meaning) "}")))]
+                    (recur (sf/skip-ws src ce) (+ idx 1) (+ cnt 1) (b-add out (cat2 sep item))))
+                  (recur (sf/skip-ws src ce) (+ idx 1) cnt out)))
+              (recur (sf/skip-ws src ce) (+ idx 1) cnt out))))))))
+
+(defn- osdk-loss-declaration [src :string] :string
+  (let [rb (root-bounds src) rs (vector-at rb 0) re (vector-at rb 1) limit (- re 1)]
+    (loop [p (sf/skip-ws src (+ rs 1)) idx 0]
+      (if (>= p limit)
+        "[]"
+        (let [ce (sf/form-end src p)]
+          (if (or (< ce 0) (> ce limit))
+            "[]"
+            (if (and (>= idx 2) (= (string-code-point-at src p) 40)
+                     (string=? (span-text src (sf/list-nth-span src p ce 0)) "projection")
+                     (string=? (span-text src (sf/list-nth-span src p ce 1)) ":kotoba/osdk-ts-view"))
+              (seq-str-json-array src (sf/clause-val-span src p ce 2 ":loss-declaration"))
+              (recur (sf/skip-ws src ce) (+ idx 1)))))))))
+
+(defn render-osdk [core-src :string] [:option :string]
+  (let [rb (root-bounds core-src) rs (vector-at rb 0) re (vector-at rb 1)
+        core-cid (if (>= rs 0) (sf/form-dag-cbor-cid core-src) "")]
+    (if (= (size core-cid) 0)
+      (option-none-of [:option :string])
+      (let [iri-base (clause-str core-src rs re 2 ":iri-base")
+            schema-v (clause-str core-src rs re 2 ":schema-version")
+            loss (osdk-loss-declaration core-src)
+            objs (collect-osdk-kind core-src "class" iri-base)
+            ifaces (collect-osdk-kind core-src "interface" iri-base)
+            links (collect-osdk-kind core-src "relation" iri-base)
+            out (b-add (builder)
+                  (cat5 "{\n  \"schemaVersion\": " (esc-json schema-v)
+                        ",\n  \"projection\": \"kotoba/osdk-ts-view\",\n  \"iriBase\": " (esc-json iri-base)
+                        (cat5 ",\n  \"ontologyCid\": " (esc-json core-cid)
+                              ",\n  \"deterministic\": true,\n  \"dataIsNotAuthority\": true,\n  \"lossDeclaration\": " loss
+                              ",\n  \"objectTypes\": [\n")))]
+        (let [o2 (b-add out (cat4 (string-substring objs 1 (- (size objs) 1)) "\n  ],\n  \"interfaces\": [\n"
+                                  (string-substring ifaces 1 (- (size ifaces) 1)) "\n  ],\n  \"linkTypes\": [\n"))
+              o3 (b-add o2 (cat2 (string-substring links 1 (- (size links) 1)) "\n  ]\n}\n"))]
+          (option-some-of [:option :string] (b-join o3)))))))
+
+;; ============================================================================
+;; Mode 5: Human-Readable Dereferenceable HTML Reference (/ns/kotoba/index.html)
+;; ============================================================================
+
+(defn- html-rows-for [src :string head-want :string kind-filter :string] :string
+  (let [rb (root-bounds src) rs (vector-at rb 0) re (vector-at rb 1) limit (- re 1)]
+    (loop [p (sf/skip-ws src (+ rs 1)) idx 0 out (builder)]
+      (if (>= p limit)
+        (b-join out)
+        (let [ce (sf/form-end src p)]
+          (if (or (< ce 0) (> ce limit))
+            (b-join out)
+            (if (and (>= idx 2) (= (string-code-point-at src p) 40))
+              (let [hd (span-text src (sf/list-nth-span src p ce 0))
+                    id (span-text src (sf/list-nth-span src p ce 1))
+                    match-hd (string=? hd head-want)
+                    match-kf (if (= (size kind-filter) 0)
+                               true
+                               (string=? (clause-tok src p ce 2 ":kind") kind-filter))]
+                (if (and match-hd match-kf)
+                  (let [row
+                        (cond
+                            (string=? hd "claim")
+                            (let [is-safety (string=? kind-filter ":safety-claim")
+                                  anchor (cat2 (if is-safety "claim/" "product-default/") (strip-colon id))
+                                  qual (strip-colon (clause-tok src p ce 2 ":qualification"))
+                                  stmt (clause-str src p ce 2 ":statement")
+                                  tcb (seq-join-plain src (sf/clause-val-span src p ce 2 ":tcb") " · ")
+                                  risk (seq-join-plain src (sf/clause-val-span src p ce 2 ":residual-risk") "; ")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat5 "</code></td><td><code>" (esc-html qual) "</code></td><td>" (esc-html stmt)
+                                          (cat4 "</td><td>" (esc-html tcb) "</td><td>" (cat2 (esc-html risk) "</td></tr>\n")))))
+                            (string=? hd "projection")
+                            (let [anchor (kw->anchor id)
+                                  rt (clause-str src p ce 2 ":route")
+                                  mt (clause-str src p ce 2 ":media-type")
+                                  loss (seq-join-plain src (sf/clause-val-span src p ce 2 ":loss-declaration") "; ")
+                                  meaning (clause-str src p ce 2 ":meaning")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat5 "</code></td><td><a href=\"" (esc-html rt) "\"><code>" (esc-html rt)
+                                          (cat4 "</code></a></td><td><code>" (esc-html mt) "</code></td><td>"
+                                                (cat4 (esc-html meaning) (if (> (size loss) 0) (cat3 " <em>Loss: " (esc-html loss) "</em>") "") "</td></tr>\n" "")))))
+                            (string=? hd "forbidden-claim")
+                            (let [anchor (cat2 "forbidden-claim/" (strip-colon id))
+                                  pats (seq-join-plain src (sf/clause-val-span src p ce 2 ":patterns") ", ")
+                                  reason (clause-str src p ce 2 ":reason")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat4 "</code></td><td><code>" (esc-html pats) "</code></td><td>" (cat2 (esc-html reason) "</td></tr>\n"))))
+                            (string=? hd "qualification-state")
+                            (let [anchor (cat2 "qualification/" (strip-colon id))
+                                  pt (clause-tok src p ce 2 ":present-tense-allowed")
+                                  meaning (clause-str src p ce 2 ":meaning")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat4 "</code></td><td><code>" (esc-html pt) "</code></td><td>" (cat2 (esc-html meaning) "</td></tr>\n"))))
+                            (or (string=? hd "property") (string=? hd "relation"))
+                            (let [anchor (kw->anchor id)
+                                  dom (clause-tok src p ce 2 ":domain")
+                                  rng (clause-tok src p ce 2 ":range")
+                                  meaning (clause-str src p ce 2 ":meaning")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat5 "</code></td><td><code>" (esc-html dom) "</code> → <code>" (esc-html rng)
+                                          (cat3 "</code></td><td>" (esc-html meaning) "</td></tr>\n"))))
+                            (string=? hd "class")
+                            (let [anchor (kw->anchor id)
+                                  idk (clause-tok src p ce 2 ":identity-kind")
+                                  meaning (clause-str src p ce 2 ":meaning")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat4 "</code></td><td><code>" (esc-html idk) "</code></td><td>" (cat2 (esc-html meaning) "</td></tr>\n"))))
+                            (string=? hd "datatype")
+                            (let [anchor (kw->anchor id)
+                                  ik (clause-tok src p ce 2 ":ipld-kind")
+                                  meaning (clause-str src p ce 2 ":meaning")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat4 "</code></td><td><code>" (esc-html ik) "</code></td><td>" (cat2 (esc-html meaning) "</td></tr>\n"))))
+                            (string=? hd "invariant")
+                            (let [anchor (kw->anchor id)
+                                  layer (clause-tok src p ce 2 ":layer")
+                                  code (clause-tok src p ce 2 ":code")
+                                  meaning (clause-str src p ce 2 ":meaning")]
+                              (cat5 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    (cat5 "</code></td><td><code>" (esc-html layer) "</code> / <code>" (esc-html code)
+                                          (cat3 "</code></td><td>" (esc-html meaning) "</td></tr>\n"))))
+                            :else
+                            (let [anchor (kw->anchor id)
+                                  meaning (clause-str src p ce 2 ":meaning")]
+                              (cat6 "<tr id=\"" (esc-html anchor) "\"><td><code>" (esc-html id)
+                                    "</code></td><td>" (cat2 (esc-html meaning) "</td></tr>\n"))))]
+                    (recur (sf/skip-ws src ce) (+ idx 1) (b-add out row)))
+                  (recur (sf/skip-ws src ce) (+ idx 1) out)))
+              (recur (sf/skip-ws src ce) (+ idx 1) out))))))))
+
+(defn render-html [core-src :string claims-src :string] [:option :string]
+  (let [rb (root-bounds core-src) rs (vector-at rb 0) re (vector-at rb 1)
+        cb (root-bounds claims-src) cs (vector-at cb 0)
+        core-cid (if (>= rs 0) (sf/form-dag-cbor-cid core-src) "")
+        claims-cid (if (>= cs 0) (sf/form-dag-cbor-cid claims-src) "")]
+    (if (or (= (size core-cid) 0) (= (size claims-cid) 0))
+      (option-none-of [:option :string])
+      (let [iri-base (clause-str core-src rs re 2 ":iri-base")
+            schema-v (clause-str core-src rs re 2 ":schema-version")
+            as-of (clause-str core-src rs re 2 ":as-of")
+            b (-> (builder)
+                  (b-add "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+                  (b-add "<title>Kotoba Ontology-as-Code Vocabulary (/ns/kotoba) · Kotoba</title>")
+                  (b-add "<meta name=\"description\" content=\"Dereferenceable Kotoba Ontology-as-Code (kotoba/oac/v1) canonical S-form vocabulary, JSON-LD, RDF/Turtle, OSDK projection, and bounded claims.\">")
+                  (b-add "<link rel=\"canonical\" href=\"https://kotoba-lang.org/ns/kotoba/\">")
+                  (b-add "<link rel=\"alternate\" type=\"application/vnd.kotoba.form\" href=\"https://kotoba-lang.org/ns/kotoba.kotoba\">")
+                  (b-add "<link rel=\"alternate\" type=\"application/ld+json\" href=\"https://kotoba-lang.org/ns/kotoba.jsonld\">")
+                  (b-add "<link rel=\"alternate\" type=\"text/turtle\" href=\"https://kotoba-lang.org/ns/kotoba.ttl\">")
+                  (b-add "<link rel=\"alternate\" type=\"application/json\" href=\"https://kotoba-lang.org/.well-known/kotoba-ontology.json\">")
+                  (b-add "<link rel=\"stylesheet\" href=\"/docs/amu/course.css\"></head><body>")
+                  (b-add "<a class=\"skip\" href=\"#main\">Skip to content</a><header><a class=\"brand\" href=\"/\">Kotoba</a><a href=\"/docs/amu/\">Docs</a><a href=\"/libraries/\">Libraries</a><nav aria-label=\"Ontology formats\"><a href=\"/ns/kotoba.kotoba\">S-form</a><a href=\"/ns/kotoba.jsonld\">JSON-LD</a><a href=\"/ns/kotoba.ttl\">Turtle</a><a href=\"/.well-known/kotoba-ontology.json\">Manifest</a></nav></header>")
+                  (b-add "<div class=\"layout\"><aside><nav aria-label=\"Vocabulary sections\"><ol><li><a href=\"#representations\">Representations</a></li><li><a href=\"#datatypes\">Datatypes &amp; CID Kinds</a></li><li><a href=\"#interfaces\">Interfaces</a></li><li><a href=\"#classes\">Classes</a></li><li><a href=\"#properties\">Properties</a></li><li><a href=\"#relations\">Relations</a></li><li><a href=\"#qualification-states\">Qualification States</a></li><li><a href=\"#forbidden-claims\">Forbidden Claims</a></li><li><a href=\"#invariants\">Invariants</a></li><li><a href=\"#projections\">Projections</a></li><li><a href=\"#safety-claims\">Safety Claims (T1–T8)</a></li><li><a href=\"#product-defaults\">Product Defaults</a></li></ol></nav></aside><main id=\"main\">")
+                  (b-add (cat5 "<h1>Kotoba Ontology-as-Code Vocabulary (<code>" (esc-html schema-v) "</code>)</h1><p>Canonical IRI base: <code>" (esc-html iri-base) "</code> · As of <code>"))
+                  (b-add (cat4 (esc-html as-of) "</code> · Core DAG-CBOR CID: <code>" (esc-html core-cid) "</code> · Claims DAG-CBOR CID: <code>"))
+                  (b-add (cat2 (esc-html claims-cid) "</code></p><p><strong>Security &amp; identity boundary (Data ≠ Authority):</strong> Pure Kotoba S-form ontology modules are inert data on the IPLD Data Model. Possessing an ontology CID, IRI, or projection confers zero execution, storage, network, or secret authority, and modifies no <code>payload-v2</code> Definition CID.</p>"))
+                  (b-add "<h2 id=\"representations\">Machine-Readable Representations</h2><ul><li><a href=\"/ns/kotoba.kotoba\"><code>/ns/kotoba.kotoba</code></a> — Canonical pure Kotoba S-form source (<code>application/vnd.kotoba.form</code>)</li><li><a href=\"/ns/kotoba/claims.kotoba\"><code>/ns/kotoba/claims.kotoba</code></a> — Canonical pure Kotoba S-form Safety Claims &amp; Product Defaults (<code>application/vnd.kotoba.form</code>)</li><li><a href=\"/ns/kotoba.jsonld\"><code>/ns/kotoba.jsonld</code></a> — Derived JSON-LD 1.1 context and graph (<code>application/ld+json</code>)</li><li><a href=\"/ns/kotoba.ttl\"><code>/ns/kotoba.ttl</code></a> — Derived RDF/Turtle vocabulary graph (<code>text/turtle</code>)</li><li><a href=\"/ns/kotoba.osdk.json\"><code>/ns/kotoba.osdk.json</code></a> — Derived Palantir OSDK metadata view with explicit loss declaration (<code>application/json</code>)</li><li><a href=\"/.well-known/kotoba-ontology.json\"><code>/.well-known/kotoba-ontology.json</code></a> — Machine-discoverable ontology manifest (<code>application/json</code>)</li></ul>")
+                  (b-add "<h2 id=\"datatypes\">Datatypes &amp; Typed CID Kinds</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Term</th><th>IPLD Kind</th><th>Meaning</th></tr>\n")
+                  (b-add (html-rows-for core-src "datatype" ""))
+                  (b-add "</table></div><h2 id=\"interfaces\">Interfaces</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Term</th><th>Meaning</th></tr>\n")
+                  (b-add (html-rows-for core-src "interface" ""))
+                  (b-add "</table></div><h2 id=\"classes\">Classes / ObjectTypes</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Class</th><th>Identity Kind</th><th>Meaning</th></tr>\n")
+                  (b-add (html-rows-for core-src "class" ""))
+                  (b-add "</table></div><h2 id=\"properties\">Properties</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Property</th><th>Domain → Range</th><th>Meaning</th></tr>\n")
+                  (b-add (html-rows-for core-src "property" ""))
+                  (b-add "</table></div><h2 id=\"relations\">Relations / LinkTypes</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Relation</th><th>Domain → Range</th><th>Meaning</th></tr>\n")
+                  (b-add (html-rows-for core-src "relation" ""))
+                  (b-add "</table></div><h2 id=\"qualification-states\">Qualification States</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>State</th><th>Present Tense Allowed</th><th>Meaning</th></tr>\n")
+                  (b-add (html-rows-for core-src "qualification-state" ""))
+                  (b-add "</table></div><h2 id=\"forbidden-claims\">Forbidden Absolute Claims</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>ID</th><th>Forbidden Patterns</th><th>Reason</th></tr>\n")
+                  (b-add (html-rows-for core-src "forbidden-claim" ""))
+                  (b-add "</table></div><h2 id=\"invariants\">Fail-Closed Invariants</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Invariant</th><th>Layer / Code</th><th>Meaning</th></tr>\n")
+                  (b-add (html-rows-for core-src "invariant" ""))
+                  (b-add "</table></div><h2 id=\"projections\">Normative Projections</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Projection</th><th>Route</th><th>Media Type</th><th>Meaning &amp; Loss Declaration</th></tr>\n")
+                  (b-add (html-rows-for core-src "projection" ""))
+                  (b-add "</table></div><h2 id=\"safety-claims\">Bounded Safety Claims (T1–T8)</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Claim</th><th>State</th><th>Statement</th><th>TCB</th><th>Residual Risk</th></tr>\n")
+                  (b-add (html-rows-for claims-src "claim" ":safety-claim"))
+                  (b-add "</table></div><h2 id=\"product-defaults\">Bounded Product Defaults</h2><div class=\"table-scroll\" tabindex=\"0\"><table><tr><th>Claim</th><th>State</th><th>Statement</th><th>TCB</th><th>Residual Risk</th></tr>\n")
+                  (b-add (html-rows-for claims-src "claim" ":product-claim"))
+                  (b-add "</table></div></main></div><footer><a href=\"/\">Kotoba</a> · <a href=\"/legal/\">Operator</a> · <a href=\"https://github.com/kotoba-lang/kotoba-lang/blob/main/lang/ontology-as-code.kotoba\">Canonical Source</a> · <a href=\"https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/lang/ontology-as-code.md\">Specification</a></footer></body></html>"))]
+        (option-some-of [:option :string] (b-join b))))))
+
+;; ============================================================================
+;; Mode 6: Discovery Manifest (/.well-known/kotoba-ontology.json)
+;; ============================================================================
+
+(defn- rep-json [fmt :string route :string mt :string canonical :bool digest :string loss :string] :string
+  (cat6 "    {\"format\": " (esc-json fmt)
+        ", \"route\": " (esc-json route)
+        (cat4 ", \"url\": " (esc-json (cat2 "https://kotoba-lang.org" route))
+              ", \"mediaType\": " (esc-json mt))
+        (cat5 ", \"canonical\": " (if canonical "true" "false")
+              ", \"sha256\": " (esc-json digest)
+              (cat3 ", \"lossDeclaration\": " loss "}"))))
+
+(defn render-manifest [core-src :string claims-src :string examples-src :string
+                       manifest-src :string pure-schema :string
+                       html-out :string sform-out :string jsonld-out :string
+                       ttl-out :string osdk-out :string claims-out :string] [:option :string]
+  (let [rb (root-bounds core-src) rs (vector-at rb 0) re (vector-at rb 1)
+        core-cid (if (>= rs 0) (sf/form-dag-cbor-cid core-src) "")
+        claims-cid (sf/form-dag-cbor-cid claims-src)
+        examples-cid (sf/form-dag-cbor-cid examples-src)
+        manifest-cid (sf/form-dag-cbor-cid manifest-src)]
+    (if (or (= (size core-cid) 0) (= (size claims-cid) 0) (= (size examples-cid) 0) (= (size manifest-cid) 0)
+            (= (size pure-schema) 0))
+      (option-none-of [:option :string])
+      (let [iri-base (clause-str core-src rs re 2 ":iri-base")
+            schema-v (clause-str core-src rs re 2 ":schema-version")
+            status (strip-colon (clause-tok core-src rs re 2 ":status"))
+            as-of (clause-str core-src rs re 2 ":as-of")
+            auth (clause-str core-src rs re 2 ":authority")
+            osdk-loss (osdk-loss-declaration core-src)
+            b (-> (builder)
+                  (b-add "{\n")
+                  (b-add (cat4 "  \"schemaVersion\": " (esc-json schema-v) ",\n  \"module\": \"kotoba.ontology.core\",\n  \"version\": 1,\n  \"status\": " (esc-json status)))
+                  (b-add (cat4 ",\n  \"asOf\": " (esc-json as-of) ",\n  \"authority\": " (esc-json auth)))
+                  (b-add (cat3 ",\n  \"authorityRepository\": \"https://github.com/kotoba-lang/kotoba-lang\",\n  \"specification\": \"https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/lang/ontology-as-code.md\",\n  \"iriBase\": " (esc-json iri-base) ",\n  \"ontologyCid\": "))
+                  (b-add (cat4 (esc-json core-cid) ",\n  \"ontologySourceSha256\": " (esc-json (sha-hex core-src)) ",\n  \"claimsOntologyCid\": "))
+                  (b-add (cat4 (esc-json claims-cid) ",\n  \"claimsOntologySourceSha256\": " (esc-json (sha-hex claims-src)) ",\n  \"examplesOntologyCid\": "))
+                  (b-add (cat4 (esc-json examples-cid) ",\n  \"pureFormSchemaPath\": \"lang/pure-form.ipldsch\",\n  \"pureFormSchemaSha256\": " (esc-json (sha-hex pure-schema)) ",\n  \"conformanceManifest\": \"lang/ontology-as-code-conformance/manifest.kotoba\",\n  \"conformanceManifestCid\": "))
+                  (b-add (cat2 (esc-json manifest-cid) ",\n  \"identityBoundary\": {\n    \"dataIsNotAuthority\": true,\n    \"payloadV2Modified\": false,\n    \"cidKindsDisjoint\": true\n  },\n  \"counts\": {\n"))
+                  (b-add (cat4 "    \"datatypes\": " (string-from-i64 (count-decls-of core-src "datatype" ""))
+                               ",\n    \"interfaces\": " (string-from-i64 (count-decls-of core-src "interface" ""))))
+                  (b-add (cat4 ",\n    \"classes\": " (string-from-i64 (count-decls-of core-src "class" ""))
+                               ",\n    \"properties\": " (string-from-i64 (count-decls-of core-src "property" ""))))
+                  (b-add (cat4 ",\n    \"relations\": " (string-from-i64 (count-decls-of core-src "relation" ""))
+                               ",\n    \"qualificationStates\": " (string-from-i64 (count-decls-of core-src "qualification-state" ""))))
+                  (b-add (cat4 ",\n    \"forbiddenClaims\": " (string-from-i64 (count-decls-of core-src "forbidden-claim" ""))
+                               ",\n    \"invariants\": " (string-from-i64 (count-decls-of core-src "invariant" ""))))
+                  (b-add (cat4 ",\n    \"rulesets\": " (string-from-i64 (count-decls-of core-src "ruleset" ""))
+                               ",\n    \"projections\": " (string-from-i64 (count-decls-of core-src "projection" ""))))
+                  (b-add (cat4 ",\n    \"safetyClaims\": " (string-from-i64 (count-decls-of claims-src "claim" ":safety-claim"))
+                               ",\n    \"productDefaults\": " (string-from-i64 (count-decls-of claims-src "claim" ":product-claim"))))
+                  (b-add "\n  },\n  \"representations\": [\n")
+                  (b-add (cat2 (rep-json "s-form" "/ns/kotoba.kotoba" "application/vnd.kotoba.form; charset=utf-8" true (sha-hex sform-out) "[]") ",\n"))
+                  (b-add (cat2 (rep-json "s-form-claims" "/ns/kotoba/claims.kotoba" "application/vnd.kotoba.form; charset=utf-8" true (sha-hex claims-out) "[]") ",\n"))
+                  (b-add (cat2 (rep-json "html" "/ns/kotoba/" "text/html; charset=utf-8" false (sha-hex html-out) "[\"HTML presentation omits full IPLD evidence paths; canonical S-form preserves exact locators\"]") ",\n"))
+                  (b-add (cat2 (rep-json "json-ld" "/ns/kotoba.jsonld" "application/ld+json; charset=utf-8" false (sha-hex jsonld-out) "[\"Pure-form keyword/symbol distinction flattened to JSON-LD @id strings\", \"Signed i64 values beyond 2^53-1 serialized as typed decimal strings\"]") ",\n"))
+                  (b-add (cat2 (rep-json "turtle" "/ns/kotoba.ttl" "text/turtle; charset=utf-8" false (sha-hex ttl-out) "[\"Action effect-row and capability intersection semantics stay outside RDF/OWL\"]") ",\n"))
+                  (b-add (cat2 (rep-json "osdk-json" "/ns/kotoba.osdk.json" "application/json; charset=utf-8" false (sha-hex osdk-out) osdk-loss) "\n  ]\n}\n")))]
+        (option-some-of [:option :string] (b-join b))))))
+
+;; ============================================================================
+;; Mode 7: Cloudflare _headers Extension
+;; ============================================================================
+
+(defn render-headers [existing :string] [:option :string]
+  (if (= (size existing) 0)
+    (option-none-of [:option :string])
+    (option-some-of [:option :string]
+      (cat2 existing
+        "\n/ns/kotoba\n  Cache-Control: public, no-cache\n\n/ns/kotoba/\n  Cache-Control: public, no-cache\n\n/ns/kotoba/index.html\n  Cache-Control: public, no-cache\n\n/ns/kotoba.kotoba\n  Content-Type: application/vnd.kotoba.form; charset=utf-8\n  Cache-Control: public, max-age=300, must-revalidate\n\n/ns/kotoba/claims.kotoba\n  Content-Type: application/vnd.kotoba.form; charset=utf-8\n  Cache-Control: public, max-age=300, must-revalidate\n\n/ns/kotoba.jsonld\n  Content-Type: application/ld+json; charset=utf-8\n  Cache-Control: public, max-age=300, must-revalidate\n\n/ns/kotoba.ttl\n  Content-Type: text/turtle; charset=utf-8\n  Cache-Control: public, max-age=300, must-revalidate\n\n/ns/kotoba.osdk.json\n  Content-Type: application/json; charset=utf-8\n  Cache-Control: public, max-age=300, must-revalidate\n\n/.well-known/kotoba-ontology.json\n  Content-Type: application/json; charset=utf-8\n  Cache-Control: public, max-age=300, must-revalidate\n"))))
