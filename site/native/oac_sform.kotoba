@@ -1,0 +1,495 @@
+(ns site.native.oac-sform
+  (:export [pure-form-ok? skip-ws form-end unquote-string list-nth-span
+            clause-val-span form-dag-cbor-cid])
+  (:require [multiformats.sha256 :as sha] [multiformats.cid :as cid]))
+
+;; Pure Kotoba S-form scanner, structural cursor, and canonical DAG-CBOR CIDv1
+;; encoder conforming to lang/pure-form.ipldsch and lang/pure-form.edn.
+;; Zero host eval, zero depth cap, zero hardcoded CIDs.
+
+(defn- size [s :string] :i64 (string-byte-length s))
+(defn- width [c :i64] :i64 (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+(defn- ws? [c :i64] :bool (or (= c 32) (= c 9) (= c 10) (= c 13)))
+(defn- delim? [c :i64] :bool
+  (or (ws? c) (= c 40) (= c 41) (= c 91) (= c 93) (= c 123) (= c 125) (= c 34) (= c 59)))
+(defn- refused-char? [c :i64] :bool
+  (or (= c 39) (= c 96) (= c 126) (= c 64) (= c 94) (= c 92)))
+
+(defn pure-form-ok? [src :string] :bool
+  (let [n (size src)]
+    (loop [i 0 in-str false esc false in-comment false]
+      (if (>= i n)
+        (not in-str)
+        (let [c (string-code-point-at src i) nxt (+ i (width c))]
+          (cond
+            in-comment (recur nxt false false (not (= c 10)))
+            in-str (cond esc (recur nxt true false false)
+                         (= c 92) (recur nxt true true false)
+                         (= c 34) (recur nxt false false false)
+                         :else (recur nxt true false false))
+            (= c 59) (recur nxt false false true)
+            (= c 34) (recur nxt true false false)
+            (refused-char? c) false
+            (= c 35) (if (and (< nxt n) (= 123 (string-code-point-at src nxt)))
+                       (recur (+ nxt 1) false false false)
+                       false)
+            :else (recur nxt false false false)))))))
+
+(defn skip-ws [s :string i :i64] :i64
+  (let [n (size s)]
+    (loop [p i]
+      (if (>= p n)
+        p
+        (let [c (string-code-point-at s p)]
+          (cond
+            (ws? c) (recur (+ p 1))
+            (= c 59) (recur (loop [q (+ p 1)]
+                              (if (>= q n) q
+                                (let [cc (string-code-point-at s q) nq (+ q (width cc))]
+                                  (if (= cc 10) nq (recur nq))))))
+            :else p))))))
+
+(defn- string-end [s :string start :i64] :i64
+  (let [n (size s)]
+    (loop [p (+ start 1) esc false]
+      (if (>= p n)
+        -1
+        (let [c (string-code-point-at s p) nxt (+ p (width c))]
+          (cond esc (recur nxt false)
+                (= c 92) (recur nxt true)
+                (= c 34) nxt
+                :else (recur nxt false)))))))
+
+(defn- atom-end [s :string start :i64] :i64
+  (let [n (size s)]
+    (loop [p start]
+      (if (>= p n)
+        p
+        (let [c (string-code-point-at s p)]
+          (if (delim? c) p (recur (+ p (width c)))))))))
+
+(defn form-end [s :string start :i64] :i64
+  (let [n (size s)]
+    (if (>= start n)
+      -1
+      (let [c (string-code-point-at s start)]
+        (cond
+          (= c 34) (string-end s start)
+          (or (= c 40) (= c 91) (= c 123)
+              (and (= c 35) (< (+ start 1) n) (= (string-code-point-at s (+ start 1)) 123)))
+          (let [close (cond (= c 40) 41 (= c 91) 93 :else 125)
+                first-pos (if (= c 35) (+ start 2) (+ start 1))]
+            (loop [p (skip-ws s first-pos)]
+              (if (>= p n)
+                -1
+                (if (= (string-code-point-at s p) close)
+                  (+ p 1)
+                  (let [e (form-end s p)]
+                    (if (< e 0) -1 (recur (skip-ws s e))))))))
+          (or (refused-char? c) (= c 35) (= c 41) (= c 93) (= c 125)) -1
+          :else (let [e (atom-end s start)] (if (> e start) e -1)))))))
+
+(defn- hex-digit [c :i64] :i64
+  (cond (and (>= c 48) (<= c 57)) (- c 48)
+        (and (>= c 97) (<= c 102)) (- c 87)
+        (and (>= c 65) (<= c 70)) (- c 55)
+        :else -1))
+
+(defn- push-utf8 [buf :vector-i64 pos :i64 c :i64] :i64
+  (cond
+    (< c 128)
+    (let [u (vector-assoc! buf pos c)] (+ pos 1))
+    (< c 2048)
+    (let [u1 (vector-assoc! buf pos (+ 192 (i64-shift-right c 6)))
+          u2 (vector-assoc! buf (+ pos 1) (+ 128 (bit-and c 63)))]
+      (+ pos 2))
+    (< c 65536)
+    (let [u1 (vector-assoc! buf pos (+ 224 (i64-shift-right c 12)))
+          u2 (vector-assoc! buf (+ pos 1) (+ 128 (bit-and (i64-shift-right c 6) 63)))
+          u3 (vector-assoc! buf (+ pos 2) (+ 128 (bit-and c 63)))]
+      (+ pos 3))
+    :else
+    (let [u1 (vector-assoc! buf pos (+ 240 (i64-shift-right c 18)))
+          u2 (vector-assoc! buf (+ pos 1) (+ 128 (bit-and (i64-shift-right c 12) 63)))
+          u3 (vector-assoc! buf (+ pos 2) (+ 128 (bit-and (i64-shift-right c 6) 63)))
+          u4 (vector-assoc! buf (+ pos 3) (+ 128 (bit-and c 63)))]
+      (+ pos 4))))
+
+(defn- unescape-bytes [s :string start :i64 end :i64] :vector-i64
+  ;; start points to opening ", end is one past closing "
+  (let [inner-len (- end (+ start 2))
+        buf (vector-alloc (+ inner-len 4))
+        last (- end 1)
+        written
+        (loop [p (+ start 1) out 0]
+          (if (>= p last)
+            out
+            (let [c (string-code-point-at s p) nxt (+ p (width c))]
+              (if (not (= c 92))
+                (recur nxt (push-utf8 buf out c))
+                (if (>= nxt last)
+                  -1
+                  (let [ec (string-code-point-at s nxt) enxt (+ nxt (width ec))]
+                    (cond
+                      (= ec 34) (recur enxt (push-utf8 buf out 34))
+                      (= ec 92) (recur enxt (push-utf8 buf out 92))
+                      (= ec 47) (recur enxt (push-utf8 buf out 47))
+                      (= ec 110) (recur enxt (push-utf8 buf out 10))
+                      (= ec 114) (recur enxt (push-utf8 buf out 13))
+                      (= ec 116) (recur enxt (push-utf8 buf out 9))
+                      (= ec 98) (recur enxt (push-utf8 buf out 8))
+                      (= ec 102) (recur enxt (push-utf8 buf out 12))
+                      (and (= ec 117) (<= (+ enxt 4) last))
+                      (let [h0 (hex-digit (string-code-point-at s enxt))
+                            h1 (hex-digit (string-code-point-at s (+ enxt 1)))
+                            h2 (hex-digit (string-code-point-at s (+ enxt 2)))
+                            h3 (hex-digit (string-code-point-at s (+ enxt 3)))]
+                        (if (or (< h0 0) (< h1 0) (< h2 0) (< h3 0))
+                          -1
+                          (recur (+ enxt 4)
+                                 (push-utf8 buf out (+ (+ (* h0 4096) (* h1 256)) (+ (* h2 16) h3))))))
+                      :else -1)))))))]
+    (if (< written 0)
+      (vector-i64)
+      (let [res (vector-alloc written)]
+        (loop [i 0]
+          (if (= i written) res
+            (let [u (vector-assoc! res i (vector-at buf i))] (recur (+ i 1)))))))))
+
+(defn unquote-string [s :string start :i64 end :i64] :string
+  (if (or (< (- end start) 2)
+          (not (= (string-code-point-at s start) 34))
+          (not (= (string-code-point-at s (- end 1)) 34)))
+    ""
+    (string-from-utf8 (bytes-from-vector-i64 (unescape-bytes s start end)))))
+
+(defn- seq-inner-start [s :string start :i64] :i64
+  (if (= (string-code-point-at s start) 35) (+ start 2) (+ start 1)))
+
+(defn list-nth-span [s :string seq-start :i64 seq-end :i64 idx :i64] :vector-i64
+  (let [limit (- seq-end 1)]
+    (loop [p (skip-ws s (seq-inner-start s seq-start)) cur 0]
+      (if (>= p limit)
+        (vector-i64 -1 -1)
+        (let [e (form-end s p)]
+          (if (or (< e 0) (> e limit))
+            (vector-i64 -1 -1)
+            (if (= cur idx)
+              (vector-i64 p e)
+              (recur (skip-ws s e) (+ cur 1)))))))))
+
+(defn clause-val-span [s :string seq-start :i64 seq-end :i64 skip-n :i64 key :string] :vector-i64
+  (let [limit (- seq-end 1)]
+    (loop [p (skip-ws s (seq-inner-start s seq-start)) cur 0]
+      (if (>= p limit)
+        (vector-i64 -1 -1)
+        (let [e (form-end s p)]
+          (if (or (< e 0) (> e limit))
+            (vector-i64 -1 -1)
+            (if (and (>= cur skip-n) (= (string-code-point-at s p) 40))
+              (let [kspan (list-nth-span s p e 0)
+                    ks (vector-at kspan 0) ke (vector-at kspan 1)]
+                (if (and (>= ks 0) (string=? (string-substring s ks ke) key))
+                  (list-nth-span s p e 1)
+                  (recur (skip-ws s e) (+ cur 1))))
+              (recur (skip-ws s e) (+ cur 1)))))))))
+
+;; ============================================================================
+;; Strict DAG-CBOR Encoder for Pure Kotoba S-Forms (lang/pure-form.ipldsch)
+;; ============================================================================
+
+(defn- put-byte [buf :vector-i64 st :vector-i64 b :i64] :bool
+  (let [pos (vector-at st 0)]
+    (if (>= pos (vector-count buf))
+      (let [u (vector-assoc! st 1 1)] false)
+      (let [u1 (vector-assoc! buf pos b)
+            u2 (vector-assoc! st 0 (+ pos 1))]
+        true))))
+
+(defn- put-bytes [buf :vector-i64 st :vector-i64 src :vector-i64 start :i64 end :i64] :bool
+  (let [n (- end start) pos (vector-at st 0)]
+    (if (> (+ pos n) (vector-count buf))
+      (let [u (vector-assoc! st 1 1)] false)
+      (loop [i 0]
+        (if (= i n)
+          (let [u (vector-assoc! st 0 (+ pos n))] true)
+          (let [u (vector-assoc! buf (+ pos i) (vector-at src (+ start i)))]
+            (recur (+ i 1))))))))
+
+(defn- put-head [buf :vector-i64 st :vector-i64 major :i64 n :i64] :bool
+  (let [m (* major 32)]
+    (cond
+      (< n 24) (put-byte buf st (+ m n))
+      (< n 256) (and (put-byte buf st (+ m 24)) (put-byte buf st n))
+      (< n 65536)
+      (and (put-byte buf st (+ m 25))
+           (put-byte buf st (bit-and (i64-shift-right n 8) 255))
+           (put-byte buf st (bit-and n 255)))
+      (< n 4294967296)
+      (and (put-byte buf st (+ m 26))
+           (put-byte buf st (bit-and (i64-shift-right n 24) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 16) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 8) 255))
+           (put-byte buf st (bit-and n 255)))
+      :else
+      (and (put-byte buf st (+ m 27))
+           (put-byte buf st (bit-and (i64-shift-right n 56) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 48) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 40) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 32) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 24) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 16) 255))
+           (put-byte buf st (bit-and (i64-shift-right n 8) 255))
+           (put-byte buf st (bit-and n 255))))))
+
+(defn- put-str-bytes [buf :vector-i64 st :vector-i64 raw :vector-i64] :bool
+  (and (put-head buf st 3 (vector-count raw))
+       (put-bytes buf st raw 0 (vector-count raw))))
+
+(defn- put-ascii-tag [buf :vector-i64 st :vector-i64 tag :string] :bool
+  ;; Emit 1-entry CBOR map header (0xa1) + key text string
+  (let [tb (vector-i64-from-bytes (string-to-utf8 tag))]
+    (and (put-byte buf st 161) (put-str-bytes buf st tb))))
+
+(defn- count-children [s :string seq-start :i64 seq-end :i64] :i64
+  (let [limit (- seq-end 1)]
+    (loop [p (skip-ws s (seq-inner-start s seq-start)) cnt 0]
+      (if (>= p limit)
+        cnt
+        (let [e (form-end s p)]
+          (if (or (< e 0) (> e limit)) -1 (recur (skip-ws s e) (+ cnt 1))))))))
+
+(defn- parse-int? [tok :string] :bool
+  (let [n (size tok)]
+    (if (= n 0) false
+      (let [first (string-code-point-at tok 0)
+            start (if (= first 45) 1 0)]
+        (if (>= start n) false
+          (loop [i start]
+            (if (= i n) true
+              (let [c (string-code-point-at tok i)]
+                (if (and (>= c 48) (<= c 57)) (recur (+ i 1)) false)))))))))
+
+(defn- parse-int [tok :string] :i64
+  (let [n (size tok)
+        neg (= (string-code-point-at tok 0) 45)
+        start (if neg 1 0)]
+    (let [mag (loop [i start acc 0]
+                (if (= i n) acc
+                  (recur (+ i 1) (+ (* acc 10) (- (string-code-point-at tok i) 48)))))]
+      (if neg (- 0 mag) mag))))
+
+(defn- compare-spans [buf :vector-i64 s1 :i64 e1 :i64 s2 :i64 e2 :i64] :i64
+  (let [n1 (- e1 s1) n2 (- e2 s2) m (if (< n1 n2) n1 n2)]
+    (loop [i 0]
+      (if (= i m)
+        (cond (< n1 n2) -1 (> n1 n2) 1 :else 0)
+        (let [a (vector-at buf (+ s1 i)) b (vector-at buf (+ s2 i))]
+          (cond (< a b) -1 (> a b) 1 :else (recur (+ i 1))))))))
+
+(defn- sort-span-order [buf :vector-i64 spans :vector-i64 count :i64 stride :i64] :vector-i64
+  ;; spans stores count entries of length stride (where offset 0,1 is key start,end).
+  ;; Returns permutation vector of indices 0..count-1 sorted by unsigned bytes.
+  (let [order (vector-alloc count)]
+    (loop [i 0]
+      (if (= i count)
+        order
+        (let [si (vector-at spans (* i stride))
+              ei (vector-at spans (+ (* i stride) 1))
+              ins (loop [j 0]
+                    (if (= j i) j
+                      (let [oj (vector-at order j)
+                            sj (vector-at spans (* oj stride))
+                            ej (vector-at spans (+ (* oj stride) 1))]
+                        (if (< (compare-spans buf si ei sj ej) 0) j (recur (+ j 1))))))]
+          (let [shifted (loop [k i]
+                          (if (<= k ins) true
+                            (let [u (vector-assoc! order k (vector-at order (- k 1)))]
+                              (recur (- k 1)))))
+                placed (vector-assoc! order ins i)]
+            (recur (+ i 1))))))))
+
+(defn- encode-into [s :string start :i64 end :i64 buf :vector-i64 st :vector-i64 top-level :bool] :bool
+  (if (not (= (vector-at st 1) 0))
+    false
+    (let [c (string-code-point-at s start)]
+      (cond
+        ;; String
+        (= c 34)
+        (let [raw (unescape-bytes s start end)]
+          (put-str-bytes buf st raw))
+
+        ;; Keyword -> {"kw": "<without leading :>"}
+        (= c 58)
+        (let [raw (vector-i64-from-bytes (string-to-utf8 (string-substring s (+ start 1) end)))]
+          (and (put-ascii-tag buf st "kw") (put-str-bytes buf st raw)))
+
+        ;; Call (...) or IPLD Link (ref "b...")
+        (= c 40)
+        (let [cnt (count-children s start end)]
+          (if (< cnt 0)
+            (let [u (vector-assoc! st 1 1)] false)
+            (let [is-ref
+                  (if (= cnt 2)
+                    (let [s0 (list-nth-span s start end 0)
+                          s1 (list-nth-span s start end 1)]
+                      (and (string=? (string-substring s (vector-at s0 0) (vector-at s0 1)) "ref")
+                           (= (string-code-point-at s (vector-at s1 0)) 34)
+                           (cid/cid-valid? (unquote-string s (vector-at s1 0) (vector-at s1 1)))))
+                    false)]
+              (if is-ref
+                (let [s1 (list-nth-span s start end 1)
+                      cb (cid/cid->bytes (unquote-string s (vector-at s1 0) (vector-at s1 1)))]
+                  (and (put-byte buf st 216) (put-byte buf st 42)
+                       (put-head buf st 2 (+ (vector-count cb) 1))
+                       (put-byte buf st 0)
+                       (put-bytes buf st cb 0 (vector-count cb))))
+                (if (not (put-head buf st 4 cnt))
+                  false
+                  (let [limit (- end 1)]
+                    (loop [p (skip-ws s (+ start 1))]
+                      (if (>= p limit)
+                        true
+                        (let [e (form-end s p)]
+                          (if (and (>= e 0) (encode-into s p e buf st false))
+                            (recur (skip-ws s e))
+                            false))))))))))
+
+        ;; Vector [...] -> {"vec": [...]}
+        (= c 91)
+        (let [cnt (count-children s start end)]
+          (if (< cnt 0)
+            (let [u (vector-assoc! st 1 1)] false)
+            (if (not (and (put-ascii-tag buf st "vec") (put-head buf st 4 cnt)))
+              false
+              (let [limit (- end 1)]
+                (loop [p (skip-ws s (+ start 1))]
+                  (if (>= p limit)
+                    true
+                    (let [e (form-end s p)]
+                      (if (and (>= e 0) (encode-into s p e buf st false))
+                        (recur (skip-ws s e))
+                        false))))))))
+
+        ;; Set #{...} -> {"set": [sorted-by-cbor-bytes...]}
+        (= c 35)
+        (let [cnt (count-children s start end)]
+          (if (< cnt 0)
+            (let [u (vector-assoc! st 1 1)] false)
+            (let [scratch (vector-alloc (+ (* (- end start) 3) 256))
+                  sst (vector-i64 0 0)
+                  spans (vector-alloc (* cnt 2))
+                  limit (- end 1)
+                  encoded
+                  (loop [p (skip-ws s (+ start 2)) idx 0]
+                    (if (>= p limit)
+                      (= idx cnt)
+                      (let [e (form-end s p)
+                            b0 (vector-at sst 0)
+                            ok (and (>= e 0) (encode-into s p e scratch sst false))
+                            b1 (vector-at sst 0)]
+                        (if (not ok)
+                          false
+                          (let [u1 (vector-assoc! spans (* idx 2) b0)
+                                u2 (vector-assoc! spans (+ (* idx 2) 1) b1)]
+                            (recur (skip-ws s e) (+ idx 1)))))))]
+              (if (not encoded)
+                (let [u (vector-assoc! st 1 1)] false)
+                (let [order (sort-span-order scratch spans cnt 2)]
+                  (if (not (and (put-ascii-tag buf st "set") (put-head buf st 4 cnt)))
+                    false
+                    (loop [i 0]
+                      (if (= i cnt)
+                        true
+                        (let [oi (vector-at order i)
+                              bs (vector-at spans (* oi 2))
+                              be (vector-at spans (+ (* oi 2) 1))]
+                          (if (put-bytes buf st scratch bs be)
+                            (recur (+ i 1))
+                            false))))))))))
+
+        ;; Map {...} -> {"map": [[k v]...]} sorted by unsigned key bytes
+        (= c 123)
+        (let [cnt (count-children s start end)]
+          (if (or (< cnt 0) (not (= (bit-and cnt 1) 0)))
+            (let [u (vector-assoc! st 1 1)] false)
+            (let [pairs (quot cnt 2)
+                  scratch (vector-alloc (+ (* (- end start) 3) 256))
+                  sst (vector-i64 0 0)
+                  spans (vector-alloc (* pairs 4))
+                  limit (- end 1)
+                  encoded
+                  (loop [p (skip-ws s (+ start 1)) idx 0]
+                    (if (>= p limit)
+                      (= idx pairs)
+                      (let [ke (form-end s p)
+                            vp (if (>= ke 0) (skip-ws s ke) -1)
+                            ve (if (>= vp 0) (form-end s vp) -1)
+                            k0 (vector-at sst 0)
+                            kok (and (>= ke 0) (encode-into s p ke scratch sst false))
+                            k1 (vector-at sst 0)
+                            v0 k1
+                            vok (and kok (>= ve 0) (encode-into s vp ve scratch sst false))
+                            v1 (vector-at sst 0)]
+                        (if (not vok)
+                          false
+                          (let [u1 (vector-assoc! spans (* idx 4) k0)
+                                u2 (vector-assoc! spans (+ (* idx 4) 1) k1)
+                                u3 (vector-assoc! spans (+ (* idx 4) 2) v0)
+                                u4 (vector-assoc! spans (+ (* idx 4) 3) v1)]
+                            (recur (skip-ws s ve) (+ idx 1)))))))]
+              (if (not encoded)
+                (let [u (vector-assoc! st 1 1)] false)
+                (let [order (sort-span-order scratch spans pairs 4)]
+                  (if (not (and (put-ascii-tag buf st "map") (put-head buf st 4 pairs)))
+                    false
+                    (loop [i 0]
+                      (if (= i pairs)
+                        true
+                        (let [oi (vector-at order i)
+                              ks (vector-at spans (* oi 4))
+                              ke (vector-at spans (+ (* oi 4) 1))
+                              vs (vector-at spans (+ (* oi 4) 2))
+                              ve (vector-at spans (+ (* oi 4) 3))]
+                          (if (and (put-byte buf st 130)
+                                   (put-bytes buf st scratch ks ke)
+                                   (put-bytes buf st scratch vs ve))
+                            (recur (+ i 1))
+                            false))))))))))
+
+        ;; Atoms: true, false, nil, i64, symbol
+        :else
+        (let [tok (string-substring s start end)]
+          (cond
+            (string=? tok "true") (put-byte buf st 245)
+            (string=? tok "false") (put-byte buf st 244)
+            (string=? tok "nil") (if top-level (let [u (vector-assoc! st 1 1)] false) (put-byte buf st 246))
+            (parse-int? tok)
+            (let [v (parse-int tok)]
+              (if (< v 0) (put-head buf st 1 (- -1 v)) (put-head buf st 0 v)))
+            :else
+            (let [raw (vector-i64-from-bytes (string-to-utf8 tok))]
+              (and (put-ascii-tag buf st "sym") (put-str-bytes buf st raw)))))))))
+
+(defn form-dag-cbor-cid [src :string] :string
+  (if (not (pure-form-ok? src))
+    ""
+    (let [n (size src)
+          start (skip-ws src 0)
+          end (if (< start n) (form-end src start) -1)
+          after (if (>= end 0) (skip-ws src end) -1)]
+      (if (or (< end 0) (not (= after n)))
+        ""
+        (let [cap (+ (* n 3) 4096)
+              buf (vector-alloc cap)
+              st (vector-i64 0 0)
+              ok (encode-into src start end buf st true)
+              written (vector-at st 0)]
+          (if (or (not ok) (not (= (vector-at st 1) 0)) (= written 0))
+            ""
+            (let [slice (vector-alloc written)
+                  copied (loop [i 0]
+                           (if (= i written) true
+                             (let [u (vector-assoc! slice i (vector-at buf i))]
+                               (recur (+ i 1)))))]
+              (cid/cidv1 113 (sha/digest-hex slice)))))))))

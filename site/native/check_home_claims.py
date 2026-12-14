@@ -124,8 +124,15 @@ def main():
             src.write_bytes(original)
         src = out / 'safety-claims.edn'; original = src.read_bytes()
         try:
-            src.write_bytes(original + b' ')
-            invoke(image, 'en', 'evidence', expected=7)
+            # Schema-driven OaC BoundedClaim refusals: missing TCB, forbidden absolute claim, malformed map
+            for mutated in (
+                original.replace(b':tcb', b':missing-tcb', 1),
+                original.replace(b':residual-risk', b':missing-risk', 1),
+                original.replace(b'bounded or trap.', b'completely unhackable.', 1),
+                b'{:claims []}',
+            ):
+                src.write_bytes(mutated)
+                invoke(image, 'en', 'evidence', expected=7)
         finally:
             src.write_bytes(original)
     finally:
