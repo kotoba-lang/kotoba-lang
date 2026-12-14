@@ -14,8 +14,10 @@ import {
   type BenchmarkSubject,
   type DomainDataset,
   type DomainId,
+  type MaturityLevel,
   type RoadmapStep,
   type RubricDimension,
+  type TrlLevel,
 } from "./ontology.mts";
 import {
   ALL_DOMAINS,
@@ -52,9 +54,20 @@ export interface ComputedSubjectScore {
   readonly category: string;
   readonly strictHardwareVerified: boolean;
   readonly externalUsersVerified: boolean;
+  /** Primary Engineering Readiness: weighted geometric mean across engineering-controllable dimensions. */
   readonly engineeringReadiness: number;
+  /** Secondary Engineering Readiness reference: weighted arithmetic mean. */
+  readonly engineeringReadinessArithmetic: number;
+  /** Primary Full World-Class Maturity: weighted geometric mean across all 1000 bp. */
   readonly fullWorldClassMaturity: number;
+  /** Secondary Full World-Class Maturity reference: weighted arithmetic mean across all 1000 bp. */
+  readonly fullWorldClassMaturityArithmetic: number;
   readonly ownerGatedScore: number;
+  readonly ownerGatedScoreArithmetic: number;
+  readonly maturityLevel: MaturityLevel;
+  readonly trl: TrlLevel;
+  /** Raw stored dimensions equal to 0 (preserved as 0 in data; floored to 1 inside geometric log-sum). */
+  readonly zeroDimensions: readonly string[];
   readonly controllableWeightBp: number;
   readonly ownerGatedWeightBp: number;
   readonly engineeringRank: number;
@@ -125,6 +138,18 @@ export interface StackMaturityReport {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+export function classifyMaturityLevel(fullGeoScore: number): {
+  maturityLevel: MaturityLevel;
+  trl: TrlLevel;
+} {
+  if (fullGeoScore >= 90) return { maturityLevel: "L5", trl: "TRL 9" };
+  if (fullGeoScore >= 75) return { maturityLevel: "L4", trl: "TRL 8" };
+  if (fullGeoScore >= 50) return { maturityLevel: "L3", trl: fullGeoScore >= 62 ? "TRL 7" : "TRL 6" };
+  if (fullGeoScore >= 30) return { maturityLevel: "L2", trl: fullGeoScore >= 40 ? "TRL 5" : "TRL 4" };
+  if (fullGeoScore >= 10) return { maturityLevel: "L1", trl: "TRL 3" };
+  return { maturityLevel: "L0", trl: fullGeoScore >= 5 ? "TRL 2" : "TRL 1" };
 }
 
 export function validateRubric(rubric: readonly RubricDimension[]): {
@@ -242,32 +267,59 @@ export function scoreVector(
   rubric: readonly RubricDimension[],
 ): {
   engineeringReadiness: number;
+  engineeringReadinessArithmetic: number;
   fullWorldClassMaturity: number;
+  fullWorldClassMaturityArithmetic: number;
   ownerGatedScore: number;
+  ownerGatedScoreArithmetic: number;
+  maturityLevel: MaturityLevel;
+  trl: TrlLevel;
+  zeroDimensions: readonly string[];
   controllableWeightBp: number;
   ownerGatedWeightBp: number;
 } {
   const { controllableBp, ownerGatedBp } = validateRubric(rubric);
-  let engWeighted = 0;
-  let ownerWeighted = 0;
+  let engArithSum = 0;
+  let ownerArithSum = 0;
+  let engLogSum = 0;
+  let ownerLogSum = 0;
+  const zeroDimensions: string[] = [];
 
   for (const dim of rubric) {
-    const s = scores[dim.dimensionId]!;
+    const raw = scores[dim.dimensionId]!;
+    if (raw === 0) zeroDimensions.push(dim.dimensionId);
+    const logVal = Math.log(Math.max(raw, 1));
     if (dim.engineeringControllable) {
-      engWeighted += s * dim.weightBp;
+      engArithSum += raw * dim.weightBp;
+      engLogSum += dim.weightBp * logVal;
     } else {
-      ownerWeighted += s * dim.weightBp;
+      ownerArithSum += raw * dim.weightBp;
+      ownerLogSum += dim.weightBp * logVal;
     }
   }
 
-  const engineeringReadiness = controllableBp > 0 ? round2(engWeighted / controllableBp) : 0;
-  const ownerGatedScore = ownerGatedBp > 0 ? round2(ownerWeighted / ownerGatedBp) : 0;
-  const fullWorldClassMaturity = round2((engWeighted + ownerWeighted) / 1000);
+  const engineeringReadiness =
+    controllableBp > 0 ? round2(Math.exp(engLogSum / controllableBp)) : 0;
+  const engineeringReadinessArithmetic =
+    controllableBp > 0 ? round2(engArithSum / controllableBp) : 0;
+  const ownerGatedScore =
+    ownerGatedBp > 0 ? round2(Math.exp(ownerLogSum / ownerGatedBp)) : 0;
+  const ownerGatedScoreArithmetic =
+    ownerGatedBp > 0 ? round2(ownerArithSum / ownerGatedBp) : 0;
+  const fullWorldClassMaturity = round2(Math.exp((engLogSum + ownerLogSum) / 1000));
+  const fullWorldClassMaturityArithmetic = round2((engArithSum + ownerArithSum) / 1000);
+  const { maturityLevel, trl } = classifyMaturityLevel(fullWorldClassMaturity);
 
   return {
     engineeringReadiness,
+    engineeringReadinessArithmetic,
     fullWorldClassMaturity,
+    fullWorldClassMaturityArithmetic,
     ownerGatedScore,
+    ownerGatedScoreArithmetic,
+    maturityLevel,
+    trl,
+    zeroDimensions,
     controllableWeightBp: controllableBp,
     ownerGatedWeightBp: ownerGatedBp,
   };
@@ -292,6 +344,16 @@ export function validateRoadmapSteps(
         "DIJKSTRA_INVALID_DEPENDENCY",
         `RoadmapStep "${step.stepId}" references unknown dimensionId "${step.dimensionId}"`,
       );
+    }
+    if (step.additionalDeltas) {
+      for (const extraDim of Object.keys(step.additionalDeltas)) {
+        if (!dimIds.has(extraDim)) {
+          throw new StackMaturityValidationError(
+            "DIJKSTRA_INVALID_DEPENDENCY",
+            `RoadmapStep "${step.stepId}" references unknown additionalDeltas dimension "${extraDim}"`,
+          );
+        }
+      }
     }
     for (const dep of step.dependsOn) {
       if (!stepIds.has(dep)) {
@@ -363,6 +425,11 @@ export function computeDijkstraRoadmap(
       if (st.requiresOwner) includesOwner = true;
       if (st.gateKind === "physical-hardware") hwVerified = true;
       cur[st.dimensionId] = Math.min(100, (cur[st.dimensionId] ?? 0) + st.scoreDelta);
+      if (st.additionalDeltas) {
+        for (const [extraDim, delta] of Object.entries(st.additionalDeltas)) {
+          cur[extraDim] = Math.min(100, (cur[extraDim] ?? 0) + delta);
+        }
+      }
     }
 
     let cappedBy296 = false;
@@ -530,8 +597,14 @@ export function computeDomainReport(dataset: DomainDataset): DomainReport {
     strictHardwareVerified: subj.strictHardwareVerified,
     externalUsersVerified: subj.externalUsersVerified,
     engineeringReadiness: sv.engineeringReadiness,
+    engineeringReadinessArithmetic: sv.engineeringReadinessArithmetic,
     fullWorldClassMaturity: sv.fullWorldClassMaturity,
+    fullWorldClassMaturityArithmetic: sv.fullWorldClassMaturityArithmetic,
     ownerGatedScore: sv.ownerGatedScore,
+    ownerGatedScoreArithmetic: sv.ownerGatedScoreArithmetic,
+    maturityLevel: sv.maturityLevel,
+    trl: sv.trl,
+    zeroDimensions: sv.zeroDimensions,
     controllableWeightBp: sv.controllableWeightBp,
     ownerGatedWeightBp: sv.ownerGatedWeightBp,
     engineeringRank: engRankMap.get(subj.subjectId)!,
@@ -748,14 +821,17 @@ function formatSummary(report: StackMaturityReport): string {
     `Reference Machine (${report.referenceMachine.ownerConfirmedDate}): ${report.referenceMachine.cpuModel} | ${report.referenceMachine.gpuModel} | ${report.referenceMachine.storageLayout} | ${report.referenceMachine.nicDrivers} | ${report.referenceMachine.secureBootKeys} | Otehon=${report.referenceMachine.otehonRepo} (fallback=${report.referenceMachine.runtimeFallbackAllowed}, physicalP5=${report.referenceMachine.physicalP5Verified})`,
   );
   lines.push("");
-  lines.push("| Domain | Subject | Peers | Eng Readiness (PR/CI/KVM) | Full Maturity (incl. Owner/Ext) | Eng Dijkstra -> 90+ | Full Dijkstra -> 90+ |");
-  lines.push("|---|---|---:|---:|---:|---|---|");
+  lines.push("Primary metric: Weighted Geometric Mean (secondary: Weighted Arithmetic Mean in parentheses; matches docs/system-dynamics/kotoba-lang-maturity.md).");
+  lines.push("");
+  lines.push("| Domain | Subject | Peers | Eng Readiness Geo (Arith) | Full Maturity Geo (Arith) | Level / TRL | Zero Dims | Eng Dijkstra -> 90+ | Full Dijkstra -> 90+ |");
+  lines.push("|---|---|---:|---:|---:|---|---|---|---|");
   for (const d of report.domains) {
     const t = d.targetScore;
-    const engPath = `${d.dijkstraEngineering.startScore} -> ${d.dijkstraEngineering.endScore} (effort=${d.dijkstraEngineering.totalEffort}, reached=${d.dijkstraEngineering.reachedTarget})`;
-    const fullPath = `${d.dijkstraFullMaturity.startScore} -> ${d.dijkstraFullMaturity.endScore} (effort=${d.dijkstraFullMaturity.totalEffort}, ownerGates=${d.dijkstraFullMaturity.includesOwnerGates})`;
+    const engPath = `${d.dijkstraEngineering.startScore} -> ${d.dijkstraEngineering.endScore} (effort=${d.dijkstraEngineering.totalEffort}, reached=${d.dijkstraEngineering.reachedTarget}, steps=${d.dijkstraEngineering.stepIds.join("->") || "none"})`;
+    const fullPath = `${d.dijkstraFullMaturity.startScore} -> ${d.dijkstraFullMaturity.endScore} (effort=${d.dijkstraFullMaturity.totalEffort}, ownerGates=${d.dijkstraFullMaturity.includesOwnerGates}, steps=${d.dijkstraFullMaturity.stepIds.join("->")})`;
+    const zeros = t.zeroDimensions.length ? t.zeroDimensions.join(",") : "none";
     lines.push(
-      `| ${d.domain} | ${t.displayName} | ${d.peerCount} | ${t.engineeringReadiness.toFixed(2)} (#${t.engineeringRank}/${d.peerCount + 1}) | ${t.fullWorldClassMaturity.toFixed(2)} (#${t.fullMaturityRank}/${d.peerCount + 1}) | ${engPath} | ${fullPath} |`,
+      `| ${d.domain} | ${t.displayName} | ${d.peerCount} | ${t.engineeringReadiness.toFixed(2)} (${t.engineeringReadinessArithmetic.toFixed(2)}) #${t.engineeringRank}/${d.peerCount + 1} | ${t.fullWorldClassMaturity.toFixed(2)} (${t.fullWorldClassMaturityArithmetic.toFixed(2)}) #${t.fullMaturityRank}/${d.peerCount + 1} | ${t.maturityLevel} / ${t.trl} | ${zeros} | ${engPath} | ${fullPath} |`,
     );
   }
   lines.push("");

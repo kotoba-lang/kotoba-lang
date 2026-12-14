@@ -72,12 +72,26 @@ export interface BenchmarkSubject {
   readonly scores: Readonly<Record<string, number>>;
 }
 
+export type MaturityLevel = "L0" | "L1" | "L2" | "L3" | "L4" | "L5";
+
+export type TrlLevel =
+  | "TRL 1"
+  | "TRL 2"
+  | "TRL 3"
+  | "TRL 4"
+  | "TRL 5"
+  | "TRL 6"
+  | "TRL 7"
+  | "TRL 8"
+  | "TRL 9";
+
 export interface RoadmapStep {
   readonly stepId: string;
   readonly domain: DomainId;
   readonly title: string;
   readonly dimensionId: string;
-  readonly scoreDelta: number; // Delta applied to dimension score (capped at 100)
+  readonly scoreDelta: number; // Delta applied to primary dimension score (capped at 100)
+  readonly additionalDeltas?: Readonly<Record<string, number>>; // Optional multi-dimension deltas for phase milestones
   readonly effort: number; // Strictly positive (> 0) engineering effort cost for Dijkstra
   readonly dependsOn: readonly string[];
   readonly requiresOwner: boolean;
@@ -166,8 +180,13 @@ export const STACK_MATURITY_OSDK_SCHEMA: StackMaturityOntologySchema = {
         strictHardwareVerified: bool("KOTOBA-296 flag: true only when physical bare-metal boot/driver verification exists"),
         externalUsersVerified: bool("D6 flag: true only when >= 3 external human users have completed validation"),
         evidenceBasis: str("Primary repo or industry reference basis"),
-        engineeringReadiness: dbl("Computed weighted score across engineering-controllable dimensions (0..100)"),
-        fullWorldClassMaturity: dbl("Computed weighted score across all 1000 bp including owner/external gates (0..100)"),
+        engineeringReadiness: dbl("Primary score: weighted geometric mean across engineering-controllable dimensions (0..100)"),
+        engineeringReadinessArithmetic: dbl("Secondary reference: weighted arithmetic mean across engineering-controllable dimensions (0..100)"),
+        fullWorldClassMaturity: dbl("Primary score: weighted geometric mean across all 1000 bp including owner/external gates (0..100)"),
+        fullWorldClassMaturityArithmetic: dbl("Secondary reference: weighted arithmetic mean across all 1000 bp (0..100)"),
+        maturityLevel: str("L0..L5 derived from weighted geometric Full World-Class Maturity"),
+        trl: str("TRL 1..TRL 9 derived from weighted geometric Full World-Class Maturity"),
+        zeroDimensions: strArr("Rubric dimensions whose raw stored score is exactly 0 (floored to 1 only inside log-sum)"),
       },
     },
     RoadmapStep: {

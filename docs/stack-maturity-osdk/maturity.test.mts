@@ -51,35 +51,85 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     }
   });
 
-  it("computes Engineering Readiness separately from Full World-Class Maturity", () => {
+  it("computes primary weighted geometric mean (AM-GM <= arithmetic), preserves raw 0 in zeroDimensions, and enforces honest non-inflated Kotoba/Amu/AIUEOS scores", () => {
     const langReport = computeDomainReport(LANGUAGE_DOMAIN);
     const compReport = computeDomainReport(COMPILER_DOMAIN);
     const osReport = computeDomainReport(OS_DOMAIN);
 
-    // Kotoba: strong Engineering Readiness (>= 90), honestly lower Full Maturity due to pending D6 & external SLO
-    assert.ok(langReport.targetScore.engineeringReadiness >= 90);
-    assert.ok(langReport.targetScore.fullWorldClassMaturity < langReport.targetScore.engineeringReadiness);
+    // AM-GM inequality across all 30 subjects (both Engineering Readiness and Full Maturity)
+    for (const rep of [langReport, compReport, osReport]) {
+      for (const r of rep.rankings) {
+        assert.ok(
+          r.engineeringReadiness <= r.engineeringReadinessArithmetic,
+          `${r.subjectId} Eng GeoMean (${r.engineeringReadiness}) must be <= Arith (${r.engineeringReadinessArithmetic})`,
+        );
+        assert.ok(
+          r.fullWorldClassMaturity <= r.fullWorldClassMaturityArithmetic,
+          `${r.subjectId} Full GeoMean (${r.fullWorldClassMaturity}) must be <= Arith (${r.fullWorldClassMaturityArithmetic})`,
+        );
+      }
+    }
+
+    // Kotoba: honest pre-90 Engineering Readiness (~52 GeoMean), Full Maturity (~38 GeoMean, L2), non-zero Dijkstra path KOTOBA-987 -> 988 -> 989
+    assert.ok(
+      langReport.targetScore.engineeringReadiness >= 48 && langReport.targetScore.engineeringReadiness <= 56,
+      `Kotoba Eng Readiness GeoMean should be ~51-53, got ${langReport.targetScore.engineeringReadiness}`,
+    );
+    assert.ok(
+      langReport.targetScore.fullWorldClassMaturity >= 35 && langReport.targetScore.fullWorldClassMaturity <= 42,
+      `Kotoba Full Maturity GeoMean should be ~37-42, got ${langReport.targetScore.fullWorldClassMaturity}`,
+    );
+    assert.equal(langReport.targetScore.maturityLevel, "L2");
     assert.equal(langReport.targetScore.externalUsersVerified, false);
     assert.equal(langReport.dijkstraEngineering.reachedTarget, true);
+    assert.ok(langReport.dijkstraEngineering.totalEffort > 0);
     assert.equal(langReport.dijkstraEngineering.includesOwnerGates, false);
+    assert.deepEqual(langReport.dijkstraEngineering.stepIds, [
+      "lang-s1-kotoba-987-surface-stdlib",
+      "lang-s2-kotoba-988-resident-lsp-diag",
+      "lang-s3-kotoba-989-io-registry-envelopes",
+    ]);
     assert.equal(langReport.dijkstraFullMaturity.reachedTarget, true);
     assert.equal(langReport.dijkstraFullMaturity.includesOwnerGates, true);
 
-    // Amu: controllable roadmap reaches Engineering Readiness >= 90 without owner gates; Full Maturity needs 7735HS + SLO
-    assert.ok(compReport.targetScore.engineeringReadiness < 90);
+    // Amu: honest pre-90 Engineering Readiness (~50 GeoMean), raw 0 preserved in zeroDimensions
+    assert.ok(
+      compReport.targetScore.engineeringReadiness >= 45 && compReport.targetScore.engineeringReadiness <= 55,
+      `Amu Eng Readiness GeoMean should be ~49-51, got ${compReport.targetScore.engineeringReadiness}`,
+    );
+    assert.equal(COMPILER_DOMAIN.subjects[0]!.scores["hardwareValidationSignoff"], 0);
+    assert.deepEqual(compReport.targetScore.zeroDimensions, ["hardwareValidationSignoff"]);
     assert.equal(compReport.dijkstraEngineering.reachedTarget, true);
+    assert.ok(compReport.dijkstraEngineering.totalEffort > 0);
     assert.equal(compReport.dijkstraEngineering.includesOwnerGates, false);
     assert.ok(compReport.dijkstraEngineering.endScore >= 90);
     assert.equal(compReport.dijkstraFullMaturity.reachedTarget, true);
     assert.equal(compReport.dijkstraFullMaturity.includesOwnerGates, true);
 
-    // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15 pre-P5)
-    assert.equal(osReport.targetScore.strictHardwareVerified, false);
+    // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15), Full Maturity ~16-19 (L1 / TRL 3), O1 -> O2 P5 -> O3 -> O4 -> O5
+    const aiueosRaw = OS_DOMAIN.subjects[0]!;
+    assert.equal(aiueosRaw.strictHardwareVerified, false);
+    assert.equal(aiueosRaw.scores["hardwareGateScore"], 0);
+    assert.ok(aiueosRaw.scores["hardwareDrivers"]! <= 15);
+    assert.deepEqual(osReport.targetScore.zeroDimensions, ["hardwareGateScore"]);
+    assert.ok(
+      osReport.targetScore.fullWorldClassMaturity >= 16 && osReport.targetScore.fullWorldClassMaturity <= 19,
+      `AIUEOS Full Maturity GeoMean should be ~16-19, got ${osReport.targetScore.fullWorldClassMaturity}`,
+    );
+    assert.equal(osReport.targetScore.maturityLevel, "L1");
+    assert.equal(osReport.targetScore.trl, "TRL 3");
     assert.equal(osReport.dijkstraEngineering.includesOwnerGates, false);
-    assert.equal(osReport.dijkstraEngineering.blockedByKotoba296Cap, true);
-    assert.ok(osReport.dijkstraEngineering.endScore < 90, "Pre-P5 OS score cannot bypass KOTOBA-296 hardwareDrivers cap");
+    assert.ok(osReport.dijkstraEngineering.totalEffort > 0);
+    assert.ok(osReport.dijkstraEngineering.endScore < 90, "Pre-P5 OS engineering route cannot reach 90 without O2 P5");
     assert.equal(osReport.dijkstraFullMaturity.reachedTarget, true);
     assert.equal(osReport.dijkstraFullMaturity.includesOwnerGates, true);
+    assert.deepEqual(osReport.dijkstraFullMaturity.stepIds, [
+      "os-o1-cfree-kernel-smp-abi",
+      "os-o2-7735hs-p5-baremetal-boot",
+      "os-o3-7735hs-drivers-avb-grant",
+      "os-o4-runtime-lineage24-oracle",
+      "os-o5-external-fleet-ota-slo",
+    ]);
   });
 
   it("records the 2026-12-15 owner-confirmed AMD Ryzen 7 7735HS reference machine & LineageOS 24 Otehon", () => {
