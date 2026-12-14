@@ -1,4 +1,5 @@
-(ns site.native.home-section (:export [render render-section render-typed render-architecture render-proof render-defaults render-release render-sponsor render-source render-why-fast check-ratios evaluate])
+(ns site.native.home-section (:export [render render-section render-typed render-architecture render-proof render-defaults render-release render-sponsor render-source render-why-fast check-ratios evaluate
+                                       sform-skip-ws sform-form-end sform-list-nth-span sform-clause-val-span sform-unquote-opt sform-claims-root sform-kw-slug sform-kw-badge sform-string-vec-ok? sform-evidence-locators-ok? sform-forbids-set-ok? sform-forbidden-claim? sform-valid-qual?])
  (:require [site.native.source-concat :as source] [site.native.locale-tree :as tree] [site.native.locale-rebase :as rebase]
            [multiformats.sha256 :as sha] [html-hiccup :as html] [components :as dds]))
 ;; Bounded interpreter for data-only homepage forms. Unknown calls fail closed.
@@ -166,57 +167,287 @@
         (if (option-some?-of [:option :document] rebased) (html/render (val rebased) 0) (option-none-of [:option :string])))
        (option-none-of [:option :string]))))))))
 
-;; Expand the default-claim cards from the pinned product authority.
-(defn- status-label [s :document] :string
- (let [k (option-value-of [:option :keyword] (document-keyword-value s) :missing)]
-  (cond (= k :default) "DEFAULT" (= k :ready-bounded) "READY BOUNDED"
-        (= k :direction-measured) "DIRECTION MEASURED" (= k :implemented-partial) "IMPLEMENTED PARTIAL"
-        (= k :direction) "DIRECTION" :else "")))
-(defn- non-empty-str-doc? [d :document] :bool
- (and (= (document-kind d) :string) (> (string-byte-length (option-value-of [:option :string] (document-string-value d) "")) 0)))
-(defn- non-empty-ev-vec? [xs :document] :bool
- (if (or (not (= (document-kind xs) :vector)) (= (document-count xs) 0)) false
-  (loop [i 0]
-   (if (>= i (document-count xs)) true
-    (if (non-empty-str-doc? (vget xs i)) (recur (+ i 1)) false)))))
-(defn- forbidden-default-text? [s :string] :bool
+;; Pure Kotoba S-form scanner & fail-closed kotoba/oac/v1 claims validator.
+;; Consumes lang/claims.kotoba directly with zero hardcoded hashes, zero fixed
+;; claim counts, zero raw substring slicing, and strict L0 pure-form enforcement.
+(defn- sf-size [s :string] :i64 (string-byte-length s))
+(defn- sf-width [c :i64] :i64 (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+(defn- sf-ws? [c :i64] :bool (or (= c 32) (= c 9) (= c 10) (= c 13)))
+(defn- sf-delim? [c :i64] :bool
+ (or (sf-ws? c) (= c 40) (= c 41) (= c 91) (= c 93) (= c 123) (= c 125) (= c 34) (= c 59)))
+(defn- sf-refused? [c :i64] :bool
+ (or (= c 39) (= c 96) (= c 126) (= c 64) (= c 94) (= c 92)))
+(defn- sf-pure-ok? [src :string] :bool
+ (let [n (sf-size src)]
+  (loop [i 0 in-str false esc false in-comment false]
+   (if (>= i n) (not in-str)
+    (let [c (string-code-point-at src i) nxt (+ i (sf-width c))]
+     (cond in-comment (recur nxt false false (not (= c 10)))
+           in-str (cond esc (recur nxt true false false)
+                        (= c 92) (recur nxt true true false)
+                        (= c 34) (recur nxt false false false)
+                        :else (recur nxt true false false))
+           (= c 59) (recur nxt false false true)
+           (= c 34) (recur nxt true false false)
+           (sf-refused? c) false
+           (= c 35) (if (and (< nxt n) (= 123 (string-code-point-at src nxt)))
+                     (recur (+ nxt 1) false false false) false)
+           :else (recur nxt false false false)))))))
+(defn sform-skip-ws [s :string i :i64] :i64
+ (let [n (sf-size s)]
+  (loop [p i]
+   (if (>= p n) p
+    (let [c (string-code-point-at s p)]
+     (cond (sf-ws? c) (recur (+ p 1))
+           (= c 59) (recur (loop [q (+ p 1)]
+                            (if (>= q n) q
+                             (let [cc (string-code-point-at s q) nq (+ q (sf-width cc))]
+                              (if (= cc 10) nq (recur nq))))))
+           :else p))))))
+(defn- sf-string-end [s :string start :i64] :i64
+ (let [n (sf-size s)]
+  (loop [p (+ start 1) esc false]
+   (if (>= p n) -1
+    (let [c (string-code-point-at s p) nxt (+ p (sf-width c))]
+     (cond esc (recur nxt false) (= c 92) (recur nxt true) (= c 34) nxt :else (recur nxt false)))))))
+(defn- sf-atom-end [s :string start :i64] :i64
+ (let [n (sf-size s)]
+  (loop [p start]
+   (if (>= p n) p
+    (let [c (string-code-point-at s p)]
+     (if (sf-delim? c) p (recur (+ p (sf-width c)))))))))
+(defn sform-form-end [s :string start :i64] :i64
+ (let [n (sf-size s)]
+  (if (>= start n) -1
+   (let [c (string-code-point-at s start)]
+    (cond (= c 34) (sf-string-end s start)
+          (or (= c 40) (= c 91) (= c 123)
+              (and (= c 35) (< (+ start 1) n) (= (string-code-point-at s (+ start 1)) 123)))
+           (let [close (cond (= c 40) 41 (= c 91) 93 :else 125)
+                 first-pos (if (= c 35) (+ start 2) (+ start 1))]
+            (loop [p (sform-skip-ws s first-pos)]
+             (if (>= p n) -1
+              (if (= (string-code-point-at s p) close) (+ p 1)
+               (let [e (sform-form-end s p)]
+                (if (< e 0) -1 (recur (sform-skip-ws s e))))))))
+          (or (sf-refused? c) (= c 35) (= c 41) (= c 93) (= c 125)) -1
+          :else (let [e (sf-atom-end s start)] (if (> e start) e -1)))))))
+(defn- sf-inner-start [s :string start :i64] :i64
+ (if (= (string-code-point-at s start) 35) (+ start 2) (+ start 1)))
+(defn sform-list-nth-span [s :string seq-start :i64 seq-end :i64 idx :i64] :vector-i64
+ (let [limit (- seq-end 1)]
+  (loop [p (sform-skip-ws s (sf-inner-start s seq-start)) cur 0]
+   (if (>= p limit) (vector-i64 -1 -1)
+    (let [e (sform-form-end s p)]
+     (if (or (< e 0) (> e limit)) (vector-i64 -1 -1)
+      (if (= cur idx) (vector-i64 p e) (recur (sform-skip-ws s e) (+ cur 1)))))))))
+(defn sform-clause-val-span [s :string seq-start :i64 seq-end :i64 skip-n :i64 key :string] :vector-i64
+ (let [limit (- seq-end 1)]
+  (loop [p (sform-skip-ws s (sf-inner-start s seq-start)) cur 0]
+   (if (>= p limit) (vector-i64 -1 -1)
+    (let [e (sform-form-end s p)]
+     (if (or (< e 0) (> e limit)) (vector-i64 -1 -1)
+      (if (and (>= cur skip-n) (= (string-code-point-at s p) 40))
+       (let [kspan (sform-list-nth-span s p e 0) ks (vector-at kspan 0) ke (vector-at kspan 1)]
+        (if (and (>= ks 0) (string=? (string-substring s ks ke) key))
+         (let [extra (sform-list-nth-span s p e 2)]
+          (if (>= (vector-at extra 0) 0) (vector-i64 -1 -1) (sform-list-nth-span s p e 1)))
+         (recur (sform-skip-ws s e) (+ cur 1))))
+       (recur (sform-skip-ws s e) (+ cur 1)))))))))
+(defn sform-unquote-opt [s :string sp :vector-i64] [:option :string]
+ (let [start (vector-at sp 0) end (vector-at sp 1)]
+  (if (or (< start 0) (< (- end start) 2)
+          (not (= (string-code-point-at s start) 34))
+          (not (= (string-code-point-at s (- end 1)) 34)))
+   (option-none-of [:option :string])
+   (let [d (document-edn-read (string-substring s start end))]
+    (if (= (document-kind d) :string) (document-string-value d) (option-none-of [:option :string]))))))
+(defn- sf-span-tok [s :string sp :vector-i64] :string
+ (let [a (vector-at sp 0) b (vector-at sp 1)] (if (or (< a 0) (<= b a)) "" (string-substring s a b))))
+(defn sform-claims-root [src :string] :vector-i64
+ (if (not (sf-pure-ok? src)) (vector-i64 -1 -1)
+  (let [n (sf-size src) s (sform-skip-ws src 0) e (if (< s n) (sform-form-end src s) -1)]
+   (if (or (< e 0) (not (= (sform-skip-ws src e) n)) (not (= (string-code-point-at src s) 40)))
+    (vector-i64 -1 -1)
+    (let [h0 (sf-span-tok src (sform-list-nth-span src s e 0))
+          h1 (sf-span-tok src (sform-list-nth-span src s e 1))
+          sv (sform-unquote-opt src (sform-clause-val-span src s e 2 ":schema-version"))]
+     (if (and (string=? h0 "ontology") (> (sf-size h1) 0)
+              (not (= (string-code-point-at h1 0) 58)) (not (= (string-code-point-at h1 0) 34))
+              (option-some?-of [:option :string] sv)
+              (string=? (option-value-of [:option :string] sv "") "kotoba/oac/v1"))
+      (vector-i64 s e) (vector-i64 -1 -1)))))))
+(defn sform-kw-slug [tok :string] :string
+ (let [n (sf-size tok)]
+  (if (or (<= n 1) (not (= (string-code-point-at tok 0) 58))) ""
+   (let [ok (loop [i 1]
+             (if (= i n) true
+              (let [c (string-code-point-at tok i)]
+               (if (or (and (>= c 97) (<= c 122)) (and (>= c 48) (<= c 57)) (= c 45))
+                (recur (+ i 1)) false))))]
+    (if ok (string-substring tok 1 n) "")))))
+(defn sform-kw-badge [tok :string] :string
+ (let [n (sf-size tok)]
+  (if (or (<= n 1) (not (= (string-code-point-at tok 0) 58))) ""
+   (let [buf (vector-alloc (- n 1))
+         ok (loop [i 1]
+             (if (= i n) true
+              (let [c (string-code-point-at tok i)]
+               (cond (and (>= c 97) (<= c 122)) (let [u (vector-assoc! buf (- i 1) (- c 32))] (recur (+ i 1)))
+                     (or (and (>= c 65) (<= c 90)) (and (>= c 48) (<= c 57)) (= c 45))
+                      (let [u (vector-assoc! buf (- i 1) c)] (recur (+ i 1)))
+                     :else false))))]
+    (if ok (string-from-utf8 (bytes-from-vector-i64 buf)) "")))))
+(defn sform-string-vec-ok? [src :string sp :vector-i64] :bool
+ (let [s (vector-at sp 0) e (vector-at sp 1)]
+  (if (or (< s 0) (< (- e s) 2) (not (= (string-code-point-at src s) 91))) false
+   (let [limit (- e 1)]
+    (loop [p (sform-skip-ws src (+ s 1)) cnt 0]
+     (if (>= p limit) (> cnt 0)
+      (let [ce (sform-form-end src p)]
+       (if (or (< ce 0) (> ce limit)) false
+        (let [u (sform-unquote-opt src (vector-i64 p ce))]
+         (if (and (option-some?-of [:option :string] u) (> (sf-size (option-value-of [:option :string] u "")) 0))
+          (recur (sform-skip-ws src ce) (+ cnt 1)) false))))))))))
+(defn- sf-cidv1? [s :string] :bool
+ (let [n (sf-size s)]
+  (if (or (< n 50) (not (= (string-code-point-at s 0) 98))) false
+   (loop [i 1]
+    (if (= i n) true
+     (let [c (string-code-point-at s i)]
+      (if (or (and (>= c 97) (<= c 122)) (and (>= c 50) (<= c 55))) (recur (+ i 1)) false)))))))
+(defn- sf-locator-ok? [src :string s :i64 e :i64] :bool
+ (if (or (< s 0) (not (= (string-code-point-at src s) 40))) false
+  (let [hd (sf-span-tok src (sform-list-nth-span src s e 0))
+        cid-sp (sform-clause-val-span src s e 1 ":cid")
+        cs (vector-at cid-sp 0) ce (vector-at cid-sp 1)
+        path-sp (sform-clause-val-span src s e 1 ":path")
+        ps (vector-at path-sp 0) pe (vector-at path-sp 1)
+        ref-o (sform-unquote-opt src (sform-clause-val-span src s e 1 ":source-ref"))]
+   (if (or (not (string=? hd "evidence-locator"))
+           (< cs 0) (not (= (string-code-point-at src cs) 40))
+           (< ps 0) (not (= (string-code-point-at src ps) 91))
+           (not (option-some?-of [:option :string] ref-o))
+           (= (sf-size (option-value-of [:option :string] ref-o "")) 0)) false
+    (let [c0 (sf-span-tok src (sform-list-nth-span src cs ce 0))
+          c1 (sf-span-tok src (sform-list-nth-span src cs ce 1))
+          c2 (sform-unquote-opt src (sform-list-nth-span src cs ce 2))
+          c3 (sform-list-nth-span src cs ce 3)
+          p0 (sform-list-nth-span src ps pe 0)]
+     (and (string=? c0 "cid") (string=? c1 ":cid/evidence")
+          (option-some?-of [:option :string] c2) (sf-cidv1? (option-value-of [:option :string] c2 ""))
+          (< (vector-at c3 0) 0) (>= (vector-at p0 0) 0)))))))
+(defn sform-evidence-locators-ok? [src :string sp :vector-i64] :bool
+ (let [s (vector-at sp 0) e (vector-at sp 1)]
+  (if (or (< s 0) (< (- e s) 2) (not (= (string-code-point-at src s) 91))) false
+   (let [limit (- e 1)]
+    (loop [p (sform-skip-ws src (+ s 1)) cnt 0]
+     (if (>= p limit) (> cnt 0)
+      (let [ce (sform-form-end src p)]
+       (if (or (< ce 0) (> ce limit) (not (sf-locator-ok? src p ce))) false
+        (recur (sform-skip-ws src ce) (+ cnt 1))))))))))
+(defn sform-forbids-set-ok? [src :string sp :vector-i64] :bool
+ (let [s (vector-at sp 0) e (vector-at sp 1)]
+  (if (or (< s 0) (< (- e s) 3) (not (= (string-code-point-at src s) 35)) (not (= (string-code-point-at src (+ s 1)) 123))) false
+   (let [limit (- e 1)]
+    (loop [p (sform-skip-ws src (+ s 2)) cnt 0]
+     (if (>= p limit) (> cnt 0)
+      (let [ce (sform-form-end src p)]
+       (if (or (< ce 0) (> ce limit) (string=? (sform-kw-slug (string-substring src p ce)) "")) false
+        (recur (sform-skip-ws src ce) (+ cnt 1))))))))))
+(defn sform-forbidden-claim? [s :string] :bool
  (or (>= (string-index-of s "unhackable") 0) (>= (string-index-of s "Unhackable") 0)
+     (>= (string-index-of s "100% secure") 0) (>= (string-index-of s "zero tcb") 0)
      (>= (string-index-of s "unlimited physical storage") 0) (>= (string-index-of s "infinite disk") 0)
      (>= (string-index-of s "zero copies everywhere") 0) (>= (string-index-of s "universal speed rank") 0)
      (>= (string-index-of s "agi achieved") 0) (>= (string-index-of s "cid grants authority") 0)))
-(defn- default-cards [records :document i :i64 out :string] [:option :string]
- (if (>= i (document-count records)) (option-some-of [:option :string] out)
-  (let [item (vget records i) status (field item :status) headline (field item :headline) body (field item :body) ev (field item :evidence) label (status-label status)
-        h-str (option-value-of [:option :string] (document-string-value headline) "")
-        b-str (option-value-of [:option :string] (document-string-value body) "")
-        k (option-value-of [:option :keyword] (document-keyword-value status) :missing) color (if (or (= k :default) (= k :ready-bounded)) "blue" "gray")]
-   (if (or (not (= (document-kind item) :map)) (string=? label "") (not (non-empty-str-doc? headline)) (not (non-empty-str-doc? body))
-           (not (non-empty-ev-vec? ev)) (forbidden-default-text? h-str) (forbidden-default-text? b-str)) (option-none-of [:option :string])
-    (default-cards records (+ i 1)
-     (string-concat out (string-concat " (card (dds/chip-label " (string-concat (document-edn-print (document-string label))
-      (string-concat " {:color " (string-concat (document-edn-print (document-string color)) (string-concat "}) (dds/heading 3 "
-       (string-concat (document-edn-print headline) (string-concat " {:size \"24\"}) [:p " (string-concat (document-edn-print body) "])"))))))))))))))
+(defn sform-valid-qual? [tok :string] :bool
+ (or (string=? tok ":default") (string=? tok ":ready-bounded")
+     (string=? tok ":direction-measured") (string=? tok ":implemented-partial")
+     (string=? tok ":direction")))
+
+;; Project product-default cards directly from canonical S-form lang/claims.kotoba.
+(defn- status-label-tok [tok :string] :string
+ (cond (string=? tok ":default") "DEFAULT" (string=? tok ":ready-bounded") "READY BOUNDED"
+       (string=? tok ":direction-measured") "DIRECTION MEASURED" (string=? tok ":implemented-partial") "IMPLEMENTED PARTIAL"
+       (string=? tok ":direction") "DIRECTION" :else ""))
+(defn- sform-default-cards [src :string rs :i64 re :i64] [:option :string]
+ (let [limit (- re 1)]
+  (loop [p (sform-skip-ws src (+ rs 1)) idx 0 cnt 0 out ""]
+   (if (>= p limit)
+    (if (and (> cnt 0) (<= cnt 64)) (option-some-of [:option :string] out) (option-none-of [:option :string]))
+    (let [ce (sform-form-end src p)]
+     (if (or (< ce 0) (> ce limit)) (option-none-of [:option :string])
+      (if (and (>= idx 2) (= (string-code-point-at src p) 40))
+       (let [hd (sf-span-tok src (sform-list-nth-span src p ce 0))]
+        (if (not (string=? hd "claim"))
+         (recur (sform-skip-ws src ce) (+ idx 1) cnt out)
+         (let [kind (sf-span-tok src (sform-clause-val-span src p ce 2 ":kind"))]
+          (cond
+           (string=? kind ":safety-claim")
+            (recur (sform-skip-ws src ce) (+ idx 1) cnt out)
+           (string=? kind ":product-claim")
+            (let [slug (sform-kw-slug (sf-span-tok src (sform-list-nth-span src p ce 1)))
+                  qual (sf-span-tok src (sform-clause-val-span src p ce 2 ":qualification"))
+                  label (status-label-tok qual)
+                  color (if (or (string=? qual ":default") (string=? qual ":ready-bounded")) "blue" "gray")
+                  hl-o (sform-unquote-opt src (sform-clause-val-span src p ce 2 ":headline"))
+                  st-o (sform-unquote-opt src (sform-clause-val-span src p ce 2 ":statement"))
+                  ow-o (sform-unquote-opt src (sform-clause-val-span src p ce 2 ":owner"))
+                  h-str (option-value-of [:option :string] hl-o "")
+                  b-str (option-value-of [:option :string] st-o "")
+                  o-str (option-value-of [:option :string] ow-o "")
+                  tcb-ok (sform-string-vec-ok? src (sform-clause-val-span src p ce 2 ":tcb"))
+                  risk-ok (sform-string-vec-ok? src (sform-clause-val-span src p ce 2 ":residual-risk"))
+                  ev-ok (sform-evidence-locators-ok? src (sform-clause-val-span src p ce 2 ":evidence"))
+                  forb-ok (sform-forbids-set-ok? src (sform-clause-val-span src p ce 2 ":forbids"))]
+             (if (or (string=? slug "") (string=? label "")
+                     (not (option-some?-of [:option :string] hl-o)) (= (sf-size h-str) 0)
+                     (not (option-some?-of [:option :string] st-o)) (= (sf-size b-str) 0)
+                     (not (option-some?-of [:option :string] ow-o)) (= (sf-size o-str) 0)
+                     (not tcb-ok) (not risk-ok) (not ev-ok) (not forb-ok)
+                     (sform-forbidden-claim? h-str) (sform-forbidden-claim? b-str))
+              (option-none-of [:option :string])
+              (let [href (string-concat "/ns/kotoba/#product-default/" slug)
+                    card-str (string-concat " (card [:a {:class \"kot-link\" :href "
+                              (string-concat (document-edn-print (document-string href))
+                               (string-concat "} (dds/chip-label "
+                                (string-concat (document-edn-print (document-string label))
+                                 (string-concat " {:color "
+                                  (string-concat (document-edn-print (document-string color))
+                                   (string-concat "})] (dds/heading 3 "
+                                    (string-concat (document-edn-print (document-string h-str))
+                                     (string-concat " {:size \"24\"}) [:p "
+                                      (string-concat (document-edn-print (document-string b-str)) "])"))))))))))]
+               (recur (sform-skip-ws src ce) (+ idx 1) (+ cnt 1) (string-concat out card-str)))))
+           :else (option-none-of [:option :string])))))
+       (recur (sform-skip-ws src ce) (+ idx 1) cnt out))))))))
 (defn render-defaults [state [:ref :site/catalog] tag :string generator :string authority :string] [:option :string]
  (let [generator-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 generator))) "80006c170484dab4891a66ec451c40accff3a5a95b373c22c6aab2f0223e92e3"))
-       doc (if generator-ok (document-edn-read authority) (document-null))
-       schema-ok (and (= (document-kind doc) :map)
-                      (string=? (document-edn-print (field doc :kotoba.lang.product-defaults/schema)) ":kotoba.lang.product-defaults/v1"))
-       records (if schema-ok (field doc :claims) (document-null))
-       cnt (if (= (document-kind records) :vector) (document-count records) 0)
+       rb (if generator-ok (sform-claims-root authority) (vector-i64 -1 -1))
+       rs (vector-at rb 0) re (vector-at rb 1)
+       as-of-o (if (>= rs 0) (sform-unquote-opt authority (sform-clause-val-span authority rs re 2 ":product-defaults-as-of")) (option-none-of [:option :string]))
+       as-of-ok (and (option-some?-of [:option :string] as-of-o) (> (sf-size (option-value-of [:option :string] as-of-o "")) 0))
        marker "(for [{:keys [status headline body]} (:claims product-defaults)]" end-marker "[:p body]))"
        start (string-index-of generator marker) tail (if (< start 0) "" (string-substring generator start (string-byte-length generator))) stop (string-index-of tail end-marker)]
-  (if (or (not generator-ok) (not schema-ok) (<= cnt 0) (> cnt 64) (< start 0) (< stop 0)) (option-none-of [:option :string])
-   (let [cards (default-cards records 0 "")]
+  (if (or (not generator-ok) (< rs 0) (not as-of-ok) (< start 0) (< stop 0)) (option-none-of [:option :string])
+   (let [cards (sform-default-cards authority rs re)]
     (if (not (option-some?-of [:option :string] cards)) (option-none-of [:option :string])
      (let [after (+ start (+ stop (string-byte-length end-marker)))
-           updated (string-concat (string-substring generator 0 start) (string-concat (option-value-of [:option :string] cards "") (string-substring generator after (string-byte-length generator))))
-           data (source/data updated "(defn defaults-section []" 40 41)
-           node (if (option-some?-of [:option :document] data) (evaluate (val data)) (none))
-           localized (if (and (option-some?-of [:option :document] node) (not (string=? tag "en"))) (tree/map-indexed state (val node)) node)]
-      (if (option-some?-of [:option :document] localized)
-       (let [rebased (if (string=? tag "en") localized (rebase/rebase-links (val localized) tag "/"))]
-        (if (option-some?-of [:option :document] rebased) (html/render (val rebased) 0) (option-none-of [:option :string])))
-       (option-none-of [:option :string]))))))))
+           updated-cards (string-concat (string-substring generator 0 start) (string-concat (option-value-of [:option :string] cards "") (string-substring generator after (string-byte-length generator))))
+           prov-needle "(code \"lang/product-defaults.edn\")"
+           prov-pos (string-index-of updated-cards prov-needle)]
+      (if (< prov-pos 0) (option-none-of [:option :string])
+       (let [prov-tail (string-substring updated-cards (+ prov-pos (string-byte-length prov-needle)) (string-byte-length updated-cards))
+             updated (string-concat (string-substring updated-cards 0 prov-pos)
+                      (string-concat "[:a {:class \"kot-link\" :href \"/ns/kotoba/claims.kotoba\"} (code \"lang/claims.kotoba\")]" prov-tail))
+             data (source/data updated "(defn defaults-section []" 40 41)
+             node (if (option-some?-of [:option :document] data) (evaluate (val data)) (none))
+             localized (if (and (option-some?-of [:option :document] node) (not (string=? tag "en"))) (tree/map-indexed state (val node)) node)]
+        (if (option-some?-of [:option :document] localized)
+         (let [rebased (if (string=? tag "en") localized (rebase/rebase-links (val localized) tag "/"))]
+          (if (option-some?-of [:option :document] rebased) (html/render (val rebased) 0) (option-none-of [:option :string])))
+         (option-none-of [:option :string]))))))))))
 
 ;; Only the pinned release section and its pinned authority are supported.
 (defn- replace-exact [s :string needle :string value :string] [:option :string]

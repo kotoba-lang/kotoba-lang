@@ -24,6 +24,20 @@ def main():
  refuse('aiueos_body',['fr'])
  refuse('article_page',['research','fr'])
  refuse('publication_json',[],'library-publication.edn')
+ # Phase 3 direct S-form lang/claims.kotoba invariance & fail-closed refusal controls.
+ claims_path=folder/'claims.kotoba';claims_orig=claims_path.read_bytes()
+ try:
+  ev_base=native_run(program_image(build/'home_evidence_template'),folder,['en'],expected=42)
+  op_base=native_run(program_image(build/'home_opening_chapters'),folder,['opening','en'],expected=42)
+  claims_path.write_bytes(claims_orig+b'\n; Phase 3 harmless trailing comment\n   \n')
+  if native_run(program_image(build/'home_evidence_template'),folder,['en'],expected=42)!=ev_base:raise ValueError('claims.kotoba comment invariance failed for home_evidence_template')
+  if native_run(program_image(build/'home_opening_chapters'),folder,['opening','en'],expected=42)!=op_base:raise ValueError('claims.kotoba comment invariance failed for home_opening_chapters')
+ finally:
+  claims_path.write_bytes(claims_orig)
+ refuse('home_evidence_template',['en'],'claims.kotoba',claims_orig.replace(b'(:tcb',b'(:missing-tcb',1))
+ refuse('home_evidence_template',['en'],'claims.kotoba',claims_orig.replace(b'(:as-of "2026-12-14")',b'(:as-of #inst "2026-12-14")',1))
+ refuse('home_opening_chapters',['opening','en'],'claims.kotoba',claims_orig.replace(b'(:evidence\n',b'(:missing-evidence\n',1))
+ refuse('home_opening_chapters',['opening','en'],'claims.kotoba',claims_orig.replace(b'not an infinite-disk claim.',b'claims unlimited physical storage.',1))
  # The native article head is emitted before an invalid section is refused.
  # Job.run must reject that stdout before any publishable fragment is staged.
  bad=b'{:title "Invalid section control" :description "Native partial output refusal" :sections ["invalid"]}'

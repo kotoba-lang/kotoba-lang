@@ -174,6 +174,169 @@ class OntologyHtmlObserver(HTMLParser):
             self.h1 += 1
 
 
+def parse_edn_or_sform(src: str):
+    """Minimal deterministic reader for pure Kotoba S-forms and legacy EDN."""
+    n = len(src)
+
+    def skip(i):
+        while i < n:
+            if src[i] in ' \t\r\n,':
+                i += 1
+            elif src[i] == ';':
+                while i < n and src[i] != '\n':
+                    i += 1
+            else:
+                break
+        return i
+
+    def read_one(i):
+        i = skip(i)
+        if i >= n:
+            raise ValueError('unexpected EOF')
+        c = src[i]
+        if c == '"':
+            j = i + 1
+            out = []
+            while j < n:
+                ch = src[j]
+                if ch == '\\':
+                    j += 1
+                    ec = src[j]
+                    out.append({'\"': '\"', '\\': '\\', '/': '/', 'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'f': '\f'}[ec])
+                    j += 1
+                elif ch == '"':
+                    return ''.join(out), j + 1
+                else:
+                    out.append(ch)
+                    j += 1
+            raise ValueError('unterminated string')
+        if c == '(':
+            j = skip(i + 1)
+            items = []
+            while j < n and src[j] != ')':
+                v, j = read_one(j)
+                items.append(v)
+                j = skip(j)
+            if j >= n:
+                raise ValueError('unterminated list')
+            return ('list', items), j + 1
+        if c == '[':
+            j = skip(i + 1)
+            items = []
+            while j < n and src[j] != ']':
+                v, j = read_one(j)
+                items.append(v)
+                j = skip(j)
+            if j >= n:
+                raise ValueError('unterminated vector')
+            return items, j + 1
+        if c == '#' and i + 1 < n and src[i + 1] == '{':
+            j = skip(i + 2)
+            items = []
+            while j < n and src[j] != '}':
+                v, j = read_one(j)
+                items.append(v)
+                j = skip(j)
+            if j >= n:
+                raise ValueError('unterminated set')
+            return ('set', items), j + 1
+        if c == '{':
+            j = skip(i + 1)
+            m = {}
+            while j < n and src[j] != '}':
+                k, j = read_one(j)
+                v, j = read_one(j)
+                m[k] = v
+                j = skip(j)
+            if j >= n:
+                raise ValueError('unterminated map')
+            return m, j + 1
+        j = i
+        while j < n and src[j] not in ' \t\r\n,()[]{};"':
+            j += 1
+        tok = src[i:j]
+        if tok == 'true':
+            return True, j
+        if tok == 'false':
+            return False, j
+        if tok == 'nil':
+            return None, j
+        if tok.lstrip('-').isdigit() and tok != '-':
+            return int(tok), j
+        return tok, j
+
+    val, end = read_one(0)
+    if skip(end) != n:
+        raise ValueError('trailing tokens')
+    return val
+
+
+def verify_legacy_edn_equivalence(claims_src: str):
+    """Fail-closed semantic equivalence check between lang/claims.kotoba SSOT and legacy .edn files."""
+    root = parse_edn_or_sform(claims_src)
+    if not (isinstance(root, tuple) and root[0] == 'list' and len(root[1]) >= 2 and root[1][0] == 'ontology'):
+        raise ValueError('lang/claims.kotoba root is not (ontology ...)')
+    hdr = {}
+    safety_claims = []
+    product_claims = []
+    for item in root[1][2:]:
+        if not (isinstance(item, tuple) and item[0] == 'list' and item[1]):
+            continue
+        head = item[1][0]
+        if isinstance(head, str) and head.startswith(':') and len(item[1]) == 2:
+            hdr[head] = item[1][1]
+        elif head == 'claim' and len(item[1]) >= 3:
+            cid = item[1][1]
+            clauses = {}
+            for cl in item[1][2:]:
+                if isinstance(cl, tuple) and cl[0] == 'list' and len(cl[1]) == 2 and isinstance(cl[1][0], str):
+                    clauses[cl[1][0]] = cl[1][1]
+            kind = clauses.get(':kind')
+            if kind == ':safety-claim':
+                neg_refs = []
+                for loc in clauses.get(':negative-evidence', []):
+                    lm = {c[1][0]: c[1][1] for c in loc[1][1:] if isinstance(c, tuple) and c[0] == 'list' and len(c[1]) == 2}
+                    neg_refs.append(lm[':source-ref'])
+                safety_claims.append({
+                    ':id': cid,
+                    ':claim': clauses[':statement'],
+                    ':owner': clauses[':owner'],
+                    ':tcb': clauses[':tcb'],
+                    ':negative-evidence': neg_refs,
+                    ':residual-risk': clauses[':residual-risk'],
+                })
+            elif kind == ':product-claim':
+                ev_refs = []
+                for loc in clauses.get(':evidence', []):
+                    lm = {c[1][0]: c[1][1] for c in loc[1][1:] if isinstance(c, tuple) and c[0] == 'list' and len(c[1]) == 2}
+                    ev_refs.append(lm[':source-ref'])
+                product_claims.append({
+                    ':id': cid,
+                    ':status': clauses[':qualification'],
+                    ':headline': clauses[':headline'],
+                    ':body': clauses[':statement'],
+                    ':evidence': ev_refs,
+                })
+            else:
+                raise ValueError(('unexpected claim kind in lang/claims.kotoba', cid, kind))
+
+    legacy_safety = parse_edn_or_sform((ROOT / 'lang/safety-claims.edn').read_text())
+    legacy_defaults = parse_edn_or_sform((ROOT / 'lang/product-defaults.edn').read_text())
+    if (hdr.get(':safety-claims-as-of') != legacy_safety.get(':kotoba.lang.safety-claims/as-of') or
+            hdr.get(':safety-claims-qualification') != legacy_safety.get(':kotoba.lang.safety-claims/qualification') or
+            safety_claims != legacy_safety.get(':claims')):
+        raise ValueError('semantic drift between lang/claims.kotoba (:safety-claim) and legacy lang/safety-claims.edn')
+    if (hdr.get(':product-defaults-as-of') != legacy_defaults.get(':as-of') or
+            product_claims != legacy_defaults.get(':claims')):
+        raise ValueError('semantic drift between lang/claims.kotoba (:product-claim) and legacy lang/product-defaults.edn')
+    return {
+        'safetyClaimsCount': len(safety_claims),
+        'productDefaultsCount': len(product_claims),
+        'safetyClaimSlugs': [c[':id'][1:] for c in safety_claims],
+        'productDefaultSlugs': [c[':id'][1:] for c in product_claims],
+    }
+
+
 def observe_ontology(build: Path):
     candidate = build / 'candidate'
     receipt = json.loads((build / 'receipt.json').read_text())
@@ -272,6 +435,22 @@ def observe_ontology(build: Path):
         if needed not in headers:
             raise ValueError('_headers missing ontology header rule: ' + needed)
 
+    equiv = verify_legacy_edn_equivalence(claims_src)
+    home_obs = OntologyHtmlObserver()
+    home_obs.feed((candidate / 'index.html').read_text())
+    home_obs.close()
+    home_hrefs = {a.get('href', '') for a in home_obs.anchors}
+    if '/ns/kotoba/claims.kotoba' not in home_hrefs:
+        raise ValueError('homepage missing direct /ns/kotoba/claims.kotoba link')
+    for slug in equiv['safetyClaimSlugs']:
+        anchor = 'claim/' + slug
+        if anchor not in obs.ids or ('/ns/kotoba/#' + anchor) not in home_hrefs:
+            raise ValueError(('homepage/ontology safety claim anchor mismatch', anchor))
+    for slug in equiv['productDefaultSlugs']:
+        anchor = 'product-default/' + slug
+        if anchor not in obs.ids or ('/ns/kotoba/#' + anchor) not in home_hrefs:
+            raise ValueError(('homepage/ontology product-default anchor mismatch', anchor))
+
     return {
         'files': len(ONTOLOGY_FILES),
         'ontologyCid': expected_core_cid,
@@ -280,6 +459,8 @@ def observe_ontology(build: Path):
         'osdkObjectTypes': len(osdk['objectTypes']),
         'sameOriginLinksVerified': True,
         'cidMatchesCanonicalDagCbor': True,
+        'legacyEdnSemanticEquivalence': True,
+        'homeClaimAnchorsVerified': equiv['safetyClaimsCount'] + equiv['productDefaultsCount'],
     }
 
 

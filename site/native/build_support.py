@@ -80,7 +80,10 @@ class Build:
   self.data[name]=p;self.inputs[str(p)]=sha(p)
  def prepare_data(self):
   for base in ['site','lang']:
-   for p in (ROOT/base).glob('*.edn'):self.add(p.name,p)
+   for p in (ROOT/base).glob('*.edn'):
+    if base=='lang' and p.name in ('safety-claims.edn','product-defaults.edn'):continue
+    self.add(p.name,p)
+  self.add('claims.kotoba',ROOT/'lang/claims.kotoba')
   for p in (ROOT/'site/i18n').glob('*.json'):self.add('site/i18n/'+p.name,p)
   for src,dest in [('site/generate.cljk','generator.cljk'),('site/generate.cljk','source.txt'),('site/src/kotoba/site/hero.cljk','hero.cljk'),('site/src/kotoba/site/chart.cljk','chart.cljk'),('site/assets/play/double-21.kotoba','play.kotoba'),('site/assets/play/double-21.wasm','play.wasm'),('site/assets/play/double-21.wasm.provenance.edn','provenance.edn'),('site/benchmarks/embench-c-parity-20261015.json','embench.json'),('bench/public-runtime-comparison/latest.json','runtime-benchmark.json'),('bench/public-build-scaling/latest.json','scaling-benchmark.json'),('bench/public-domain-comparison/latest.json','domain-benchmark.json'),('bench/public-end-to-end-comparison/latest.json','loop-benchmark.json'),('bench/public-end-to-end-comparison/latest.json','end-to-end-benchmark.json'),('bench/public-compile-comparison/latest.json','compile-benchmark.json'),('bench/public-compile-comparison/latest.json','benchmark.json'),('site/_headers','headers.txt')]:self.add(dest,ROOT/src)
   self.add('release.edn',ROOT/'lang/docs-release.edn')
