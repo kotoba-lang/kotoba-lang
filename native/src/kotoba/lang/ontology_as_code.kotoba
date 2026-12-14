@@ -12,7 +12,8 @@
 (ns kotoba.lang.ontology-as-code
   (:export [pure-form-syntax-error declaration-head-allowed?
             check-cid-slot check-evidence-locator check-claim
-            check-action check-relation-target]))
+            check-action check-relation-target
+            datatype-refused-in-payload-v2? check-property-schema-optimization]))
 
 (defn- kw [k :keyword] :document (document-keyword k))
 
@@ -258,3 +259,73 @@
              (document-contains declared-classes rng))
       :ok
       :oac/dangling-reference)))
+
+;; ── L1: Schema-Optimization Metadata & Extended Datatypes (KOTOBA-984) ──────
+
+(defn datatype-refused-in-payload-v2? [dt :keyword] :bool
+  (or (= dt :kotoba/F32) (= dt :kotoba/Decimal128) (= dt :kotoba/Vector)))
+
+(defn- valid-index-role? [d :document] :bool
+  (or (document-equal? d (kw :eavt))
+      (document-equal? d (kw :avet))
+      (document-equal? d (kw :vaet))
+      (document-equal? d (kw :aevt))))
+
+(defn- set-to-vec [s :document] :document
+  (if (kind? s :set)
+    (let [t (document-edn-print s)]
+      (document-edn-read
+        (string-concat "[" (string-concat (string-substring t 2 (- (string-byte-length t) 1)) "]"))))
+    s))
+
+(defn- all-valid-index-roles? [roles-vec :document] :bool
+  (let [n (document-count roles-vec)]
+    (if (= n 0)
+      false
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (if (valid-index-role? (nth-doc roles-vec i))
+            (recur (+ i 1))
+            false))))))
+
+(defn- valid-key-visibility? [d :document] :bool
+  (or (document-equal? d (kw :ordered-plaintext))
+      (document-equal? d (kw :opaque-unordered))))
+
+(defn- valid-storage-tier? [d :document] :bool
+  (or (document-equal? d (kw :inline-datom))
+      (document-equal? d (kw :columnar-arrow))
+      (document-equal? d (kw :external-fbl))))
+
+(defn- valid-temporal-mode? [d :document] :bool
+  (or (document-equal? d (kw :tx-only))
+      (document-equal? d (kw :bitemporal))))
+
+(defn check-property-schema-optimization [prop :document] :keyword
+  (if (not (kind? prop :map))
+    :oac/invalid-module-header
+    (let [has-roles (document-contains prop (kw :index-roles))
+          roles-raw (at prop :index-roles)
+          roles-vec (if (kind? roles-raw :set) (set-to-vec roles-raw) roles-raw)
+          has-vis (document-contains prop (kw :key-visibility))
+          vis (at prop :key-visibility)
+          has-tier (document-contains prop (kw :storage-tier))
+          tier (at prop :storage-tier)
+          has-tmode (document-contains prop (kw :temporal-mode))
+          tmode (at prop :temporal-mode)]
+      (if (and has-roles (or (not (or (kind? roles-raw :set) (kind? roles-raw :vector)))
+                             (not (all-valid-index-roles? roles-vec))))
+        :oac/invalid-index-role
+        (if (and has-vis (not (valid-key-visibility? vis)))
+          :oac/invalid-key-visibility
+          (if (and has-vis
+                   (document-equal? vis (kw :opaque-unordered))
+                   has-roles
+                   (vec-has-kw? roles-vec :avet))
+            :oac/opaque-unordered-avet-range-conflict
+            (if (and has-tier (not (valid-storage-tier? tier)))
+              :oac/invalid-storage-tier
+              (if (and has-tmode (not (valid-temporal-mode? tmode)))
+                :oac/invalid-temporal-mode
+                :ok))))))))
