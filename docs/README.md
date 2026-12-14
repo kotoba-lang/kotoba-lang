@@ -29,7 +29,7 @@ architecture while keeping owner contracts and qualification evidence separate.
 
 | I want to… | Start here | Then read |
 |---|---|---|
-| install Kotoba and run a program | [Getting started](getting-started.md) | [Tooling reference](reference/tooling.md), [LSP setup & diagnostics](tooling/lsp-setup.md), [DefCID / KSL2 package registry](tooling/package-registry-ksl2.md) |
+| install Kotoba and run a program | [Getting started](getting-started.md) | [Tooling reference](reference/tooling.md), [LSP setup & diagnostics](tooling/lsp-setup.md), [DefCID / KSL2 package registry](tooling/package-registry-ksl2.md), [Canonical formatter & linter](tooling/formatter-linter.md) |
 | learn the language surface | [Language reference](reference/language.md) | [Option/result](lang/option-result-guide.md), [records](lang/record-cookbook.md) |
 | learn how Amu compiles and runs Kotoba step by step | [Amu compiler course](learn/amu/README.md) · [日本語](learn/amu/README.ja.md) | [Runnable examples](learn/amu/examples/README.md), form, IPLD, Unison-inspired identity, Kototama VM, and performance |
 | understand expressiveness and the limits of safety checks | [Computability and safety](lang/computability-and-safety.md) ([日本語](lang/computability-and-safety.ja.md)) | [Effect and runtime authority](lang/logic-authority.md), [fuel model](lang/fuel-model.md) |

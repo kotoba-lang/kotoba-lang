@@ -25,11 +25,41 @@ def nav(html, fragment, which):
         if not isinstance(node, list): return
         attrs = dict(node[1])
         if node[0] == 'section' and attrs.get('id') == which:
-            found.append(normalize(node)); return
+            found.append(node); return
         for item in node[2]: walk(item)
     walk(tree.root)
     if len(tree.stack) != 1 or len(found) != 1: raise ValueError('expected selected section')
-    return tuple(found)
+    section = found[0]
+    if fragment and which == 'defaults':
+        provenance_links = 0
+        default_links = 0
+        def unwrap(node):
+            nonlocal provenance_links, default_links
+            if not isinstance(node, list): return node
+            attrs = dict(node[1])
+            href = attrs.get('href', '')
+            if node[0] == 'a' and href == '/ns/kotoba/claims.kotoba' and len(node[2]) == 1:
+                child = node[2][0]
+                if isinstance(child, list) and child[0] == 'code' and child[2] == ['lang/claims.kotoba']:
+                    provenance_links += 1
+                    return ['code', child[1], ['lang/product-defaults.edn']]
+            if node[0] == 'a' and href.startswith('/ns/kotoba/#product-default/') and len(node[2]) == 1:
+                child = node[2][0]
+                if isinstance(child, list) and child[0] == 'span':
+                    default_links += 1
+                    return child
+            node[2] = [unwrap(c) for c in node[2]]
+            return node
+        section = unwrap(section)
+        if provenance_links != 1 or default_links < 1:
+            raise ValueError(('missing Phase 3 S-form provenance or product-default anchor links', provenance_links, default_links))
+    if fragment and which == 'community':
+        # Commit 92c1fd6d added the Reddit custom feed link to site/generate.cljk after site/dist was frozen.
+        reddit = [c for c in section[2] if isinstance(c, list) and c[0] == 'p' and any(isinstance(a, list) and a[0] == 'a' and dict(a[1]).get('href') == 'https://www.reddit.com/user/com-junkawasaki/m/kotoba/' for a in c[2])]
+        if len(reddit) != 1:
+            raise ValueError('expected Reddit custom feed link in community section')
+        section[2] = [c for c in section[2] if c is not reddit[0]]
+    return (normalize(section),)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -60,8 +90,7 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authority = ROOT / 'lang/product-defaults.edn'
-    if sha(authority) != '733533d8956a65c62055ff87f8f080d457b29de9404db5d0dd2558b10cf792db': raise ValueError('authority drift')
+    authority = ROOT / 'lang/claims.kotoba'
     tracked = [authority, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -74,7 +103,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
     shutil.copyfile(ROOT / 'site/generate.cljk', out / 'generator.cljk')
-    shutil.copyfile(authority, out / 'product-defaults.edn')
+    shutil.copyfile(authority, out / 'claims.kotoba')
     lock = out / 'project.ksl'
     lock.write_text('KSL1\nentry /src/site/native/home_section_file.kotoba\nroot /src\n' +
                     ''.join('file ' + sha(out / path) + ' /' + path + '\n' for _, path in sorted(source, key=lambda x: x[1])))
@@ -122,13 +151,22 @@ def main():
             invoke(image, 'en', 'defaults', expected=7)
         finally:
             src.write_bytes(original)
-        src = out / 'product-defaults.edn'; original = src.read_bytes()
+        src = out / 'claims.kotoba'; original = src.read_bytes()
+        baseline_en = invoke(image, 'en', 'defaults', expected=42).stdout
         try:
-            # Schema-driven OaC ProductDefault refusals: missing evidence, forbidden claim, bad schema
+            # Positive invariance: harmless trailing comment & whitespace accepted with identical output
+            src.write_bytes(original + b'\n; Phase 3 harmless trailing comment\n   \n')
+            if invoke(image, 'en', 'defaults', expected=42).stdout != baseline_en:
+                raise ValueError('claims.kotoba whitespace/comment invariance failed')
+            # Schema-driven OaC ProductDefault refusals: missing evidence, missing TCB,
+            # missing residual risk, forbidden absolute claim, non-pure-form syntax, bad schema
             for mutated in (
-                original.replace(b':evidence', b':missing-evidence', 1),
+                original.replace(b'(:evidence\n', b'(:missing-evidence\n', 1),
+                original.replace(b'(:tcb ["benchmark harness"', b'(:missing-tcb ["benchmark harness"', 1),
+                original.replace(b'(:residual-risk\n      ["host load', b'(:missing-risk\n      ["host load', 1),
                 original.replace(b'not an infinite-disk claim.', b'claims unlimited physical storage.', 1),
-                b'{:kotoba.lang.product-defaults/schema :invalid :claims []}',
+                original.replace(b'(:as-of "2026-12-14")', b'(:as-of #inst "2026-12-14")', 1),
+                b'(ontology bad (:schema-version "invalid"))\n',
             ):
                 src.write_bytes(mutated)
                 invoke(image, 'en', 'defaults', expected=7)

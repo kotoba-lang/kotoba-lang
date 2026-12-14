@@ -100,14 +100,37 @@ def qualify_dated(name,expected,actual,port,url):
   actual=rewrite(actual,strip)
  return expected,actual
 
+def unwrap_phase3_claims(node):
+ if not isinstance(node,tuple) or len(node)!=3 or not isinstance(node[0],str):return node
+ attrs=dict(node[1])
+ href=attrs.get('href','')
+ if node[0]=='a' and href=='https://kotoba-lang.org/ns/kotoba/claims.kotoba' and len(node[2])==1:
+  child=node[2][0]
+  if isinstance(child,tuple) and child[0]=='code' and child[2]==('lang/claims.kotoba',):
+   return ('code',child[1],('lang/claims.kotoba',))
+ if node[0]=='a' and (href.startswith('https://kotoba-lang.org/ns/kotoba/#claim/') or href.startswith('https://kotoba-lang.org/ns/kotoba/#product-default/')) and len(node[2])==1:
+  child=node[2][0]
+  if isinstance(child,tuple) and child[0]=='span':return child
+ return (node[0],node[1],tuple(unwrap_phase3_claims(c) for c in node[2]))
+
+def normalize_legacy_claims_code(node):
+ if not isinstance(node,tuple) or len(node)!=3 or not isinstance(node[0],str):return node
+ if node[0]=='code' and node[2] in (('lang/safety-claims.edn',),('lang/product-defaults.edn',)):
+  return ('code',node[1],('lang/claims.kotoba',))
+ return (node[0],node[1],tuple(normalize_legacy_claims_code(c) for c in node[2]))
+
 def observe(build,reference=None,port_reference=None):
  root=build/'candidate';receipt=json.loads((build/'receipt.json').read_text())
  if sha(build/'inputs.json')!=receipt['inputsSha256']:raise ValueError('input manifest drift')
+ build_inputs=json.loads((build/'inputs.json').read_text())
+ if not any(k.endswith('/lang/claims.kotoba') for k in build_inputs):raise ValueError('Phase 3 cutover missing lang/claims.kotoba in build inputs')
+ if any(k.endswith('/lang/safety-claims.edn') or k.endswith('/lang/product-defaults.edn') for k in build_inputs):
+  raise ValueError('Phase 3 cutover violation: legacy safety-claims.edn or product-defaults.edn staged in build inputs')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')
  files={str(p.relative_to(root)):sha(p) for p in root.rglob('*') if p.is_file()}
  if files!=receipt['files'] or len(files)!=189+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[])):raise ValueError('candidate file/hash drift')
  sitemap=ET.parse(root/'sitemap.xml');canonical_urls=set();json.loads((root/'.well-known/kotoba-libraries.json').read_text())
- report={'status':'PASS_NATIVE_SITE_OBSERVATION','buildReceiptSha256':sha(build/'receipt.json'),'files':files,'reference':{},'differences':{},'generatorStampNormalization':sorted(STAMPS),'published':False,'reviewedPortDifferences':{},'normalizationRules':['URL resolution','explicit native generator stamps','head metadata field order (style/script order retained)','equivalent hreflang aria-current true/page','LTR English source islands']}
+ report={'status':'PASS_NATIVE_SITE_OBSERVATION','buildReceiptSha256':sha(build/'receipt.json'),'files':files,'reference':{},'differences':{},'generatorStampNormalization':sorted(STAMPS),'published':False,'reviewedPortDifferences':{},'normalizationRules':['URL resolution','explicit native generator stamps','head metadata field order (style/script order retained)','equivalent hreflang aria-current true/page','LTR English source islands','Phase 3 S-form claims.kotoba provenance and /ns/kotoba/# anchor links'],'phase3DirectClaimsCutover':True}
  programs={}
  for manifest in sorted(build.glob('*/build.json')):
   record=json.loads(manifest.read_text());image=manifest.parent/record.get('image','entry.macho');lock=manifest.parent/'project.ksl'
@@ -136,6 +159,11 @@ def observe(build,reference=None,port_reference=None):
    if len(matches)!=1 or ('href="'+canonical+'"').encode() not in matches[0]:raise ValueError('canonical '+name)
    canonical_urls.add(canonical)
    actual=dom(data,canonical,True)
+   if name=='index.html' or (name.endswith('/index.html') and name.count('/')==1 and name.split('/')[0] not in ('blog','legal','libraries','sponsor','start','aiueos','ta','uk','docs','research','ns')):
+    anchors=[dict(a[1]).get('href','') for a in find(actual,'a')]
+    if anchors.count('https://kotoba-lang.org/ns/kotoba/claims.kotoba')!=2:raise ValueError(('missing Phase 3 /ns/kotoba/claims.kotoba provenance links',name))
+    if not any(h.startswith('https://kotoba-lang.org/ns/kotoba/#claim/') for h in anchors):raise ValueError(('missing Phase 3 /ns/kotoba/#claim/ anchor links',name))
+    if not any(h.startswith('https://kotoba-lang.org/ns/kotoba/#product-default/') for h in anchors):raise ValueError(('missing Phase 3 /ns/kotoba/#product-default/ anchor links',name))
    if reference:
     raw_expected=(reference/name).read_bytes()
     if name=='ja/libraries/index.html':
@@ -149,7 +177,7 @@ def observe(build,reference=None,port_reference=None):
      expected,actual=qualify_dated(name,expected,actual,port_reference,canonical)
      report['reviewedPortDifferences'][name]='Metadata ordering/current-link enum normalized; Japanese chrome is checked against explicit catalog-localized source observations and the native LTR code guard is checked exactly.'
      ds=differences(actual,expected)
-    else:ds=differences(actual,expected)
+    else:ds=differences(unwrap_phase3_claims(actual),normalize_legacy_claims_code(expected))
     if ds:report['differences'][name]=ds
   elif reference:
    expected=(reference/name).read_bytes()

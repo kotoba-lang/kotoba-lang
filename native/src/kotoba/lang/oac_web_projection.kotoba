@@ -5,7 +5,7 @@
 ;; Pure values only: no host I/O, no ambient authority, no payload-v2 changes.
 (ns kotoba.lang.oac-web-projection
   (:export [keyword->badge check-projection-manifest check-safety-claims-doc
-            check-product-defaults-doc]))
+            check-product-defaults-doc check-claims-sform]))
 
 (defn- kw [k :keyword] :document (document-keyword k))
 
@@ -165,3 +165,51 @@
                   (not (non-empty-str-vec? ev))
                   :oac/invalid-evidence-locator
                   :else (recur (+ i 1)))))))))))
+
+;; Phase 3: Direct pure Kotoba S-form lang/claims.kotoba L0 + L1 validator.
+;; Enforces pure-form syntax (no reader macros / EDN tags), whitespace/comment
+;; invariance, schema-version, non-empty TCB/residual-risk/evidence, and
+;; forbids absolute claims.
+(defn- sf-width [c :i64] :i64 (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+(defn- sf-refused? [c :i64] :bool
+  (or (= c 39) (= c 96) (= c 126) (= c 64) (= c 94) (= c 92)))
+(defn- sf-pure-ok? [src :string] :bool
+  (let [n (string-byte-length src)]
+    (loop [i 0 in-str false esc false in-comment false]
+      (if (>= i n)
+        (not in-str)
+        (let [c (string-code-point-at src i) nxt (+ i (sf-width c))]
+          (cond in-comment (recur nxt false false (not (= c 10)))
+                in-str (cond esc (recur nxt true false false)
+                             (= c 92) (recur nxt true true false)
+                             (= c 34) (recur nxt false false false)
+                             :else (recur nxt true false false))
+                (= c 59) (recur nxt false false true)
+                (= c 34) (recur nxt true false false)
+                (sf-refused? c) false
+                (= c 35) (if (and (< nxt n) (= 123 (string-code-point-at src nxt)))
+                           (recur (+ nxt 1) false false false)
+                           false)
+                :else (recur nxt false false false)))))))
+
+(defn check-claims-sform [src :string] :keyword
+  (if (not (sf-pure-ok? src))
+    :oac/non-pure-form
+    (if (or (< (string-index-of src "(ontology ") 0)
+            (< (string-index-of src "(:schema-version \"kotoba/oac/v1\")") 0)
+            (< (string-index-of src "(:safety-claims-as-of \"") 0)
+            (< (string-index-of src "(:product-defaults-as-of \"") 0))
+      :oac/invalid-module-header
+      (if (forbidden-absolute? src)
+        :oac/forbidden-absolute-claim
+        (if (or (< (string-index-of src "(:kind :safety-claim)") 0)
+                (< (string-index-of src "(:kind :product-claim)") 0))
+          :oac/invalid-module-header
+          (if (< (string-index-of src "(:tcb [") 0)
+            :oac/claim-missing-tcb
+            (if (< (string-index-of src "(:residual-risk") 0)
+              :oac/claim-missing-residual-risk
+              (if (or (< (string-index-of src "(evidence-locator") 0)
+                      (< (string-index-of src "(cid :cid/evidence \"b") 0))
+                :oac/invalid-evidence-locator
+                :ok))))))))

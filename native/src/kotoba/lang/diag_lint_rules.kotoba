@@ -1,0 +1,479 @@
+;; Native Amu-selfhost Diagnostic Code Registry, Severity Mapping,
+;; Balanced-Delimiter & Capability-Denylist Lint Rules
+;; (KOTOBA-1045 / KOTOBA-988 / ADR-2608130100 / ADR-0093).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, zero KBB/JVM/C fallback.
+;;
+;; Mirrors tools/kotoba-fmt-lint.mts:
+;;   - Stable diagnostic code registry KTB-L001..KTB-L008
+;;   - Deterministic severity mapping (:error / :warn / :info) & LSP codes (1 / 2 / 3)
+;;   - LSP-aligned structured diagnostic envelope construction & validation
+;;   - String-safe & comment-safe balanced-delimiter + nesting-depth validator
+;;   - Fail-closed capability denylist & undeclared effect verifier
+;;   - ADR-0093 secret-marker & forbidden legacy/script-marker detectors
+;;   - Canonical 12-case positive & fail-closed negative conformance fixture batch.
+(ns kotoba.lang.diag-lint-rules
+  (:export [max-nesting-depth
+            known-diagnostic-code? valid-severity?
+            diagnostic-severity lsp-severity-code diagnostic-category
+            canonical-registry
+            make-lsp-diagnostic validate-lsp-diagnostic
+            check-balanced-delimiters
+            denied-capability? effect-capability? check-capability-use
+            check-secret-marker check-legacy-or-script-marker
+            evaluate-lint-fixture evaluate-lint-batch canonical-lint-fixtures]))
+
+;; ── Constants & Document Accessors ──────────────────────────────────────────
+
+(defn max-nesting-depth [] :i64 32)
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- vec-has-kw? [v :document target :keyword] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)
+          tdoc (kw target)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (document-equal? (nth-doc v i) tdoc)
+            true
+            (recur (+ i 1))))))))
+
+(defn- verdict-doc [verdict :keyword code :string reason :keyword] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (document-string code)
+    (kw :reason) (kw reason)))
+
+;; ── Stable Diagnostic Code Registry & Severity Mapping (KTB-L001..KTB-L008) ─
+
+(defn known-diagnostic-code? [code :string] :bool
+  (or (= code "KTB-L001")
+      (= code "KTB-L002")
+      (= code "KTB-L003")
+      (= code "KTB-L004")
+      (= code "KTB-L005")
+      (= code "KTB-L006")
+      (= code "KTB-L007")
+      (= code "KTB-L008")))
+
+(defn valid-severity? [sev :keyword] :bool
+  (or (= sev :error) (= sev :warn) (= sev :info)))
+
+(defn diagnostic-severity [code :string] :keyword
+  (if (or (= code "KTB-L001")
+          (= code "KTB-L002")
+          (= code "KTB-L003")
+          (= code "KTB-L004")
+          (= code "KTB-L007"))
+    :error
+    (if (or (= code "KTB-L006") (= code "KTB-L008"))
+      :warn
+      (if (= code "KTB-L005")
+        :info
+        :unknown))))
+
+(defn lsp-severity-code [sev :keyword] :i64
+  (if (= sev :error)
+    1
+    (if (= sev :warn)
+      2
+      (if (= sev :info)
+        3
+        0))))
+
+(defn diagnostic-category [code :string] :keyword
+  (if (= code "KTB-L001")
+    :syntax
+    (if (or (= code "KTB-L002") (= code "KTB-L006"))
+      :hygiene
+      (if (= code "KTB-L003")
+        :capability
+        (if (= code "KTB-L004")
+          :security
+          (if (= code "KTB-L005")
+            :format
+            (if (= code "KTB-L007")
+              :policy
+              (if (= code "KTB-L008")
+                :complexity
+                :unknown))))))))
+
+(defn canonical-registry [] :document
+  (document-edn-read
+    "[{:code \"KTB-L001\" :rule-key :ktb/l001-unbalanced-delimiter :severity :error :lsp-severity 1 :category :syntax}
+      {:code \"KTB-L002\" :rule-key :ktb/l002-duplicate-top-level-def :severity :error :lsp-severity 1 :category :hygiene}
+      {:code \"KTB-L003\" :rule-key :ktb/l003-undeclared-capability :severity :error :lsp-severity 1 :category :capability}
+      {:code \"KTB-L004\" :rule-key :ktb/l004-ambient-secret-literal :severity :error :lsp-severity 1 :category :security}
+      {:code \"KTB-L005\" :rule-key :ktb/l005-non-canonical-formatting :severity :info :lsp-severity 3 :category :format}
+      {:code \"KTB-L006\" :rule-key :ktb/l006-empty-defn-or-dead-form :severity :warn :lsp-severity 2 :category :hygiene}
+      {:code \"KTB-L007\" :rule-key :ktb/l007-legacy-fallback-or-script-marker :severity :error :lsp-severity 1 :category :policy}
+      {:code \"KTB-L008\" :rule-key :ktb/l008-excessive-nesting :severity :warn :lsp-severity 2 :category :complexity}]"))
+
+;; ── LSP-Aligned Diagnostic Envelope Constructor & Validator ─────────────────
+
+(defn- valid-range-coords? [s-line :i64 s-char :i64 e-line :i64 e-char :i64] :bool
+  (and (>= s-line 0)
+       (>= s-char 0)
+       (>= e-line s-line)
+       (>= e-char 0)
+       (or (> e-line s-line) (>= e-char s-char))))
+
+(defn make-lsp-diagnostic
+  [code :string s-line :i64 s-char :i64 e-line :i64 e-char :i64 message :string hint :string] :document
+  (if (not (known-diagnostic-code? code))
+    (document-map (kw :ok) (document-bool false) (kw :reason) (kw :diag/unknown-code))
+    (if (not (valid-range-coords? s-line s-char e-line e-char))
+      (document-map (kw :ok) (document-bool false) (kw :reason) (kw :diag/invalid-range))
+      (if (or (= 0 (string-byte-length message)) (= 0 (string-byte-length hint)))
+        (document-map (kw :ok) (document-bool false) (kw :reason) (kw :diag/empty-message-or-hint))
+        (let [sev (diagnostic-severity code)
+              range-doc (document-map
+                          (kw :start) (document-map (kw :line) (document-i64 s-line)
+                                                    (kw :character) (document-i64 s-char))
+                          (kw :end) (document-map (kw :line) (document-i64 e-line)
+                                                  (kw :character) (document-i64 e-char)))]
+          (document-map
+            (kw :ok) (document-bool true)
+            (kw :code) (document-string code)
+            (kw :severity) (kw sev)
+            (kw :lsp-severity) (document-i64 (lsp-severity-code sev))
+            (kw :range) range-doc
+            (kw :message) (document-string message)
+            (kw :hint) (document-string hint)))))))
+
+(defn validate-lsp-diagnostic [diag :document] :keyword
+  (if (not (kind? diag :map))
+    :diag/expected-map
+    (let [code (str-of (at diag :code))
+          sev (kw-of (at diag :severity))
+          lsp-sev (i64-of (at diag :lsp-severity))
+          rng (at diag :range)
+          st (at rng :start)
+          en (at rng :end)
+          msg (str-of (at diag :message))
+          hint (str-of (at diag :hint))]
+      (if (not (known-diagnostic-code? code))
+        :diag/unknown-code
+        (if (not (= sev (diagnostic-severity code)))
+          :diag/severity-mismatch
+          (if (not (= lsp-sev (lsp-severity-code sev)))
+            :diag/lsp-severity-mismatch
+            (if (or (not (kind? rng :map)) (not (kind? st :map)) (not (kind? en :map)))
+              :diag/invalid-range
+              (if (not (valid-range-coords?
+                         (i64-of (at st :line))
+                         (i64-of (at st :character))
+                         (i64-of (at en :line))
+                         (i64-of (at en :character))))
+                :diag/invalid-range
+                (if (or (= 0 (string-byte-length msg)) (= 0 (string-byte-length hint)))
+                  :diag/empty-message-or-hint
+                  :ok)))))))))
+
+;; ── Balanced-Delimiter, String-Safety & Nesting-Depth Validator ─────────────
+
+(defn- utf8-width [cp :i64] :i64
+  (if (< cp 128) 1 (if (< cp 2048) 2 (if (< cp 65536) 3 4))))
+
+(defn- opener-char [cp :i64] :string
+  (if (= cp 40) "(" (if (= cp 91) "[" "{")))
+
+(defn- closer-matches-opener? [open-cp :i64 close-cp :i64] :bool
+  (or (and (= open-cp 40) (= close-cp 41))
+      (and (= open-cp 91) (= close-cp 93))
+      (and (= open-cp 123) (= close-cp 125))))
+
+(defn- is-open-delim? [cp :i64] :bool
+  (or (= cp 40) (= cp 91) (= cp 123)))
+
+(defn- is-close-delim? [cp :i64] :bool
+  (or (= cp 41) (= cp 93) (= cp 125)))
+
+(defn- skip-line-comment [src :string start :i64 n :i64] :i64
+  (let [nl (string-index-of-from src "\n" start)]
+    (if (< nl 0) n (+ nl 1))))
+
+(defn- skip-string-literal [src :string start :i64 n :i64] :i64
+  (loop [i (+ start 1) escaped false]
+    (if (>= i n)
+      -1
+      (let [cp (string-code-point-at src i)
+            w (utf8-width cp)]
+        (if escaped
+          (recur (+ i w) false)
+          (if (= cp 92)
+            (recur (+ i 1) true)
+            (if (= cp 34)
+              (+ i 1)
+              (recur (+ i w) false))))))))
+
+(defn- skip-block-comment [src :string start :i64 n :i64] :i64
+  (loop [i (+ start 2) nest 1]
+    (if (= nest 0)
+      i
+      (if (>= i n)
+        -1
+        (let [cp (string-code-point-at src i)
+              w (utf8-width cp)]
+          (if (and (= cp 35) (< (+ i 1) n) (= 124 (string-code-point-at src (+ i 1))))
+            (recur (+ i 2) (+ nest 1))
+            (if (and (= cp 124) (< (+ i 1) n) (= 35 (string-code-point-at src (+ i 1))))
+              (recur (+ i 2) (- nest 1))
+              (recur (+ i w) nest))))))))
+
+(defn- balance-result [verdict :keyword code :string reason :keyword max-d :i64] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (document-string code)
+    (kw :reason) (kw reason)
+    (kw :max-depth) (document-i64 max-d)))
+
+(defn check-balanced-delimiters [src :string] :document
+  (let [n (string-byte-length src)]
+    (loop [i 0 stack "" max-d 0]
+      (if (>= i n)
+        (if (> (string-byte-length stack) 0)
+          (balance-result :deny "KTB-L001" :ktb/unclosed-delimiter max-d)
+          (if (> max-d (max-nesting-depth))
+            (balance-result :deny "KTB-L008" :ktb/nesting-depth-exceeded max-d)
+            (balance-result :allow "" :ktb/balanced max-d)))
+        (let [cp (string-code-point-at src i)
+              w (utf8-width cp)]
+          (if (= cp 59)
+            (recur (skip-line-comment src i n) stack max-d)
+            (if (and (= cp 35) (< (+ i 1) n) (= 124 (string-code-point-at src (+ i 1))))
+              (let [after-bc (skip-block-comment src i n)]
+                (if (< after-bc 0)
+                  (balance-result :deny "KTB-L001" :ktb/unclosed-block-comment max-d)
+                  (recur after-bc stack max-d)))
+              (if (= cp 34)
+                (let [after-str (skip-string-literal src i n)]
+                  (if (< after-str 0)
+                    (balance-result :deny "KTB-L001" :ktb/unclosed-string max-d)
+                    (recur after-str stack max-d)))
+                (if (is-open-delim? cp)
+                  (let [next-stack (string-concat stack (opener-char cp))
+                        d (string-byte-length next-stack)
+                        next-max (if (> d max-d) d max-d)]
+                    (recur (+ i 1) next-stack next-max))
+                  (if (is-close-delim? cp)
+                    (let [slen (string-byte-length stack)]
+                      (if (= slen 0)
+                        (balance-result :deny "KTB-L001" :ktb/unexpected-closing-delimiter max-d)
+                        (let [top-cp (string-code-point-at stack (- slen 1))]
+                          (if (not (closer-matches-opener? top-cp cp))
+                            (balance-result :deny "KTB-L001" :ktb/mismatched-delimiter max-d)
+                            (recur (+ i 1) (string-substring stack 0 (- slen 1)) max-d)))))
+                    (recur (+ i w) stack max-d)))))))))))
+
+;; ── Capability Denylist & Undeclared Effect Validator (KTB-L003) ────────────
+
+(defn denied-capability? [cap :keyword] :bool
+  (or (= cap :ambient)
+      (= cap :ambient/all)
+      (= cap :ambient/fs)
+      (= cap :ambient/net)
+      (= cap :ambient/io)
+      (= cap :ambient/exec)
+      (= cap :ambient/ipc)
+      (= cap :cap/wildcard)
+      (= cap :fs/all)
+      (= cap :net/all)
+      (= cap :io/all)
+      (= cap :exec/all)
+      (= cap :ipc/all)))
+
+(defn effect-capability? [cap :keyword] :bool
+  (or (= cap :io/read)
+      (= cap :io/write)
+      (= cap :fs/read)
+      (= cap :fs/write)
+      (= cap :fs/stat)
+      (= cap :net/http)
+      (= cap :net/tcp)
+      (= cap :net/udp)
+      (= cap :exec/run)
+      (= cap :ipc/send)
+      (= cap :ipc/recv)))
+
+(defn- effect-domain-cap [cap :keyword] :keyword
+  (if (or (= cap :io/read) (= cap :io/write))
+    :io
+    (if (or (= cap :fs/read) (= cap :fs/write) (= cap :fs/stat))
+      :fs
+      (if (or (= cap :net/http) (= cap :net/tcp) (= cap :net/udp))
+        :net
+        (if (= cap :exec/run)
+          :exec
+          (if (or (= cap :ipc/send) (= cap :ipc/recv))
+            :ipc
+            :none))))))
+
+(defn- scan-declared-caps [declared :document] :keyword
+  (if (not (kind? declared :vector))
+    :cap/invalid-declaration
+    (let [n (document-count declared)]
+      (loop [i 0]
+        (if (>= i n)
+          :ok
+          (let [el (nth-doc declared i)]
+            (if (not (kind? el :keyword))
+              :cap/invalid-declaration
+              (if (denied-capability? (kw-of el))
+                :cap/ambient-or-wildcard-forbidden
+                (recur (+ i 1))))))))))
+
+(defn check-capability-use [declared :document has-cap-param :bool used-cap :keyword] :document
+  (let [decl-status (scan-declared-caps declared)]
+    (if (not (= decl-status :ok))
+      (verdict-doc :deny "KTB-L003" decl-status)
+      (if (denied-capability? used-cap)
+        (verdict-doc :deny "KTB-L003" :cap/ambient-or-wildcard-forbidden)
+        (if (not (effect-capability? used-cap))
+          (verdict-doc :allow "" :cap/pure-ok)
+          (if (or has-cap-param
+                  (vec-has-kw? declared used-cap)
+                  (vec-has-kw? declared (effect-domain-cap used-cap)))
+            (verdict-doc :allow "" :cap/declared-ok)
+            (verdict-doc :deny "KTB-L003" :cap/undeclared-effect)))))))
+
+;; ── ADR-0093 Secret Marker & Forbidden Legacy/Script Marker Scanners ────────
+
+(defn- contains-str? [hay :string needle :string] :bool
+  (>= (string-index-of hay needle) 0))
+
+(defn check-secret-marker [text :string] :document
+  (let [pem-priv (string-concat "-----BEGIN " "PRIVATE KEY-----")
+        pem-rsa (string-concat "-----BEGIN RSA " "PRIVATE KEY-----")
+        pem-ssh (string-concat "-----BEGIN OPENSSH " "PRIVATE KEY-----")
+        gh-tok (string-concat "ghp_" "1234567890")
+        aws-key (string-concat "AKIA" "IOSFODNN7EXAMPLE")]
+    (if (or (contains-str? text pem-priv)
+            (contains-str? text pem-rsa)
+            (contains-str? text pem-ssh)
+            (contains-str? text gh-tok)
+            (contains-str? text aws-key))
+      (verdict-doc :deny "KTB-L004" :sec/ambient-secret-literal)
+      (verdict-doc :allow "" :sec/clean))))
+
+(defn check-legacy-or-script-marker [text :string] :document
+  (let [sh-bang (string-concat "#!/" "bin/sh")
+        bash-bang (string-concat "#!/" "bin/bash")
+        env-bash (string-concat "#!/usr/bin/env " "bash")
+        fb-kw (string-concat ":unsafe/" "legacy-fallback")
+        fb-jvm (string-concat ":fallback/" "jvm")
+        dot-sh (string-concat "." "sh")
+        dot-mjs (string-concat "." "mjs")]
+    (if (or (contains-str? text sh-bang)
+            (contains-str? text bash-bang)
+            (contains-str? text env-bash)
+            (contains-str? text fb-kw)
+            (contains-str? text fb-jvm)
+            (contains-str? text dot-sh)
+            (contains-str? text dot-mjs))
+      (verdict-doc :deny "KTB-L007" :policy/legacy-or-script-forbidden)
+      (verdict-doc :allow "" :policy/clean))))
+
+;; ── Canonical 12-Case Conformance Fixture Batch ─────────────────────────────
+
+(defn evaluate-lint-fixture [fx :document] :document
+  (let [kind (kw-of (at fx :kind))
+        res (if (= kind :balance)
+              (check-balanced-delimiters (str-of (at fx :src)))
+              (if (= kind :cap)
+                (check-capability-use (at fx :declared) (bool-of (at fx :has-cap-param)) (kw-of (at fx :used-cap)))
+                (if (= kind :secret)
+                  (check-secret-marker (str-of (at fx :text)))
+                  (check-legacy-or-script-marker (str-of (at fx :text))))))
+        matched (and (document-equal? (at res :verdict) (at fx :expected-verdict))
+                     (= (str-of (at res :code)) (str-of (at fx :expected-code))))]
+    (document-assoc res (kw :matched) (document-bool matched))))
+
+(defn evaluate-lint-batch [fixtures :document] :document
+  (let [n (if (kind? fixtures :vector) (document-count fixtures) 0)]
+    (loop [i 0 allowed 0 denied 0 matched 0]
+      (if (>= i n)
+        (document-map
+          (kw :total) (document-i64 n)
+          (kw :allowed) (document-i64 allowed)
+          (kw :denied) (document-i64 denied)
+          (kw :matched) (document-i64 matched)
+          (kw :all-matched) (document-bool (= matched n)))
+        (let [r (evaluate-lint-fixture (nth-doc fixtures i))
+              is-allow (document-equal? (at r :verdict) (kw :allow))
+              is-match (bool-of (at r :matched))]
+          (recur (+ i 1)
+                 (if is-allow (+ allowed 1) allowed)
+                 (if is-allow denied (+ denied 1))
+                 (if is-match (+ matched 1) matched)))))))
+
+(defn- make-fx-balance [src :string exp-v :keyword exp-code :string] :document
+  (document-map
+    (kw :kind) (kw :balance)
+    (kw :src) (document-string src)
+    (kw :expected-verdict) (kw exp-v)
+    (kw :expected-code) (document-string exp-code)))
+
+(defn- make-fx-cap [decl :document has-p :bool used :keyword exp-v :keyword exp-code :string] :document
+  (document-map
+    (kw :kind) (kw :cap)
+    (kw :declared) decl
+    (kw :has-cap-param) (document-bool has-p)
+    (kw :used-cap) (kw used)
+    (kw :expected-verdict) (kw exp-v)
+    (kw :expected-code) (document-string exp-code)))
+
+(defn- make-fx-text [kind :keyword text :string exp-v :keyword exp-code :string] :document
+  (document-map
+    (kw :kind) (kw kind)
+    (kw :text) (document-string text)
+    (kw :expected-verdict) (kw exp-v)
+    (kw :expected-code) (document-string exp-code)))
+
+;; Built-in 12-case positive & fail-closed negative conformance batch (4 allows, 8 denies).
+(defn canonical-lint-fixtures [] :document
+  (let [pem-sample (string-concat "-----BEGIN " "PRIVATE KEY-----")
+        sh-sample (string-concat "#!/" "bin/bash")
+        fb-sample (string-concat ":unsafe/" "legacy-fallback")
+        v0 (document-vector)
+        v1 (document-vector-conj v0 (make-fx-balance "(defn ok [x :i64] :i64 (+ x 1))" :allow ""))
+        v2 (document-vector-conj v1 (make-fx-balance "(defn ok [] :string \"(unclosed inside string ; ok\")" :allow ""))
+        v3 (document-vector-conj v2 (make-fx-balance "(defn broken [x :i64] :i64 (+ x 1)" :deny "KTB-L001"))
+        v4 (document-vector-conj v3 (make-fx-balance "(defn mismatch [x :i64) :i64 x)" :deny "KTB-L001"))
+        v5 (document-vector-conj v4 (make-fx-balance "(defn bad-str [] :string \"never closed)" :deny "KTB-L001"))
+        v6 (document-vector-conj v5 (make-fx-cap (document-edn-read "[:io/write]") false :io/write :allow ""))
+        v7 (document-vector-conj v6 (make-fx-cap (document-edn-read "[]") true :fs/read :allow ""))
+        v8 (document-vector-conj v7 (make-fx-cap (document-edn-read "[]") false :net/http :deny "KTB-L003"))
+        v9 (document-vector-conj v8 (make-fx-cap (document-edn-read "[:ambient/fs]") false :fs/read :deny "KTB-L003"))
+        v10 (document-vector-conj v9 (make-fx-text :secret pem-sample :deny "KTB-L004"))
+        v11 (document-vector-conj v10 (make-fx-text :policy sh-sample :deny "KTB-L007"))
+        v12 (document-vector-conj v11 (make-fx-text :policy fb-sample :deny "KTB-L007"))]
+    v12))
