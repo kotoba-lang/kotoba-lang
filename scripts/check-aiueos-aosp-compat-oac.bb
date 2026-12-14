@@ -351,6 +351,37 @@
           {:verdict :reject :reason :aiueos/otehon-runtime-fallback
            :detail (str "OtehonBaseline " inst-id " MUST declare (:runtime-fallback-allowed false)")}))
 
+    (= cls :aiueos/ReferenceMachine)
+    (let [isa (:target-isa im)
+          sector (:storage-sector-format im)
+          parts (:gpt-partition-count im)
+          p5 (:physical-p5-verified im)
+          owner-gate (:requires-owner-physical-gate im)
+          receipts (vals (get-in env [:instances :aiueos/CompatOracleReceipt]))
+          has-physical-receipt? (some #(contains? #{:physical-device :signed-release} (:evidence-level %)) receipts)]
+      (cond
+        (not (contains? #{:x86_64 :aarch64} isa))
+        {:verdict :reject :reason :oac/dangling-reference
+         :detail (str "ReferenceMachine " inst-id " invalid :target-isa " isa)}
+
+        (not (contains? #{:512e :4kn} sector))
+        {:verdict :reject :reason :oac/dangling-reference
+         :detail (str "ReferenceMachine " inst-id " invalid :storage-sector-format " sector)}
+
+        (not (and (integer? parts) (pos? parts)))
+        {:verdict :reject :reason :aiueos/weight-sum-mismatch
+         :detail (str "ReferenceMachine " inst-id " requires positive integer :gpt-partition-count")}
+
+        (not (true? owner-gate))
+        {:verdict :reject :reason :aiueos/unverified-physical-reference-claim
+         :detail (str "ReferenceMachine " inst-id " MUST declare (:requires-owner-physical-gate true)")}
+
+        (and (true? p5) (not has-physical-receipt?))
+        {:verdict :reject :reason :aiueos/unverified-physical-reference-claim
+         :detail (str "ReferenceMachine " inst-id " claims (:physical-p5-verified true) without an admitted :physical-device/:signed-release receipt (KOTOBA-296)")}
+
+        :else nil))
+
     (= cls :aiueos/RoadmapPhase)
     (check-vm-profile (:oracle-vm-profile im) (str "RoadmapPhase " inst-id))
 
@@ -730,6 +761,7 @@
         milestones (get-in local [:instances :aiueos/RoadmapPhase])
         constraints (get-in local [:instances :aiueos/SelfhostConstraint])
         baseline (first (vals (get-in local [:instances :aiueos/OtehonBaseline])))
+        ref-machine (first (vals (get-in local [:instances :aiueos/ReferenceMachine])))
         layer-ids (sort-by #(get-in layers [% :layer-code]) (keys layers))
 
         ;; Per-layer summary
@@ -871,6 +903,19 @@
                 :manifest_projects (:manifest-project-total baseline)
                 :oracle_vm_profile (name (:oracle-vm-profile baseline))
                 :runtime_fallback_allowed (:runtime-fallback-allowed baseline)}
+     :reference_machine (when ref-machine
+                          {:display_name (:display-name ref-machine)
+                           :owner_confirmed_date (:owner-confirmed-date ref-machine)
+                           :target_isa (name (:target-isa ref-machine))
+                           :cpu_model (:cpu-model ref-machine)
+                           :gpu_model (:gpu-model ref-machine)
+                           :storage_layout (:storage-layout ref-machine)
+                           :storage_sector_format (name (:storage-sector-format ref-machine))
+                           :gpt_partition_count (:gpt-partition-count ref-machine)
+                           :nic_drivers (:nic-drivers ref-machine)
+                           :secure_boot_keys (:secure-boot-keys ref-machine)
+                           :physical_p5_verified (:physical-p5-verified ref-machine)
+                           :requires_owner_physical_gate (:requires-owner-physical-gate ref-machine)})
      :totals {:weight_bp total-weight
               :strict_compat_bp total-strict
               :foundation_qemu_bp total-qemu
@@ -1011,6 +1056,8 @@
 (defn print-markdown-summary [r]
   (println "\n## Markdown Summary (Deterministic Ontology-Driven Output)\n")
   (println (str "- **Ontology CIDv1 (`:cid/ontology`)**: `" (:ontology_cid r) "` (" (:ontology_bytes r) " bytes DAG-CBOR)"))
+  (when-let [rm (:reference_machine r)]
+    (println (str "- **Owner-Confirmed Reference Machine (" (:owner_confirmed_date rm) ")**: `" (:cpu_model rm) "` / `" (:gpu_model rm) "` / `" (:storage_layout rm) "` / `" (:nic_drivers rm) "` / `" (:secure_boot_keys rm) "` (`physical_p5_verified=" (:physical_p5_verified rm) "`, `requires_owner_physical_gate=" (:requires_owner_physical_gate rm) "`)")))
   (println (str "- **Strict Compat Score**: `" (get-in r [:totals :strict_compat_bp]) " / 1000 bp` (" (format "%.1f%%" (/ (double (get-in r [:totals :strict_compat_bp])) 10.0)) ")"))
   (println (str "- **Remaining Gap**: `" (get-in r [:totals :remaining_gap_bp]) " / 1000 bp` (" (format "%.1f%%" (/ (double (get-in r [:totals :remaining_gap_bp])) 10.0)) ")"))
   (println (str "- **Foundation / QEMU Progress (separate, NEVER summed)**: `" (get-in r [:totals :foundation_qemu_bp]) " / 1000 bp` (" (format "%.1f%%" (/ (double (get-in r [:totals :foundation_qemu_bp])) 10.0)) ")"))

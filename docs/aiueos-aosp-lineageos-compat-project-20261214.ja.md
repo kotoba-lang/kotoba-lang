@@ -1,11 +1,11 @@
 # AIUEOS × Android AOSP / LineageOS 24.0 完全互換性オントロジー (`kotoba/oac/v1`) & Amu Selfhost ギャップ計測レポート
 
-- **日付**: 2026-12-14
+- **日付**: 2026-12-14（2026-12-15 オーナー確定追記: 物理リファレンスマシン AMD Ryzen 7 7735HS & LineageOS 24 Otehon）
 - **Linear Epic**: [KOTOBA-1045](https://linear.app/kotobalabs/issue/KOTOBA-1045)
 - **Track 0 Issue**: [KOTOBA-1046](https://linear.app/kotobalabs/issue/KOTOBA-1046)
 - **Handan TOC Scope**: `codex:KOTOBA-1045`
 - **正本リポジトリ**: `kotoba-lang/kotoba-lang`
-- **Canonical `:cid/ontology` CIDv1**: `bafyreihz5o3y5wyfsof2sd5c3qyujy7hpy7lev2wawu33qzm2ltt2aac2q`（81,451 bytes, strict DAG-CBOR, 133 declarations）
+- **Canonical `:cid/ontology` CIDv1**: `bafyreibbaaofb4ajyyl3zf45yicp6vvor6tjzauafmwn7d2sesbaqy4xfu`（88,773 bytes, strict DAG-CBOR, 150 declarations）
 
 ---
 
@@ -32,6 +32,22 @@
 3. **C-Free セルフホスト境界（ADR-0013 / ADR-0015）**: C/アセンブリ TCB に依存するサーフェス（`selfhost-c-free = false` または `:c-bound`）をセルフホスト完了と主張することを禁止する（`:aiueos/c-tcb-in-selfhost-claim` で拒否）。
 4. **Android OS VM オラクル専用（ADR-0011）**: 全ての VM オラクル実行は Android OS VM（`awai-vm-android` / ベアメタル KVM `gad` 上の Android 17 Cuttlefish）または実機ハードウェアのみを許容し、廃止済み Linux ゲスト VM（`awai-vm-linux` / Lima）前提を拒否する（`:aiueos/retired-linux-vm-premise` で拒否）。
 5. **Data ≠ Authority**: オントロジー記述・CID 所持・Derivation 証明はいかなる実行権限・認定昇格権限も生成しない。効果を持つアクションは必ず `:authority-source :host-grant-intersection`・`:receipt-required true`・`:validate-only` 併記を要求する（`:oac/authority-mint-from-cid` で拒否）。
+6. **物理リファレンスマシン P5 オーナーゲート（2026-12-15 確定 / KOTOBA-296）**: 物理リファレンスマシン（`:aiueos/ReferenceMachine`）は常に `(:requires-owner-physical-gate true)` を維持し、`:physical-device` または `:signed-release` レシートなしに `(:physical-p5-verified true)` を主張することを禁止する（`:aiueos/unverified-physical-reference-claim` で拒否）。
+
+### 1.3 オーナー確定 物理リファレンスマシン & LineageOS 24 Otehon（2026-12-15）
+
+2026-12-15 のオーナー確定により、AIUEOS の物理実機認定（P5 / KOTOBA-1036）対象リファレンスマシンおよび Otehon 仕様基準を `kotoba/oac/v1` 正本（`:machine/ryzen7-7735hs-reference`）へ以下のように固定した：
+
+| 項目 | 確定仕様（2026-12-15） | OaC フィールド / 備考 |
+| --- | --- | --- |
+| **物理リファレンスマシン** | **AMD Ryzen 7 7735HS (`x86_64`)** | `:machine/ryzen7-7735hs-reference` (`:target-isa :x86_64`) |
+| **CPU** | Rembrandt-R Zen 3+ 8C/16T | `:cpu-model` |
+| **GPU** | AMD Radeon 680M（Yellow Carp RDNA2） | `:gpu-model`（L2 DRM/KMS/Vulkan 目標） |
+| **ストレージ** | **256 GB 512e NVMe**（14 パーティション A/B GPT） | `:storage-sector-format :512e`, `:gpt-partition-count 14` |
+| **ネットワーク NIC** | Realtek `r8169` + Intel `e1000e` / `igc` | `:nic-drivers`（L2 ネットワーク目標） |
+| **セキュアブート** | UEFI Secure Boot（`PK` / `KEK` / `db`） | `:secure-boot-keys`（L1 検証ブート目標） |
+| **Otehon 基準** | **LineageOS 24（`network-awai/awai-os` / Awai OS Meiji）** | `:otehon-baseline-ref`, `:runtime-fallback-allowed false`（仕様・オラクル専用） |
+| **物理 P5 検証状態** | **未検証（0% / `physical-p5-verified: false`）** | `requires-owner-physical-gate: true`（KOTOBA-296 厳守） |
 
 ---
 
@@ -61,13 +77,13 @@
 ## 3. Canonical `kotoba/oac/v1` オントロジー仕様と適合性スイート
 
 - **正本オントロジー**: [`lang/aiueos-aosp-compat-ontology.kotoba`](../lang/aiueos-aosp-compat-ontology.kotoba)
-- **Canonical `:cid/ontology` CIDv1**: `bafyreihz5o3y5wyfsof2sd5c3qyujy7hpy7lev2wawu33qzm2ltt2aac2q`（DAG-CBOR 81,451 bytes、コメント・空白変更に対して CID 不変を確認済み）
+- **Canonical `:cid/ontology` CIDv1**: `bafyreibbaaofb4ajyyl3zf45yicp6vvor6tjzauafmwn7d2sesbaqy4xfu`（DAG-CBOR 88,773 bytes、コメント・空白変更に対して CID 不変を確認済み）
 - **排他的 Typed CID データ型**: `:cid/otehon-manifest`, `:cid/compat-gap-snapshot`, `:cid/compat-oracle-receipt`, `:cid/selfhost-artifact`（コア `:cid/*` 全型および相互に `:disjoint-from` 宣言）
-- **ドメインクラス（6）**: `:aiueos/OtehonBaseline`, `:aiueos/SubsystemLayer`, `:aiueos/CompatSurface`, `:aiueos/SelfhostConstraint`, `:aiueos/RoadmapPhase`, `:aiueos/CompatOracleReceipt`
-- **Incidence 互換リレーション（6, 全 `:roles` 付与）**: `:aiueos/belongs-to-layer`, `:aiueos/surface-depends-on`, `:aiueos/compared-against-baseline`, `:aiueos/constrained-by`, `:aiueos/evidenced-by-oracle-receipt`, `:aiueos/targets-milestone`
-- **Fail-Closed ドメイン不変条件（7）**: `:aiueos/otehon-runtime-fallback`, `:aiueos/unverified-counted-as-pass`, `:aiueos/qemu-conflated-with-cts`, `:aiueos/c-tcb-in-selfhost-claim`, `:aiueos/weight-sum-mismatch`, `:aiueos/dependency-cycle`, `:aiueos/retired-linux-vm-premise`
+- **ドメインクラス（7）**: `:aiueos/OtehonBaseline`, `:aiueos/ReferenceMachine`, `:aiueos/SubsystemLayer`, `:aiueos/CompatSurface`, `:aiueos/SelfhostConstraint`, `:aiueos/RoadmapPhase`, `:aiueos/CompatOracleReceipt`
+- **Incidence 互換リレーション（7, 全 `:roles` 付与）**: `:aiueos/belongs-to-layer`, `:aiueos/surface-depends-on`, `:aiueos/compared-against-baseline`, `:aiueos/constrained-by`, `:aiueos/evidenced-by-oracle-receipt`, `:aiueos/targets-milestone`, `:aiueos/reference-machine-otehon`
+- **Fail-Closed ドメイン不変条件（8）**: `:aiueos/otehon-runtime-fallback`, `:aiueos/unverified-counted-as-pass`, `:aiueos/qemu-conflated-with-cts`, `:aiueos/c-tcb-in-selfhost-claim`, `:aiueos/weight-sum-mismatch`, `:aiueos/dependency-cycle`, `:aiueos/retired-linux-vm-premise`, `:aiueos/unverified-physical-reference-claim`
 - **Kinetic ActionContracts（3）**: `:action/compute-aosp-compat-gap`（純粋・無権限）, `:action/admit-oracle-compat-receipt`（`:host-grant-intersection` + `:receipt-required true`）, `:action/promote-compat-surface`（`:host-grant-intersection` + `:receipt-required true`）
-- **適合性スイート**: [`lang/aiueos-aosp-compat-conformance/manifest.kotoba`](../lang/aiueos-aosp-compat-conformance/manifest.kotoba)（正例 2 件・負例 7 件、全負例が互いに異なる拒否コードを検証）
+- **適合性スイート**: [`lang/aiueos-aosp-compat-conformance/manifest.kotoba`](../lang/aiueos-aosp-compat-conformance/manifest.kotoba)（正例 3 件・負例 8 件、全負例が互いに異なる拒否コードを検証）
 
 ---
 
@@ -196,7 +212,7 @@
    ```
    bb scripts/check-aiueos-aosp-compat-oac.bb check
    ```
-   結果: `ALL PASS`（`:cid/ontology` = `bafyreihz5o3y5wyfsof2sd5c3qyujy7hpy7lev2wawu33qzm2ltt2aac2q`、正例 2 件受理、負例 7 件が 7 種の排他的エラーコードで fail-closed 拒否）。
+   結果: `ALL PASS`（`:cid/ontology` = `bafyreibbaaofb4ajyyl3zf45yicp6vvor6tjzauafmwn7d2sesbaqy4xfu`、正例 3 件受理、負例 8 件が 8 種の排他的エラーコードで fail-closed 拒否）。
 3. **オントロジー直接駆動ギャップ計算 & Amu ネイティブ 1:1 クロスチェック**:
    ```
    bb scripts/check-aiueos-aosp-compat-oac.bb compute

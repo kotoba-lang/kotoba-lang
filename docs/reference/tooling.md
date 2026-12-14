@@ -49,7 +49,10 @@ it does not mean 1.0 API stability, broad adoption, or production SLO evidence.
 ## Editors and diagnostics
 
 `lsp` and `lsp-rpc` provide the protocol substrate, while `fmt` and `lint`
-provide portable tooling libraries. The
+provide portable tooling libraries. See the
+[Kotoba LSP setup and diagnostics guide](../tooling/lsp-setup.md) for editor
+configuration (Neovim, Helix, VS Code, Emacs), capability-safe workspace
+defaults, and diagnostic recovery workflows. The
 [diagnostic-code reference](../generated/diagnostics.md) is stable for the
 bounded contract surface, but is explicitly not an exhaustive compiler/host
-catalog. End-user editor installation remains a documentation-product gap.
+catalog.
