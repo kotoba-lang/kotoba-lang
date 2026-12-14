@@ -1,0 +1,135 @@
+;; Native Amu-selfhost conformance test suite for kotoba.lang.capability-fs-net-envelope
+;; (KOTOBA-1045 / KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.capability-fs-net-envelope-test
+  (:require [kotoba.lang.capability-fs-net-envelope :as env]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- valid-sha [] :string
+  "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+
+(defn main [] :i64
+  (let [fs-grant (env/make-fs-grant "fs-1" "kotoba-lsp" (document-edn-read "[:fs/stat :fs/read :fs/write]")
+                                    "repo/src" 4096 false)
+        fs-revoked (env/make-fs-grant "fs-rev" "kotoba-lsp" (document-edn-read "[:fs/read]")
+                                      "repo/src" 4096 true)
+        net-grant (env/make-net-grant "net-1" "kotoba-pkg" (document-edn-read "[:net/http]")
+                                      (document-edn-read "[\"kotoba-lang.org\"]")
+                                      (document-edn-read "[:GET :POST]")
+                                      4096 true false)
+        net-cred-grant (env/make-net-grant "net-2" "kotoba-pkg" (document-edn-read "[:net/http :net/credential-card]")
+                                           (document-edn-read "[\"kotoba-lang.org\"]")
+                                           (document-edn-read "[:GET]")
+                                           4096 true false)
+
+        ;; FS positive & negative checks
+        fs-stat-ok (env/admit-fs-op fs-grant :fs/stat "repo/src/lib.kotoba" 0 "")
+        fs-stat-nonzero (env/admit-fs-op fs-grant :fs/stat "repo/src/lib.kotoba" 10 "")
+        fs-read-ok (env/admit-fs-op fs-grant :fs/read "repo/src/lib.kotoba" 512 "")
+        fs-write-ok (env/admit-fs-op fs-grant :fs/write "repo/src/lib.kotoba" 256 (valid-sha))
+        fs-write-baddig (env/admit-fs-op fs-grant :fs/write "repo/src/lib.kotoba" 256 "short")
+        fs-trav (env/admit-fs-op fs-grant :fs/read "repo/src/../../etc/passwd" 32 "")
+        fs-prefix (env/admit-fs-op fs-grant :fs/read "repo/src2/secret.kotoba" 32 "")
+        fs-rev (env/admit-fs-op fs-revoked :fs/read "repo/src/lib.kotoba" 32 "")
+        fs-amb-null (env/admit-fs-op (document-null) :fs/read "repo/src/lib.kotoba" 32 "")
+
+        ;; HTTP request envelope positive & negative checks
+        req-ok (env/verify-http-request-envelope
+                 net-grant
+                 (document-edn-read "{:scheme \"https\" :method :GET :host \"kotoba-lang.org\" :path \"/ns/kotoba\" :headers {\"accept\" \"application/json\"} :body-bytes 0}"))
+        req-get-body (env/verify-http-request-envelope
+                       net-grant
+                       (document-edn-read "{:scheme \"https\" :method :GET :host \"kotoba-lang.org\" :path \"/ns/kotoba\" :headers {} :body-bytes 16}"))
+        req-method-denied (env/verify-http-request-envelope
+                            net-grant
+                            (document-edn-read "{:scheme \"https\" :method :PUT :host \"kotoba-lang.org\" :path \"/ns/kotoba\" :headers {} :body-bytes 16}"))
+        req-path-trav (env/verify-http-request-envelope
+                        net-grant
+                        (document-edn-read "{:scheme \"https\" :method :GET :host \"kotoba-lang.org\" :path \"/ns/../admin\" :headers {} :body-bytes 0}"))
+        req-crlf (env/verify-http-request-envelope
+                   net-grant
+                   (document-map
+                     (kw :scheme) (document-string "https")
+                     (kw :method) (kw :GET)
+                     (kw :host) (document-string "kotoba-lang.org")
+                     (kw :path) (document-string "/ns/kotoba")
+                     (kw :headers) (document-map (document-string "x-test") (document-string "ok\r\nevil: 1"))
+                     (kw :body-bytes) (document-i64 0)))
+        req-cred-ok (env/verify-http-request-envelope
+                      net-cred-grant
+                      (document-edn-read "{:scheme \"https\" :method :GET :host \"kotoba-lang.org\" :path \"/private\" :headers {\"authorization\" \"Card-Handle-1\"} :body-bytes 0}"))
+        req-unlisted (env/verify-http-request-envelope
+                       net-grant
+                       (document-edn-read "{:scheme \"https\" :method :GET :host \"evil.example\" :path \"/\" :headers {} :body-bytes 0}"))
+        req-wildcard (env/verify-http-request-envelope
+                       (env/make-net-grant "net-w" "pkg" (document-edn-read "[:net/http]")
+                                           (document-edn-read "[\"*\"]") (document-edn-read "[:GET]")
+                                           4096 true false)
+                       (document-edn-read "{:scheme \"https\" :method :GET :host \"kotoba-lang.org\" :path \"/\" :headers {} :body-bytes 0}"))
+
+        ;; HTTP response envelope positive & negative checks
+        resp-ok (env/verify-http-response-envelope
+                  (document-edn-read "{:status 200 :content-type \"application/json\" :headers {\"cache-control\" \"no-store\"} :body-bytes 128 :body-sha256 \"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\"}")
+                  4096 true)
+        resp-bad-status (env/verify-http-response-envelope
+                          (document-edn-read "{:status 99 :content-type \"application/json\" :headers {} :body-bytes 0}")
+                          4096 false)
+        resp-oversize (env/verify-http-response-envelope
+                        (document-edn-read "{:status 200 :content-type \"application/json\" :headers {} :body-bytes 8192}")
+                        4096 false)
+
+        ;; Canonical 12-fixture conformance batch
+        batch (env/evaluate-envelope-batch (env/canonical-envelope-fixtures))]
+    (+
+      ;; 1. Constants, path confinement & SHA-256 hex primitives
+      (check (= 16 (env/max-envelope-headers)))
+      (check (= 8388608 (env/max-fs-bytes)))
+      (check (= 1048576 (env/max-http-bytes)))
+      (check (env/path-confined? "repo/src/a.kotoba" "repo/src"))
+      (check (not (env/path-confined? "repo/src2/a.kotoba" "repo/src")))
+      (check (not (env/path-safe-relative? "repo/src/../x")))
+      (check (not (env/path-safe-relative? "/etc/passwd")))
+      (check (env/valid-sha256-hex? (valid-sha)))
+      (check (not (env/valid-sha256-hex? "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789")))
+
+      ;; 2. FS read/write/stat + ambient denial
+      (check (document-equal? (kw :allow) (at fs-stat-ok :verdict)))
+      (check (document-equal? (kw :cap/stat-requires-zero-bytes) (at fs-stat-nonzero :code)))
+      (check (document-equal? (kw :allow) (at fs-read-ok :verdict)))
+      (check (document-equal? (kw :allow) (at fs-write-ok :verdict)))
+      (check (document-equal? (kw :cap/missing-or-invalid-digest) (at fs-write-baddig :code)))
+      (check (document-equal? (kw :cap/path-traversal-or-unsafe) (at fs-trav :code)))
+      (check (document-equal? (kw :cap/path-outside-root) (at fs-prefix :code)))
+      (check (document-equal? (kw :cap/grant-revoked) (at fs-rev :code)))
+      (check (document-equal? (kw :cap/ambient-authority-denied) (at fs-amb-null :code)))
+
+      ;; 3. HTTP request & response envelope checks
+      (check (document-equal? (kw :allow) (at req-ok :verdict)))
+      (check (document-equal? (kw :http/request-admitted) (at req-ok :code)))
+      (check (document-equal? (kw :http/body-not-allowed-for-method) (at req-get-body :code)))
+      (check (document-equal? (kw :cap/method-not-granted) (at req-method-denied :code)))
+      (check (document-equal? (kw :http/unsafe-request-path) (at req-path-trav :code)))
+      (check (document-equal? (kw :http/header-injection) (at req-crlf :code)))
+      (check (document-equal? (kw :allow) (at req-cred-ok :verdict)))
+      (check (document-equal? (kw :cap/host-not-allowlisted) (at req-unlisted :code)))
+      (check (document-equal? (kw :cap/wildcard-host-forbidden) (at req-wildcard :code)))
+
+      (check (document-equal? (kw :allow) (at resp-ok :verdict)))
+      (check (document-equal? (kw :http/response-admitted) (at resp-ok :code)))
+      (check (document-equal? (kw :http/invalid-status) (at resp-bad-status :code)))
+      (check (document-equal? (kw :http/response-byte-budget-exceeded) (at resp-oversize :code)))
+
+      ;; 4. Canonical 12-fixture conformance batch (4 allows, 8 fail-closed denies)
+      (check (= 12 (i64-of (at batch :total))))
+      (check (= 4 (i64-of (at batch :allowed))))
+      (check (= 8 (i64-of (at batch :denied))))
+      (check (= 12 (i64-of (at batch :matched))))
+      (check (bool-of (at batch :all-matched))))))

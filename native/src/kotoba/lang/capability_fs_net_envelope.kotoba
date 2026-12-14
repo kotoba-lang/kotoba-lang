@@ -1,0 +1,462 @@
+;; Native Amu-selfhost Capability-Scoped Filesystem & HTTP/Transport Envelope Verifier
+;; (KOTOBA-1045 / KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero ambient host I/O, zero ambient authority, zero KBB/JVM/C fallback.
+;;
+;; Enforces:
+;;   - Deny-by-default ambient authority rejection (null/missing/:ambient true grants denied)
+;;   - Scoped FS read/write/stat path confinement, '..'/'.'/absolute/NUL/backslash rejection,
+;;     and prefix-confusion immunity ("root2/x" never matches "root")
+;;   - Green-Cross fail-closed HTTP/transport request & response envelope verification:
+;;     egress off by default, wildcard "*" forbidden, TLS-only "https", method allowlist,
+;;     CRLF header-injection rejection, ADR-0093 credential header custody (:net/credential-card),
+;;     bounded header/body budgets, and optional SHA-256 response integrity verification.
+(ns kotoba.lang.capability-fs-net-envelope
+  (:export [max-envelope-headers max-fs-bytes max-http-bytes
+            make-fs-grant make-net-grant
+            path-safe-relative? path-confined? valid-sha256-hex?
+            admit-fs-op verify-http-request-envelope verify-http-response-envelope
+            evaluate-envelope-fixture evaluate-envelope-batch canonical-envelope-fixtures]))
+
+;; ── Constants & Document Accessors ──────────────────────────────────────────
+
+(defn max-envelope-headers [] :i64 16)
+(defn max-fs-bytes [] :i64 8388608)
+(defn max-http-bytes [] :i64 1048576)
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- entry-key [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 0) (document-null)))
+
+(defn- entry-val [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 1) (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- vec-has-kw? [v :document target :keyword] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)
+          tdoc (kw target)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (document-equal? (nth-doc v i) tdoc)
+            true
+            (recur (+ i 1))))))))
+
+(defn- vec-has-str? [v :document target :string] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :string) (= target (str-of el)))
+              true
+              (recur (+ i 1)))))))))
+
+(defn- verdict-doc [verdict :keyword code :keyword channel :keyword target :string bytes :i64] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (kw code)
+    (kw :channel) (kw channel)
+    (kw :target) (document-string target)
+    (kw :bytes) (document-i64 bytes)))
+
+;; ── Path & Text Safety Primitives ───────────────────────────────────────────
+
+(defn- utf8-width [cp :i64] :i64
+  (if (< cp 128) 1 (if (< cp 2048) 2 (if (< cp 65536) 3 4))))
+
+(defn- has-control-or-backslash? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [cp (string-code-point-at s i)]
+          (if (or (= cp 0) (= cp 92) (< cp 32) (= cp 127))
+            true
+            (recur (+ i (utf8-width cp)))))))))
+
+(defn- has-crlf-or-null? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [cp (string-code-point-at s i)]
+          (if (or (= cp 0) (= cp 10) (= cp 13) (< cp 32) (= cp 127))
+            true
+            (recur (+ i (utf8-width cp)))))))))
+
+(defn- has-dot-or-empty-segment? [p :string] :bool
+  (let [n (string-byte-length p)]
+    (loop [start 0]
+      (if (>= start n)
+        false
+        (let [sl (string-index-of-from p "/" start)
+              seg-end (if (< sl 0) n sl)
+              seg (string-substring p start seg-end)]
+          (if (or (= seg "..") (= seg ".") (= seg ""))
+            true
+            (if (< sl 0)
+              false
+              (recur (+ sl 1)))))))))
+
+(defn path-safe-relative? [p :string] :bool
+  (let [n (string-byte-length p)]
+    (if (= n 0)
+      false
+      (if (or (= 47 (string-code-point-at p 0))
+              (= 47 (string-code-point-at p (- n 1))))
+        false
+        (if (has-control-or-backslash? p)
+          false
+          (not (has-dot-or-empty-segment? p)))))))
+
+(defn path-confined? [path :string root-prefix :string] :bool
+  (if (or (not (path-safe-relative? path)) (not (path-safe-relative? root-prefix)))
+    false
+    (let [np (string-byte-length path)
+          nr (string-byte-length root-prefix)]
+      (if (= path root-prefix)
+        true
+        (and (> np nr)
+             (= root-prefix (string-substring path 0 nr))
+             (= 47 (string-code-point-at path nr)))))))
+
+(defn- hex-char? [cp :i64] :bool
+  (or (and (>= cp 48) (<= cp 57))
+      (and (>= cp 97) (<= cp 102))))
+
+(defn valid-sha256-hex? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (not (= n 64))
+      false
+      (loop [i 0]
+        (if (>= i 64)
+          true
+          (if (hex-char? (string-code-point-at s i))
+            (recur (+ i 1))
+            false))))))
+
+;; ── Explicit Capability Grant Constructors & Ambient Rejection ──────────────
+
+(defn make-fs-grant
+  [grant-id :string principal :string ops :document root-prefix :string max-bytes :i64 revoked :bool] :document
+  (document-map
+    (kw :grant-id) (document-string grant-id)
+    (kw :principal) (document-string principal)
+    (kw :ambient) (document-bool false)
+    (kw :operations) ops
+    (kw :root-prefix) (document-string root-prefix)
+    (kw :max-bytes) (document-i64 max-bytes)
+    (kw :revoked) (document-bool revoked)))
+
+(defn make-net-grant
+  [grant-id :string principal :string ops :document allowed-hosts :document
+   allowed-methods :document max-bytes :i64 egress-enabled :bool revoked :bool] :document
+  (document-map
+    (kw :grant-id) (document-string grant-id)
+    (kw :principal) (document-string principal)
+    (kw :ambient) (document-bool false)
+    (kw :operations) ops
+    (kw :allowed-hosts) allowed-hosts
+    (kw :allowed-methods) allowed-methods
+    (kw :max-bytes) (document-i64 max-bytes)
+    (kw :network-egress) (document-bool egress-enabled)
+    (kw :revoked) (document-bool revoked)))
+
+;; Returns :ok if explicit non-ambient grant is structurally valid and active;
+;; otherwise returns the fail-closed denial code.
+(defn- check-grant-authority [grant :document] :keyword
+  (if (or (kind? grant :null) (not (kind? grant :map)))
+    :cap/ambient-authority-denied
+    (if (and (kind? (at grant :ambient) :bool) (bool-of (at grant :ambient)))
+      :cap/ambient-authority-denied
+      (if (or (not (kind? (at grant :grant-id) :string))
+              (= 0 (string-byte-length (str-of (at grant :grant-id))))
+              (not (kind? (at grant :principal) :string))
+              (= 0 (string-byte-length (str-of (at grant :principal))))
+              (not (kind? (at grant :operations) :vector))
+              (not (kind? (at grant :revoked) :bool)))
+        :cap/invalid-grant
+        (if (bool-of (at grant :revoked))
+          :cap/grant-revoked
+          :ok)))))
+
+;; ── Scoped Filesystem Admission (read / write / stat) ───────────────────────
+
+(defn- valid-fs-op? [op :keyword] :bool
+  (or (= op :fs/read) (= op :fs/write) (= op :fs/stat)))
+
+(defn admit-fs-op
+  [grant :document op :keyword path :string req-bytes :i64 content-digest :string] :document
+  (let [auth (check-grant-authority grant)]
+    (if (not (= auth :ok))
+      (verdict-doc :deny auth op path req-bytes)
+      (if (not (valid-fs-op? op))
+        (verdict-doc :deny :cap/unsupported-operation op path req-bytes)
+        (if (not (vec-has-kw? (at grant :operations) op))
+          (verdict-doc :deny :cap/operation-not-granted op path req-bytes)
+          (if (not (path-safe-relative? path))
+            (verdict-doc :deny :cap/path-traversal-or-unsafe op path req-bytes)
+            (if (not (path-confined? path (str-of (at grant :root-prefix))))
+              (verdict-doc :deny :cap/path-outside-root op path req-bytes)
+              (if (= op :fs/stat)
+                (if (not (= req-bytes 0))
+                  (verdict-doc :deny :cap/stat-requires-zero-bytes op path req-bytes)
+                  (verdict-doc :allow :cap/admitted op path req-bytes))
+                (let [limit (i64-of (at grant :max-bytes))]
+                  (if (= op :fs/write)
+                    (if (not (valid-sha256-hex? content-digest))
+                      (verdict-doc :deny :cap/missing-or-invalid-digest op path req-bytes)
+                      (if (or (<= req-bytes 0) (> req-bytes limit) (> req-bytes 8388608))
+                        (verdict-doc :deny :cap/byte-budget-exceeded op path req-bytes)
+                        (verdict-doc :allow :cap/admitted op path req-bytes)))
+                    (if (or (< req-bytes 0) (> req-bytes limit) (> req-bytes 8388608))
+                      (verdict-doc :deny :cap/byte-budget-exceeded op path req-bytes)
+                      (verdict-doc :allow :cap/admitted op path req-bytes))))))))))))
+
+;; ── HTTP / Transport Request & Response Envelope Verification ───────────────
+
+(defn- valid-http-method? [m :keyword] :bool
+  (or (= m :GET) (= m :HEAD) (= m :POST) (= m :PUT)))
+
+(defn- valid-concrete-host? [host :string] :bool
+  (and (> (string-byte-length host) 0)
+       (< (string-index-of host "*") 0)
+       (< (string-index-of host " ") 0)
+       (< (string-index-of host "/") 0)
+       (not (has-crlf-or-null? host))))
+
+(defn- safe-http-path? [p :string] :bool
+  (let [n (string-byte-length p)]
+    (and (> n 0)
+         (= 47 (string-code-point-at p 0))
+         (< (string-index-of p "..") 0)
+         (< (string-index-of p " ") 0)
+         (< (string-index-of p "\\") 0)
+         (not (has-crlf-or-null? p)))))
+
+(defn- credential-header-name? [k :string] :bool
+  (or (= k "authorization") (= k "Authorization")
+      (= k "cookie") (= k "Cookie")
+      (= k "x-api-key") (= k "X-Api-Key")))
+
+;; Checks headers map: <= 16 entries, non-empty string keys & string values,
+;; zero CR/LF/NUL injection, and ADR-0093 credential header custody check.
+(defn- check-headers [headers :document allow-cred-card :bool] :keyword
+  (if (not (kind? headers :map))
+    :http/invalid-headers
+    (let [n (document-count headers)]
+      (if (> n 16)
+        :http/header-bound-exceeded
+        (loop [i 0]
+          (if (>= i n)
+            :ok
+            (let [e (entry-at headers i)
+                  ek (entry-key e)
+                  ev (entry-val e)]
+              (if (or (not (kind? ek :string)) (not (kind? ev :string)))
+                :http/invalid-headers
+                (let [ks (str-of ek)
+                      vs (str-of ev)]
+                  (if (or (= 0 (string-byte-length ks))
+                          (has-crlf-or-null? ks)
+                          (has-crlf-or-null? vs)
+                          (>= (string-index-of ks ":") 0))
+                    :http/header-injection
+                    (if (and (credential-header-name? ks) (not allow-cred-card))
+                      :cap/credential-header-denied
+                      (recur (+ i 1)))))))))))))
+
+(defn verify-http-request-envelope [grant :document req :document] :document
+  (let [auth (check-grant-authority grant)
+        host (if (kind? req :map) (str-of (at req :host)) "")
+        body-bytes (if (kind? req :map) (i64-of (at req :body-bytes)) 0)]
+    (if (not (= auth :ok))
+      (verdict-doc :deny auth :net/http host body-bytes)
+      (if (not (bool-of (at grant :network-egress)))
+        (verdict-doc :deny :cap/egress-disabled-by-default :net/http host body-bytes)
+        (if (not (vec-has-kw? (at grant :operations) :net/http))
+          (verdict-doc :deny :cap/operation-not-granted :net/http host body-bytes)
+          (if (not (kind? req :map))
+            (verdict-doc :deny :http/invalid-envelope :net/http "" 0)
+            (let [scheme (str-of (at req :scheme))
+                  method (kw-of (at req :method))
+                  path (str-of (at req :path))
+                  headers (at req :headers)
+                  allowed-hosts (at grant :allowed-hosts)
+                  allowed-methods (at grant :allowed-methods)]
+              (if (not (= scheme "https"))
+                (verdict-doc :deny :http/insecure-scheme :net/http host body-bytes)
+                (if (not (valid-http-method? method))
+                  (verdict-doc :deny :http/method-not-allowed :net/http host body-bytes)
+                  (if (not (vec-has-kw? allowed-methods method))
+                    (verdict-doc :deny :cap/method-not-granted :net/http host body-bytes)
+                    (if (or (>= (string-index-of host "*") 0)
+                            (vec-has-str? allowed-hosts "*"))
+                      (verdict-doc :deny :cap/wildcard-host-forbidden :net/http host body-bytes)
+                      (if (not (valid-concrete-host? host))
+                        (verdict-doc :deny :cap/invalid-host :net/http host body-bytes)
+                        (if (not (vec-has-str? allowed-hosts host))
+                          (verdict-doc :deny :cap/host-not-allowlisted :net/http host body-bytes)
+                          (if (not (safe-http-path? path))
+                            (verdict-doc :deny :http/unsafe-request-path :net/http host body-bytes)
+                            (let [hdr-res (check-headers headers (vec-has-kw? (at grant :operations) :net/credential-card))]
+                              (if (not (= hdr-res :ok))
+                                (verdict-doc :deny hdr-res :net/http host body-bytes)
+                                (if (and (or (= method :GET) (= method :HEAD)) (not (= body-bytes 0)))
+                                  (verdict-doc :deny :http/body-not-allowed-for-method :net/http host body-bytes)
+                                  (let [limit (i64-of (at grant :max-bytes))]
+                                    (if (or (< body-bytes 0) (> body-bytes limit) (> body-bytes 1048576))
+                                      (verdict-doc :deny :cap/byte-budget-exceeded :net/http host body-bytes)
+                                      (verdict-doc :allow :http/request-admitted :net/http host body-bytes))))))))))))))))))))
+
+(defn verify-http-response-envelope [resp :document max-bytes :i64 require-digest :bool] :document
+  (if (not (kind? resp :map))
+    (verdict-doc :deny :http/invalid-envelope :net/http-response "" 0)
+    (let [status (i64-of (at resp :status))
+          ctype (str-of (at resp :content-type))
+          headers (at resp :headers)
+          body-bytes (i64-of (at resp :body-bytes))
+          digest (str-of (at resp :body-sha256))
+          cap-limit (if (< max-bytes 1048576) max-bytes 1048576)]
+      (if (or (not (kind? (at resp :status) :i64)) (< status 100) (> status 599))
+        (verdict-doc :deny :http/invalid-status :net/http-response ctype body-bytes)
+        (if (or (= 0 (string-byte-length ctype)) (has-crlf-or-null? ctype))
+          (verdict-doc :deny :http/invalid-content-type :net/http-response ctype body-bytes)
+          (let [hdr-res (check-headers headers true)]
+            (if (not (= hdr-res :ok))
+              (verdict-doc :deny hdr-res :net/http-response ctype body-bytes)
+              (if (or (< body-bytes 0) (> body-bytes cap-limit))
+                (verdict-doc :deny :http/response-byte-budget-exceeded :net/http-response ctype body-bytes)
+                (if (and require-digest (not (valid-sha256-hex? digest)))
+                  (verdict-doc :deny :http/missing-or-invalid-digest :net/http-response ctype body-bytes)
+                  (verdict-doc :allow :http/response-admitted :net/http-response ctype body-bytes))))))))))
+
+;; ── Conformance Fixture Evaluator & Canonical 12-Case Batch ─────────────────
+
+(defn evaluate-envelope-fixture [fx :document] :document
+  (let [kind (kw-of (at fx :kind))
+        res (if (= kind :fs)
+              (admit-fs-op (at fx :grant) (kw-of (at fx :op)) (str-of (at fx :path))
+                           (i64-of (at fx :bytes)) (str-of (at fx :digest)))
+              (if (= kind :http-req)
+                (verify-http-request-envelope (at fx :grant) (at fx :req))
+                (verify-http-response-envelope (at fx :resp) (i64-of (at fx :max-bytes))
+                                               (bool-of (at fx :require-digest)))))
+        matched (and (document-equal? (at res :verdict) (at fx :expected-verdict))
+                     (document-equal? (at res :code) (at fx :expected-code)))]
+    (document-assoc res (kw :matched) (document-bool matched))))
+
+(defn evaluate-envelope-batch [fixtures :document] :document
+  (let [n (if (kind? fixtures :vector) (document-count fixtures) 0)]
+    (loop [i 0 allowed 0 denied 0 matched 0]
+      (if (>= i n)
+        (document-map
+          (kw :total) (document-i64 n)
+          (kw :allowed) (document-i64 allowed)
+          (kw :denied) (document-i64 denied)
+          (kw :matched) (document-i64 matched)
+          (kw :all-matched) (document-bool (= matched n)))
+        (let [r (evaluate-envelope-fixture (nth-doc fixtures i))
+              is-allow (document-equal? (at r :verdict) (kw :allow))
+              is-match (bool-of (at r :matched))]
+          (recur (+ i 1)
+                 (if is-allow (+ allowed 1) allowed)
+                 (if is-allow denied (+ denied 1))
+                 (if is-match (+ matched 1) matched)))))))
+
+;; Built-in 12-case positive & fail-closed negative conformance suite (4 allows, 8 denies).
+(defn canonical-envelope-fixtures [] :document
+  (document-edn-read
+    "[{:id :pos-fs-stat
+       :kind :fs
+       :grant {:grant-id \"g-fs-1\" :principal \"kotoba-lsp\" :ambient false :operations [:fs/stat :fs/read] :root-prefix \"workspace/src\" :max-bytes 65536 :revoked false}
+       :op :fs/stat :path \"workspace/src/main.kotoba\" :bytes 0 :digest \"\"
+       :expected-verdict :allow :expected-code :cap/admitted}
+      {:id :neg-fs-ambient-authority
+       :kind :fs
+       :grant nil
+       :op :fs/read :path \"workspace/src/main.kotoba\" :bytes 64 :digest \"\"
+       :expected-verdict :deny :expected-code :cap/ambient-authority-denied}
+      {:id :neg-fs-dotdot-traversal
+       :kind :fs
+       :grant {:grant-id \"g-fs-1\" :principal \"kotoba-lsp\" :ambient false :operations [:fs/read] :root-prefix \"workspace/src\" :max-bytes 65536 :revoked false}
+       :op :fs/read :path \"workspace/src/../secret.edn\" :bytes 64 :digest \"\"
+       :expected-verdict :deny :expected-code :cap/path-traversal-or-unsafe}
+      {:id :neg-fs-stat-cannot-write
+       :kind :fs
+       :grant {:grant-id \"g-fs-2\" :principal \"kotoba-stat\" :ambient false :operations [:fs/stat] :root-prefix \"workspace/src\" :max-bytes 65536 :revoked false}
+       :op :fs/write :path \"workspace/src/out.kotoba\" :bytes 16 :digest \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"
+       :expected-verdict :deny :expected-code :cap/operation-not-granted}
+      {:id :pos-fs-write-with-digest
+       :kind :fs
+       :grant {:grant-id \"g-fs-3\" :principal \"kotoba-fmt\" :ambient false :operations [:fs/read :fs/write] :root-prefix \"workspace/src\" :max-bytes 65536 :revoked false}
+       :op :fs/write :path \"workspace/src/main.kotoba\" :bytes 128 :digest \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"
+       :expected-verdict :allow :expected-code :cap/admitted}
+      {:id :neg-http-ambient-flag
+       :kind :http-req
+       :grant {:grant-id \"g-net-amb\" :principal \"rogue\" :ambient true :operations [:net/http] :allowed-hosts [\"registry.kotoba-lang.org\"] :allowed-methods [:GET] :max-bytes 4096 :network-egress true :revoked false}
+       :req {:scheme \"https\" :method :GET :host \"registry.kotoba-lang.org\" :path \"/index.json\" :headers {} :body-bytes 0}
+       :expected-verdict :deny :expected-code :cap/ambient-authority-denied}
+      {:id :neg-http-insecure-scheme
+       :kind :http-req
+       :grant {:grant-id \"g-net-1\" :principal \"kotoba-pkg\" :ambient false :operations [:net/http] :allowed-hosts [\"registry.kotoba-lang.org\"] :allowed-methods [:GET] :max-bytes 4096 :network-egress true :revoked false}
+       :req {:scheme \"http\" :method :GET :host \"registry.kotoba-lang.org\" :path \"/index.json\" :headers {} :body-bytes 0}
+       :expected-verdict :deny :expected-code :http/insecure-scheme}
+      {:id :neg-http-credential-header-denied
+       :kind :http-req
+       :grant {:grant-id \"g-net-1\" :principal \"kotoba-pkg\" :ambient false :operations [:net/http] :allowed-hosts [\"registry.kotoba-lang.org\"] :allowed-methods [:GET] :max-bytes 4096 :network-egress true :revoked false}
+       :req {:scheme \"https\" :method :GET :host \"registry.kotoba-lang.org\" :path \"/index.json\" :headers {\"authorization\" \"Bearer secret\"} :body-bytes 0}
+       :expected-verdict :deny :expected-code :cap/credential-header-denied}
+      {:id :neg-http-egress-off-default
+       :kind :http-req
+       :grant {:grant-id \"g-net-2\" :principal \"kotoba-pkg\" :ambient false :operations [:net/http] :allowed-hosts [\"registry.kotoba-lang.org\"] :allowed-methods [:GET] :max-bytes 4096 :network-egress false :revoked false}
+       :req {:scheme \"https\" :method :GET :host \"registry.kotoba-lang.org\" :path \"/index.json\" :headers {} :body-bytes 0}
+       :expected-verdict :deny :expected-code :cap/egress-disabled-by-default}
+      {:id :pos-http-request-admitted
+       :kind :http-req
+       :grant {:grant-id \"g-net-3\" :principal \"kotoba-pkg\" :ambient false :operations [:net/http] :allowed-hosts [\"registry.kotoba-lang.org\"] :allowed-methods [:GET :POST] :max-bytes 8192 :network-egress true :revoked false}
+       :req {:scheme \"https\" :method :POST :host \"registry.kotoba-lang.org\" :path \"/v1/resolve\" :headers {\"content-type\" \"application/cbor\"} :body-bytes 512}
+       :expected-verdict :allow :expected-code :http/request-admitted}
+      {:id :pos-http-response-verified
+       :kind :http-resp
+       :resp {:status 200 :content-type \"application/cbor\" :headers {\"etag\" \"cid-v1\"} :body-bytes 256 :body-sha256 \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}
+       :max-bytes 8192 :require-digest true
+       :expected-verdict :allow :expected-code :http/response-admitted}
+      {:id :neg-http-response-bad-digest
+       :kind :http-resp
+       :resp {:status 200 :content-type \"application/cbor\" :headers {} :body-bytes 256 :body-sha256 \"not-a-valid-sha256\"}
+       :max-bytes 8192 :require-digest true
+       :expected-verdict :deny :expected-code :http/missing-or-invalid-digest}]"))

@@ -126,16 +126,16 @@ export const LANGUAGE_DOMAIN: DomainDataset = {
       category: "Capability-Safe Lisp Machine Language",
       strictHardwareVerified: false,
       externalUsersVerified: false,
-      evidenceBasis: "lang/surface-status.edn (profile 6: 40/64 surfaces :implemented-partial, 4 :not-yet-implemented; KOTOBA-989 I/O & concurrency unfinished), docs/maturity.md (darwin-arm64 + x86_64-linux evidence), docs/tooling/lsp-setup.md (LSP data contract + guide, no shipped <100ms resident incremental LSP yet), native stdlib/cap-IO helpers, no public external package registry, kotoba/bin/kotoba still routes to legacy KBB (pre-1.0 v0.7.0), D6 external human users pending.",
+      evidenceBasis: "lang/surface-status.edn (profile 6, as-of 2026-12-15: 40/64 surfaces :implemented-partial, 4 frontend heads :not-yet-implemented; KOTOBA-989 host I/O & concurrency unfinished), merged kotoba-lang#954 (0c9edd8b) + Wave 2 native Amu stdlib/surface closure (16/16 native_check.py suites green on pinned amu 82e89490: stdlib_text_coll, stdlib_map_set_algo, stdlib_error_result [:result T E]/:abort/diagnostics, capability_io_contract, capability_fs_net_envelope FS+HTTP envelopes), docs/maturity.md (darwin-arm64 + x86_64-linux evidence), docs/tooling/lsp-setup.md (no shipped <100ms resident incremental LSP yet), no public external package registry, kotoba/bin/kotoba still routes to legacy KBB (pre-1.0 v0.7.0), D6 external human users pending.",
       scores: {
         specFormalSemantics: 78,
         typeEffectCapability: 88,
-        stdlibCoreLibraries: 38, // Up from 34 with native UTF-8/collection/cap-IO helpers; full stdlib & concurrency open
-        diagnosticsToolingLsp: 30, // Up from 24 with docs/tooling/lsp-setup.md; no shipped <100ms resident incremental LSP
-        conformanceTesting: 64, // Darwin + Linux observation evidence + OaC/native suites
+        stdlibCoreLibraries: 42, // Up from 38 with Wave 2 native Amu-compiled map/set/fold, [:result T E]/:abort/diagnostics & FS/HTTP capability-envelope modules; full host I/O & concurrency remain open
+        diagnosticsToolingLsp: 30, // docs/tooling/lsp-setup.md; no shipped <100ms resident incremental LSP
+        conformanceTesting: 66, // Up from 64: 16/16 native Amu suites (incl. positive+negative fail-closed stdlib & 12-case FS+HTTP envelope fixtures) + Darwin/Linux observation + OaC suites
         packageSecuritySupplyChain: 34, // DefCID/KSL2 locks exist; no public external package registry
-        externalUserValidation: 12, // D6 pending >= 3 external human users
-        ecosystemProductionSlo: 8, // Pre-1.0 internal evidence only; external production SLOs absent
+        externalUserValidation: 12, // D6 pending >= 3 external human users (requiresOwner: true)
+        ecosystemProductionSlo: 8, // Pre-1.0 internal evidence only; external production SLOs absent (requiresOwner: true)
       },
     },
     {
@@ -491,7 +491,7 @@ export const COMPILER_DOMAIN: DomainDataset = {
       category: "Capability-Safe Selfhost Native Compiler",
       strictHardwareVerified: false,
       externalUsersVerified: false,
-      evidenceBasis: "kotoba-lang/amu (61-module FULL-MANIFEST, merged amu#1925 AArch64 kernel emitter, BEFORE W2 AC/cache/DWARF PR); ADR-0410 L1 is 2.15-8.09% expired, Windows/Android/iOS/dynamic ELF PIC/PLT/GOT missing, historical M104 not release-CLI qualified, Lean 4 covers 1 SIR pass (sir-i64-add), no DWARF/DefCID cache on main, native-product.json qualified flags remain false, 7735HS physical sign-off is 0 (KOTOBA-296).",
+      evidenceBasis: "kotoba-lang/amu (61-module FULL-MANIFEST, merged amu#1925 @ b8926980 adding aarch64-aiueos-kernel-v1 ELF64 ET_REL emitter & SMP barriers, pinned amu 82e89490 compiling 16/16 kotoba-lang native suites); ADR-0410 L1 is 2.15-8.09% expired, Windows/Android/iOS/dynamic ELF PIC/PLT/GOT missing, historical M104 not release-CLI qualified, Lean 4 covers 1 SIR pass (sir-i64-add), no DWARF/DefCID cache on main, native-product.json qualified flags remain false, 7735HS physical sign-off is 0 (KOTOBA-296).",
       scores: {
         selfhostBootstrapRepro: 84,
         isaTargetCoverage: 36, // ADR-0410 L1 2.15-8.09% expired; Windows/Android/iOS/dynamic ELF PIC/PLT/GOT missing
@@ -878,7 +878,7 @@ export const OS_DOMAIN: DomainDataset = {
       category: "Kotoba / Amu Selfhost Capability OS",
       strictHardwareVerified: false,
       externalUsersVerified: false,
-      evidenceBasis: "lang/aiueos-aosp-compat-ontology.kotoba (strict-compat-bp=36/1000, foundation-qemu-bp=202/1000 separate, C-free Kotoba ratio=483 bp, physical 7735HS P5=0% unverified per KOTOBA-296); L1 / TRL 3.",
+      evidenceBasis: "lang/aiueos-aosp-compat-ontology.kotoba (strict-compat-bp=36/1000, foundation-qemu-bp=202/1000 separate, C-free Kotoba ratio=483 bp, physical 7735HS P5=0% unverified per KOTOBA-296); merged aiueos#542 @ d6c171ab (7735hs-lineageos24 profile & KOTOBA-1036 P5 acceptance harness), aiueos#543 @ 6926fd30 (P5 RAM-live manifest builder & QEMU/Cuttlefish parity runner), and kotoba#1409 @ fa4cb487 (pure-Kotoba selfhost L1-L4 AOSP compat cores, KOTOBA-1048/1049); strictHardwareVerified remains false, hardwareGateScore=0, hardwareDrivers<=15; L1 / TRL 3.",
       scores: {
         kernelMemoryIsolation: 42, // 483 bp C-free Kotoba ratio, 6-page W^X + fault receipts; 62,392 LOC C/asm remains
         schedIpcSyscallAbi: 24, // Capability syscall ABI & QEMU foundation; Linux/GKI/Binder remain 0% strict

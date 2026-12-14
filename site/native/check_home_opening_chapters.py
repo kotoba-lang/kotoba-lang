@@ -79,7 +79,7 @@ def main():
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
     authorities = [ROOT/'lang'/x for x in ('stack-architecture.edn','typed-eval.edn','product-defaults.edn','surface-status.edn')]
-    expected = ['17feb4c184cfe1f0225a4b8960efa11c0af4c3d91132470de3715432402e7d68','694be2a33375a6e63dee64a31b3f59dad6c1595d7d860393eb30153002d7eba6','733533d8956a65c62055ff87f8f080d457b29de9404db5d0dd2558b10cf792db','dfc15d4a3cbc9075697dd27b6c0d8953ee04019ac2972285526d5d512aa1bb4e']
+    expected = ['17feb4c184cfe1f0225a4b8960efa11c0af4c3d91132470de3715432402e7d68','694be2a33375a6e63dee64a31b3f59dad6c1595d7d860393eb30153002d7eba6','733533d8956a65c62055ff87f8f080d457b29de9404db5d0dd2558b10cf792db','d38d1de34046f4ed434f2d11f31b4d451ba00474be6d41f216032918ae75509e']
     if [sha(x) for x in authorities] != expected: raise ValueError('authority drift')
     tracked = [*authorities, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
