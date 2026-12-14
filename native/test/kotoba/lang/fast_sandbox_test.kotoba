@@ -1,0 +1,485 @@
+;; Native Amu test suite for kotoba.lang.fast-sandbox (KOTOBA-1042 / KOTOBA-1041).
+;; Covers positive and fail-closed negative cases for all 6 Fast Sandbox core
+;; domains (3-Identity Separation, Checkpoint v1, Gate G3 5-Way Admission &
+;; Revocation, Gate G2 Cooperative Safepoint Cross-ISA Pause/Resume, FS35/KRR1
+;; Effect Journal Reconciliation, Gate G4 O(1) CoW Fork & 192 Generation Ceiling).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.fast-sandbox-test
+  (:require [kotoba.lang.fast-sandbox :as fs]))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (if (= :map (document-kind m))
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+(defn- text-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+(defn- check [b :bool] :i64 (if b 0 1))
+
+;; ── Fixture Builders ─────────────────────────────────────────────────────────
+
+(defn- sample-val-cid-a [] :document
+  (fs/value-cid (document-map (kw :blob) (document-string "alpha"))))
+
+(defn- sample-val-cid-b [] :document
+  (fs/value-cid (document-map (kw :blob) (document-string "beta"))))
+
+(defn- sample-val-cid-c [] :document
+  (fs/value-cid (document-map (kw :blob) (document-string "gamma"))))
+
+(defn- sample-source-lock-cid [] :document
+  (fs/compute-cid :cid/source-lock (document-map (kw :ksl) (document-i64 2))))
+
+(defn- sample-def-cid [] :document
+  (fs/compute-cid :cid/definition-v2 (document-map (kw :def) (document-string "main"))))
+
+(defn- sample-journal-cid [] :document
+  (fs/compute-cid :cid/effect-journal (document-map (kw :seq) (document-i64 1))))
+
+(defn- sample-card-cid [] :document
+  (fs/compute-cid :cid/credential-card-ref (document-map (kw :slot) (document-string "llm-prod"))))
+
+(defn- sample-code-env [] :document
+  (document-map (kw :source-lock-cid) (sample-source-lock-cid)
+                (kw :root-definition-cid) (sample-def-cid)
+                (kw :bound-definitions) (document-map (document-string "main") (sample-def-cid))))
+
+(defn- sample-limits [] :document
+  (document-map (kw :fuel) (document-i64 50)
+                (kw :cells) (document-i64 65536)
+                (kw :bytes) (document-i64 1048576)
+                (kw :frames) (document-i64 60)
+                (kw :max-handles) (document-i64 4096)
+                (kw :host-mounts) (document-i64 0)))
+
+(defn- sample-budgets [fuel :i64] :document
+  (document-map (kw :fuel) (document-i64 fuel)
+                (kw :cells) (document-i64 65536)
+                (kw :bytes) (document-i64 1048576)
+                (kw :frames) (document-i64 60)))
+
+(defn- sample-admission-req [revoked :bool now :i64] :document
+  (document-map (kw :authority-source) (kw :host-grant-intersection)
+                (kw :delegation) (document-vector (kw :host/sandbox-exec) (kw :host/cas-read) (kw :host/ledger-append))
+                (kw :local-policy) (document-vector (kw :host/sandbox-exec) (kw :host/cas-read) (kw :host/net-off))
+                (kw :artifact-decl) (document-vector (kw :host/sandbox-exec) (kw :host/cas-read) (kw :host/extra))
+                (kw :revoked) (document-bool revoked)
+                (kw :grant-status) (if revoked (kw :revoked) (kw :active))
+                (kw :now-unix-sec) (document-i64 now)
+                (kw :expires-unix-sec) (document-i64 1800000000)
+                (kw :limits) (sample-limits)
+                (kw :credential-card) (sample-card-cid)))
+
+(defn- sample-open-leases [] :document
+  (document-vector
+   (document-map (kw :lease-kind) (kw :wire-11-llm)
+                 (kw :credential-card) (sample-card-cid)
+                 (kw :scope-digest) (document-string "sha256:clean-scope-digest")
+                 (kw :expires-unix-sec) (document-i64 1800000000))))
+
+(defn- sample-checkpoint [] :document
+  (let [slots (document-vector
+               (document-map (kw :slot) (document-i64 0) (kw :kind) (kw :i64) (kw :value) (document-i64 4))
+               (document-map (kw :slot) (document-i64 1) (kw :kind) (kw :i64) (kw :value) (document-i64 999))
+               (document-map (kw :slot) (document-i64 2) (kw :kind) (kw :i64) (kw :value) (document-i64 10))
+               (document-map (kw :slot) (document-i64 3) (kw :kind) (kw :value-cid) (kw :value) (sample-val-cid-a)))
+        proj (document-vector
+              (document-map (kw :logical-index) (document-i64 0) (kw :value-cid) (sample-val-cid-a))
+              (document-map (kw :logical-index) (document-i64 1) (kw :value-cid) (sample-val-cid-b)))
+        cont (document-map (kw :safepoint-id) (document-i64 4)
+                           (kw :slots) slots
+                           (kw :handle-projection) proj
+                           (kw :remaining-budgets) (sample-budgets 46))]
+    (document-map (kw :schema-version) (document-string (fs/checkpoint-schema-version))
+                  (kw :world-root) (sample-val-cid-a)
+                  (kw :code-env) (sample-code-env)
+                  (kw :continuation) cont
+                  (kw :journal-head) (sample-journal-cid)
+                  (kw :open-leases) (sample-open-leases)
+                  (kw :origin-isa) (kw :x86_64-linux))))
+
+;; ── 1. Strict 3-Identity Separation & Monotonic Handles ──────────────────────
+
+(defn- handle-checks [] :i64
+  (let [va (sample-val-cid-a)
+        vb (sample-val-cid-b)
+        vc (sample-val-cid-c)
+        src-cid (fs/compute-cid :cid/source-form (document-map (kw :f) (document-i64 1)))
+        t0 (fs/handle-table-new)
+        r1 (fs/handle-alloc t0 va)
+        t1 (at r1 :table)
+        r2 (fs/handle-alloc t1 vb)
+        t2 (at r2 :table)
+        rf (fs/handle-free t2 1)
+        t3 (at rf :table)
+        r3 (fs/handle-alloc t3 vc)
+        t4 (at r3 :table)
+        ;; Externalize live handles (2 and 3) -> logical indices 0 and 1, then hydrate fresh (1 and 2)
+        proj (fs/externalize-handles t4)
+        hyd (fs/hydrate-handles proj)
+        th (at hyd :table)
+        ;; Exhausted table at high-water-mark = 4096
+        t-full (document-assoc t0 (kw :high-water-mark) (document-i64 4096))
+        r-full (fs/handle-alloc t-full va)
+        ;; Conflated CID alloc
+        r-bad-cid (fs/handle-alloc t0 src-cid)]
+    (+
+      ;; CID slot checks
+      (check (= :ok (fs/check-cid-slot :cid/value va)))
+      (check (= :oac/cid-kind-conflation (fs/check-cid-slot :cid/sandbox-checkpoint va)))
+      (check (= :oac/cid-kind-conflation (fs/check-cid-slot :cid/admission src-cid)))
+      (check (= :oac/cid-kind-conflation (fs/check-cid-slot :cid/value (fs/typed-cid :cid/value "not-a-cid"))))
+      ;; Monotonic non-reuse (ABA prevention)
+      (check (bool-of (at r1 :ok)))
+      (check (= 1 (i64-of (at r1 :handle))))
+      (check (bool-of (at r2 :ok)))
+      (check (= 2 (i64-of (at r2 :handle))))
+      (check (bool-of (at rf :ok)))
+      (check (bool-of (at r3 :ok)))
+      (check (= 3 (i64-of (at r3 :handle))))
+      (check (= 3 (i64-of (at t4 :high-water-mark))))
+      ;; Live resolves vs raw/stale/out-of-range refusals
+      (check (bool-of (at (fs/handle-resolve t4 2) :ok)))
+      (check (document-equal? vb (at (fs/handle-resolve t4 2) :value-cid)))
+      (check (document-equal? vc (at (fs/handle-resolve t4 3) :value-cid)))
+      (check (= :sandbox/invalid-raw-handle (kw-of (at (fs/handle-resolve t4 0) :error))))
+      (check (= :sandbox/invalid-raw-handle (kw-of (at (fs/handle-resolve t4 -7) :error))))
+      (check (= :sandbox/stale-freed-handle (kw-of (at (fs/handle-resolve t4 1) :error))))
+      (check (= :sandbox/stale-freed-handle (kw-of (at (fs/handle-free t4 1) :error))))
+      (check (= :sandbox/unknown-handle (kw-of (at (fs/handle-resolve t4 99) :error))))
+      (check (= :sandbox/handle-out-of-range (kw-of (at (fs/handle-resolve t4 4097) :error))))
+      (check (= :sandbox/handle-limit-exceeded (kw-of (at r-full :error))))
+      (check (= :oac/cid-kind-conflation (kw-of (at r-bad-cid :error))))
+      ;; Externalize & fresh hydration
+      (check (= 2 (document-count proj)))
+      (check (bool-of (at hyd :ok)))
+      (check (= 2 (i64-of (at th :high-water-mark))))
+      (check (document-equal? vb (at (fs/handle-resolve th 1) :value-cid)))
+      (check (document-equal? vc (at (fs/handle-resolve th 2) :value-cid)))
+      (check (= :sandbox/unknown-handle (kw-of (at (fs/handle-resolve th 3) :error)))))))
+
+;; ── 2. Checkpoint v1 Validation, Secrets/Handles, Budget & Canonical CID ────
+
+(defn- checkpoint-checks [] :i64
+  (let [cp (sample-checkpoint)
+        ;; Same checkpoint with reversed top-level key insertion order
+        cp-reordered (document-map (kw :origin-isa) (kw :x86_64-linux)
+                                   (kw :open-leases) (sample-open-leases)
+                                   (kw :journal-head) (sample-journal-cid)
+                                   (kw :continuation) (at cp :continuation)
+                                   (kw :code-env) (sample-code-env)
+                                   (kw :world-root) (sample-val-cid-a)
+                                   (kw :schema-version) (document-string (fs/checkpoint-schema-version)))
+        cid-a (fs/checkpoint-cid-result cp)
+        cid-b (fs/checkpoint-cid-result cp-reordered)
+        ;; Negative: raw handle key in continuation & raw handle slot kind
+        bad-handle-key (document-assoc cp (kw :continuation)
+                                       (document-assoc (at cp :continuation) (kw :raw-handle) (document-i64 5)))
+        bad-handle-slot (document-assoc cp (kw :continuation)
+                                        (document-assoc (at cp :continuation) (kw :slots)
+                                                        (document-vector
+                                                         (document-map (kw :slot) (document-i64 0)
+                                                                       (kw :kind) (kw :handle)
+                                                                       (kw :value) (document-i64 3)))))
+        ;; Negative: secrets in open-leases (all 4 markers)
+        lease-with-sk (document-vector (document-assoc (option-value-of [:option :document] (document-vector-at (sample-open-leases) 0) (document-null))
+                                                       (kw :scope-digest) (document-string "leak sk-proj-abc123")))
+        lease-with-ghp (document-vector (document-assoc (option-value-of [:option :document] (document-vector-at (sample-open-leases) 0) (document-null))
+                                                        (kw :scope-digest) (document-string "ghp_0123456789abcdef")))
+        lease-with-bearer (document-vector (document-assoc (option-value-of [:option :document] (document-vector-at (sample-open-leases) 0) (document-null))
+                                                           (kw :scope-digest) (document-string "Bearer super-secret-jwt")))
+        lease-with-pem (document-vector (document-assoc (option-value-of [:option :document] (document-vector-at (sample-open-leases) 0) (document-null))
+                                                        (kw :scope-digest) (document-string "-----BEGIN PRIVATE KEY-----")))
+        ;; Negative: CID-kind conflation
+        bad-world-cid (document-assoc cp (kw :world-root) (sample-journal-cid))
+        bad-journal-cid (document-assoc cp (kw :journal-head) (sample-val-cid-a))
+        bad-parent-cid (document-assoc cp (kw :parent-checkpoint-cid) (sample-val-cid-a))
+        bad-bound-def-cid (document-assoc cp (kw :code-env)
+                                          (document-assoc (sample-code-env) (kw :bound-definitions)
+                                                          (document-map (document-string "main") (sample-val-cid-a))))
+        ;; Negative: unknown field & unknown schema version
+        bad-unknown-field (document-assoc cp (kw :ambient-host-ptr) (document-i64 1))
+        bad-schema (document-assoc cp (kw :schema-version) (document-string "kotoba.fast-sandbox.checkpoint/v99"))
+        ;; Budget checks
+        ok-bud (sample-budgets 46)
+        smaller-bud (sample-budgets 20)
+        inflated-fuel (sample-budgets 47)
+        inflated-bytes (document-assoc ok-bud (kw :bytes) (document-i64 2097152))]
+    (+
+      (check (= :ok (fs/validate-checkpoint cp)))
+      (check (bool-of (at cid-a :ok)))
+      (check (= :ok (fs/check-cid-slot :cid/sandbox-checkpoint (at cid-a :checkpoint-cid))))
+      (check (= 64 (string-byte-length (text-of (at cid-a :sha256)))))
+      ;; Deterministic canonical digest invariant under map key order
+      (check (document-equal? (at cid-a :checkpoint-cid) (at cid-b :checkpoint-cid)))
+      ;; Fail-closed controls
+      (check (= :sandbox/raw-handle-forbidden (fs/validate-checkpoint bad-handle-key)))
+      (check (= :sandbox/raw-handle-forbidden (fs/validate-checkpoint bad-handle-slot)))
+      (check (= :sandbox/secret-in-checkpoint-forbidden (fs/validate-checkpoint (document-assoc cp (kw :open-leases) lease-with-sk))))
+      (check (= :sandbox/secret-in-checkpoint-forbidden (fs/validate-checkpoint (document-assoc cp (kw :open-leases) lease-with-ghp))))
+      (check (= :sandbox/secret-in-checkpoint-forbidden (fs/validate-checkpoint (document-assoc cp (kw :open-leases) lease-with-bearer))))
+      (check (= :sandbox/secret-in-checkpoint-forbidden (fs/validate-checkpoint (document-assoc cp (kw :open-leases) lease-with-pem))))
+      (check (= :oac/cid-kind-conflation (fs/validate-checkpoint bad-world-cid)))
+      (check (= :oac/cid-kind-conflation (fs/validate-checkpoint bad-journal-cid)))
+      (check (= :oac/cid-kind-conflation (fs/validate-checkpoint bad-parent-cid)))
+      (check (= :oac/cid-kind-conflation (fs/validate-checkpoint bad-bound-def-cid)))
+      (check (= :sandbox/unknown-checkpoint-field (fs/validate-checkpoint bad-unknown-field)))
+      (check (= :sandbox/unknown-checkpoint-field (fs/validate-checkpoint bad-schema)))
+      (check (not (bool-of (at (fs/checkpoint-cid-result bad-handle-key) :ok))))
+      ;; Budget non-inflation
+      (check (= :ok (fs/check-budget-non-inflation cp ok-bud)))
+      (check (= :ok (fs/check-budget-non-inflation cp smaller-bud)))
+      (check (= :sandbox/budget-inflation-forbidden (fs/check-budget-non-inflation cp inflated-fuel)))
+      (check (= :sandbox/budget-inflation-forbidden (fs/check-budget-non-inflation cp inflated-bytes))))))
+
+;; ── 3. 5-Way AdmissionCID Host Grant Intersection & Revocation (Gate G3) ─────
+
+(defn- grant-checks [] :i64
+  (let [req-ok (sample-admission-req false 1797254400)
+        adm (fs/admit-grant req-ok)
+        grant (at adm :grant)
+        caps (at grant :capabilities)
+        req-cid-auth (document-assoc req-ok (kw :authority-source) (kw :cid-possession))
+        adm-cid-auth (fs/admit-grant req-cid-auth)
+        req-empty (document-assoc req-ok (kw :local-policy) (document-vector (kw :host/other-only)))
+        adm-empty (fs/admit-grant req-empty)
+        req-expired (sample-admission-req false 1800000001)
+        adm-expired (fs/admit-grant req-expired)
+        req-mounts (document-assoc req-ok (kw :limits) (document-assoc (sample-limits) (kw :host-mounts) (document-i64 1)))
+        adm-mounts (fs/admit-grant req-mounts)
+        rev (fs/revoke-grant grant "owner revoked during pause")
+        rev-grant (at rev :grant)
+        ;; Attempt resume & fork after grant revocation
+        cp (sample-checkpoint)
+        req-revoked (sample-admission-req true 1797254400)
+        res-revoked (fs/resume-session cp :aarch64-darwin req-revoked (sample-budgets 46))
+        parent-sess (document-map (kw :session-id) (document-string "sess-root")
+                                  (kw :turn-namespace-id) (document-string "00112233445566778899aabbccddeeff"))
+        fork-revoked (fs/fork-session parent-sess cp "sess-child-1" :aarch64-darwin req-revoked 1)]
+    (+
+      ;; Valid 5-way intersection produces sorted [:host/cas-read :host/sandbox-exec]
+      (check (bool-of (at adm :ok)))
+      (check (= 2 (document-count caps)))
+      (check (= :ok (fs/check-cid-slot :cid/admission (at adm :admission-cid))))
+      (check (= :allowed (kw-of (at (at adm :receipt) :verdict))))
+      (check (= :ok (fs/check-cid-slot :cid/execution-receipt (at (at adm :receipt) :receipt-cid))))
+      ;; Refusals
+      (check (not (bool-of (at adm-cid-auth :ok))))
+      (check (= :oac/authority-mint-from-cid (kw-of (at adm-cid-auth :error))))
+      (check (= :sandbox/empty-grant-intersection (kw-of (at adm-empty :error))))
+      (check (= :sandbox/grant-expired (kw-of (at adm-expired :error))))
+      (check (= :sandbox/host-mounts-forbidden (kw-of (at adm-mounts :error))))
+      ;; Revocation
+      (check (bool-of (at rev :ok)))
+      (check (= :revoked (kw-of (at rev-grant :grant-status))))
+      (check (bool-of (at rev-grant :revoked)))
+      (check (= :revoked (kw-of (at (at rev :receipt) :verdict))))
+      ;; Resume & Fork fail closed on revoked grant with structured EffectReceipt
+      (check (not (bool-of (at res-revoked :ok))))
+      (check (= :sandbox/grant-revoked (kw-of (at res-revoked :error))))
+      (check (= :revoked (kw-of (at (at res-revoked :receipt) :verdict))))
+      (check (= :ok (fs/check-cid-slot :cid/execution-receipt (at (at res-revoked :receipt) :receipt-cid))))
+      (check (not (bool-of (at fork-revoked :ok))))
+      (check (= :sandbox/grant-revoked (kw-of (at fork-revoked :error))))
+      (check (= :revoked (kw-of (at (at fork-revoked :receipt) :verdict))))
+      (check (= :ok (fs/check-cid-slot :cid/execution-receipt (at (at fork-revoked :receipt) :receipt-cid)))))))
+
+;; ── 4. Cooperative Safepoint Continuation & Cross-ISA Resume (Gate G2) ───────
+
+(defn- safepoint-checks [] :i64
+  (let [adm (fs/admit-grant (sample-admission-req false 1797254400))
+        adm-cid (at adm :admission-cid)
+        ;; Build a live handle table with 2 live handles (after freeing handle 1 -> handles 2 & 3)
+        t0 (fs/handle-table-new)
+        t1 (at (fs/handle-alloc t0 (sample-val-cid-c)) :table)
+        t2 (at (fs/handle-alloc t1 (sample-val-cid-a)) :table)
+        t3 (at (fs/handle-free t2 1) :table)
+        t4 (at (fs/handle-alloc t3 (sample-val-cid-b)) :table)
+        ;; Direct uninterrupted reference run: 10 steps, initial fuel 50 -> remaining 40
+        direct (fs/step-compute 0 1 10 50 -1)
+        direct-cid (at direct :final-value-cid)
+        ;; Direction 1: Pause on :x86_64-linux at safepoint 4, Resume on :aarch64-darwin
+        cfg-x86 (document-map (kw :step) (document-i64 0)
+                              (kw :acc) (document-i64 1)
+                              (kw :target-steps) (document-i64 10)
+                              (kw :pause-at-step) (document-i64 4)
+                              (kw :budgets) (sample-budgets 50)
+                              (kw :handle-table) t4
+                              (kw :code-env) (sample-code-env)
+                              (kw :journal-head) (sample-journal-cid)
+                              (kw :open-leases) (sample-open-leases)
+                              (kw :origin-isa) (kw :x86_64-linux)
+                              (kw :admission-cid) adm-cid)
+        paused-x86 (fs/pause-at-safepoint cfg-x86)
+        cp-x86 (at paused-x86 :checkpoint)
+        resumed-arm (fs/resume-session cp-x86 :aarch64-darwin
+                                       (sample-admission-req false 1797254400)
+                                       (sample-budgets 46))
+        ;; Direction 2: Pause on :aarch64-darwin at safepoint 6, Resume on :x86_64-linux
+        cfg-arm (document-assoc (document-assoc cfg-x86 (kw :origin-isa) (kw :aarch64-darwin))
+                                (kw :pause-at-step) (document-i64 6))
+        paused-arm (fs/pause-at-safepoint cfg-arm)
+        cp-arm (at paused-arm :checkpoint)
+        resumed-x86 (fs/resume-session cp-arm :x86_64-linux
+                                       (sample-admission-req false 1797254400)
+                                       (sample-budgets 44))
+        ;; Out-of-fuel trap control
+        oof (fs/step-compute 0 1 10 3 -1)
+        ;; Budget inflation attempt on Resume
+        inflated-resume (fs/resume-session cp-x86 :aarch64-darwin
+                                           (sample-admission-req false 1797254400)
+                                           (sample-budgets 50))]
+    (+
+      (check (bool-of (at direct :ok)))
+      (check (= :completed (kw-of (at direct :status))))
+      (check (= 40 (i64-of (at direct :remaining-fuel))))
+      ;; Pause x86 -> Resume arm64
+      (check (bool-of (at paused-x86 :ok)))
+      (check (= :paused (kw-of (at paused-x86 :status))))
+      (check (= :ok (fs/validate-checkpoint cp-x86)))
+      (check (bool-of (at resumed-arm :ok)))
+      (check (= :completed (kw-of (at resumed-arm :status))))
+      (check (= :x86_64-linux (kw-of (at resumed-arm :origin-isa))))
+      (check (= :aarch64-darwin (kw-of (at resumed-arm :target-isa))))
+      (check (document-equal? direct-cid (at resumed-arm :final-value-cid)))
+      (check (= 40 (i64-of (at resumed-arm :remaining-fuel))))
+      ;; Fresh hydrated handle table (handles 1 and 2 instead of old 2 and 3)
+      (check (= 2 (i64-of (at (at resumed-arm :handle-table) :high-water-mark))))
+      (check (document-equal? (sample-val-cid-a) (at (fs/handle-resolve (at resumed-arm :handle-table) 1) :value-cid)))
+      (check (document-equal? (sample-val-cid-b) (at (fs/handle-resolve (at resumed-arm :handle-table) 2) :value-cid)))
+      ;; Reverse direction: Pause arm64 -> Resume x86
+      (check (bool-of (at paused-arm :ok)))
+      (check (bool-of (at resumed-x86 :ok)))
+      (check (document-equal? direct-cid (at resumed-x86 :final-value-cid)))
+      (check (= 40 (i64-of (at resumed-x86 :remaining-fuel))))
+      ;; Out-of-fuel & budget inflation refusals
+      (check (not (bool-of (at oof :ok))))
+      (check (= :sandbox/out-of-fuel (kw-of (at oof :error))))
+      (check (not (bool-of (at inflated-resume :ok))))
+      (check (= :sandbox/budget-inflation-forbidden (kw-of (at inflated-resume :error)))))))
+
+;; ── 5. FS35 / KRR1 / KLR1 Effect Journal Reconciliation ──────────────────────
+
+(defn- journal-checks [] :i64
+  (let [ns-id "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        cached-val (sample-val-cid-a)
+        journal (document-vector
+                 (document-map (kw :turn-namespace-id) (document-string ns-id)
+                               (kw :turn-id) (document-string "turn-001")
+                               (kw :wire-protocol-tag) (kw :wire-11-llm)
+                               (kw :commit-state) (kw :committed)
+                               (kw :result-value-cid) cached-val)
+                 (document-map (kw :turn-namespace-id) (document-string ns-id)
+                               (kw :turn-id) (document-string "turn-002")
+                               (kw :wire-protocol-tag) (kw :wire-11-llm)
+                               (kw :commit-state) (kw :unknown))
+                 (document-map (kw :turn-namespace-id) (document-string ns-id)
+                               (kw :turn-id) (document-string "turn-003")
+                               (kw :wire-protocol-tag) (kw :wire-35-fs)
+                               (kw :commit-state) (kw :refused)))
+        r-committed (fs/reconcile-journal-turn journal ns-id "turn-001")
+        r-unknown (fs/reconcile-journal-turn journal ns-id "turn-002")
+        r-refused (fs/reconcile-journal-turn journal ns-id "turn-003")
+        r-fresh (fs/reconcile-journal-turn journal ns-id "turn-004")]
+    (+
+      ;; Committed KLR1 turn replays cached result with 0 external provider calls
+      (check (bool-of (at r-committed :ok)))
+      (check (= :replay-cached (kw-of (at r-committed :action))))
+      (check (= 0 (i64-of (at r-committed :external-provider-calls))))
+      (check (document-equal? cached-val (at r-committed :result-value-cid)))
+      ;; Unknown uncommitted turn fails closed with 0 auto-replay / 0 provider calls
+      (check (not (bool-of (at r-unknown :ok))))
+      (check (= :halt-fail-closed (kw-of (at r-unknown :action))))
+      (check (= :sandbox/unknown-turn-no-auto-replay (kw-of (at r-unknown :error))))
+      (check (= 0 (i64-of (at r-unknown :external-provider-calls))))
+      (check (not (bool-of (at r-unknown :auto-replayed))))
+      ;; Refused turn does not call provider
+      (check (not (bool-of (at r-refused :ok))))
+      (check (= :replay-refused (kw-of (at r-refused :action))))
+      (check (= 0 (i64-of (at r-refused :external-provider-calls))))
+      ;; Absent turn executes fresh
+      (check (bool-of (at r-fresh :ok)))
+      (check (= :execute-fresh (kw-of (at r-fresh :action))))
+      (check (= 1 (i64-of (at r-fresh :external-provider-calls)))))))
+
+;; ── 6. O(1) CoW ForkSession & 192-Record Generation Ceiling (Gate G4) ────────
+
+(defn- fork-checks [] :i64
+  (let [cp (sample-checkpoint)
+        parent-ns "11112222333344445555666677778888"
+        parent-sess (document-map (kw :session-id) (document-string "sess-parent")
+                                  (kw :turn-namespace-id) (document-string parent-ns))
+        req-full (sample-admission-req false 1797254400)
+        ;; Narrower read-only grant for child-b (explicit grant, never implicit inheritance)
+        req-narrow (document-assoc req-full (kw :delegation) (document-vector (kw :host/cas-read)))
+        fa (fs/fork-session parent-sess cp "child-a" :aarch64-darwin req-full 10)
+        fb (fs/fork-session parent-sess cp "child-b" :x86_64-linux req-narrow 10)
+        fc (fs/fork-session parent-sess cp "child-c" :aarch64-darwin req-full 10)
+        sa (at fa :session)
+        sb (at fb :session)
+        sc (at fc :session)
+        ns-a (text-of (at sa :turn-namespace-id))
+        ns-b (text-of (at sb :turn-namespace-id))
+        ns-c (text-of (at sc :turn-namespace-id))
+        ;; Journal entry committed in child-a does NOT collide with child-b on same turn-id
+        shared-journal (document-vector
+                        (document-map (kw :turn-namespace-id) (document-string ns-a)
+                                      (kw :turn-id) (document-string "turn-speculative-1")
+                                      (kw :wire-protocol-tag) (kw :wire-11-llm)
+                                      (kw :commit-state) (kw :committed)
+                                      (kw :result-value-cid) (sample-val-cid-a)))
+        rec-a (fs/reconcile-journal-turn shared-journal ns-a "turn-speculative-1")
+        rec-b (fs/reconcile-journal-turn shared-journal ns-b "turn-speculative-1")
+        ;; Generation ceiling at 192
+        f-191 (fs/fork-session parent-sess cp "child-191" :aarch64-darwin req-full 191)
+        f-192 (fs/fork-session parent-sess cp "child-192" :aarch64-darwin req-full 192)
+        s-192 (at f-191 :session)
+        step-over (fs/record-generation-step s-192)]
+    (+
+      (check (bool-of (at fa :ok)))
+      (check (bool-of (at fb :ok)))
+      (check (bool-of (at fc :ok)))
+      ;; Shared immutable parent checkpoint CID (O(1) CoW)
+      (check (document-equal? (at sa :base-checkpoint-cid) (at sb :base-checkpoint-cid)))
+      (check (document-equal? (at sb :base-checkpoint-cid) (at sc :base-checkpoint-cid)))
+      (check (document-equal? (at sa :world-root) (at sb :world-root)))
+      ;; Strictly isolated 128-bit hex turn namespaces (sibling collision impossible)
+      (check (= 32 (string-byte-length ns-a)))
+      (check (not (= ns-a parent-ns)))
+      (check (not (= ns-b parent-ns)))
+      (check (not (= ns-a ns-b)))
+      (check (not (= ns-b ns-c)))
+      (check (not (= ns-a ns-c)))
+      ;; Journal isolation between siblings
+      (check (= :replay-cached (kw-of (at rec-a :action))))
+      (check (= 0 (i64-of (at rec-a :external-provider-calls))))
+      (check (= :execute-fresh (kw-of (at rec-b :action))))
+      ;; Explicit distinct grants (narrowed child-b has distinct AdmissionCID)
+      (check (not (document-equal? (at sa :admission-cid) (at sb :admission-cid))))
+      ;; Fresh isolated handle tables hydrated per child
+      (check (= 2 (i64-of (at (at sa :handle-table) :high-water-mark))))
+      (check (= 2 (i64-of (at (at sb :handle-table) :high-water-mark))))
+      ;; 192-record generation ceiling enforcement
+      (check (bool-of (at f-191 :ok)))
+      (check (= 192 (i64-of (at s-192 :generation-record-count))))
+      (check (not (bool-of (at f-192 :ok))))
+      (check (= :sandbox/generation-ceiling-reached (kw-of (at f-192 :error))))
+      (check (bool-of (at f-192 :retire-generation)))
+      (check (not (bool-of (at step-over :ok))))
+      (check (= :sandbox/generation-ceiling-reached (kw-of (at step-over :error))))
+      (check (bool-of (at step-over :retire-generation)))
+      (check (= :retired (kw-of (at (at step-over :session) :state)))))))
+
+(defn main [] :i64
+  (+ (handle-checks)
+     (checkpoint-checks)
+     (grant-checks)
+     (safepoint-checks)
+     (journal-checks)
+     (fork-checks)))

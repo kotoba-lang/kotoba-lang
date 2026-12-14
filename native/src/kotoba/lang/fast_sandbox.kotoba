@@ -1,0 +1,1009 @@
+;; Kotoba / Amu Fast Sandbox Native Core (KOTOBA-1042 / KOTOBA-1041).
+;;
+;; Checked and executed by the pinned Amu selfhost compiler (native-typed CI).
+;; Pure values only: no host I/O, no ambient authority, no payload-v2 changes.
+;;
+;; Implements:
+;;   1. Strict 3-Identity Separation (ValueCID vs monotonic non-reused Handle
+;;      <= 4096 vs ephemeral Grant / AdmissionCID; Data != Authority).
+;;   2. :kotoba.fast-sandbox.checkpoint/v1 validator, secret/handle fail-closed
+;;      scanners, budget non-inflation guard, and canonical DAG-CBOR digest/CID
+;;      via multiformats.sha256 + multiformats.cid.
+;;   3. 5-Way AdmissionCID host grant intersection & revocation gate (Gate G3).
+;;   4. Cooperative fuel-piggybacked safepoint continuation step machine with
+;;      cross-ISA deterministic Pause/Resume (Gate G2).
+;;   5. FS35 / KRR1 / KLR1 effect journal reconciliation (zero duplicate external
+;;      provider calls on :committed, fail-closed on :unknown).
+;;   6. O(1) CoW ForkSession with isolated child turn namespaces and 192-record
+;;      generation ceiling enforcement (Gate G4).
+(ns kotoba.lang.fast-sandbox
+  (:export [max-live-handles max-generation-records checkpoint-schema-version
+            typed-cid check-cid-slot canonical-cbor-bytes compute-cid value-cid
+            handle-table-new handle-alloc handle-free handle-resolve
+            externalize-handles hydrate-handles
+            validate-checkpoint check-budget-non-inflation checkpoint-cid-result
+            admit-grant revoke-grant
+            step-compute pause-at-safepoint resume-session
+            reconcile-journal-turn
+            fork-session record-generation-step])
+  (:require [multiformats.cid :as cid]
+            [multiformats.sha256 :as sha]))
+
+;; ── Constants & Document Accessors ───────────────────────────────────────────
+
+(defn max-live-handles [] :i64 4096)
+(defn max-generation-records [] :i64 192)
+(defn checkpoint-schema-version [] :string "kotoba.fast-sandbox.checkpoint/v1")
+
+(defn- kw [k :keyword] :document (document-keyword k))
+
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- has-doc-key? [m :document k :document] :bool
+  (if (kind? m :map) (document-contains m k) false))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- entry-key [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 0) (document-null)))
+
+(defn- entry-val [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 1) (document-null)))
+
+(defn- text-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+;; ── Canonical Tagged-CBOR Encoding & Content-Addressed CIDv1 ─────────────────
+
+(defn- utf8-width [c :i64] :i64
+  (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+
+(defn- utf16 [s :string] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (if (>= i (string-byte-length s))
+      out
+      (let [c (string-code-point-at s i)]
+        (recur (+ i (utf8-width c))
+               (if (< c 65536)
+                 (vector-conj out c)
+                 (vector-conj (vector-conj out (+ 55296 (quot (- c 65536) 1024)))
+                              (+ 56320 (bit-and (- c 65536) 1023)))))))))
+
+(defn- compare-text [a :string b :string] :i64
+  (let [x (utf16 a) y (utf16 b) nx (vector-count x) ny (vector-count y)]
+    (loop [i 0]
+      (cond (= i nx) (if (= i ny) 0 -1)
+            (= i ny) 1
+            (< (vector-at x i) (vector-at y i)) -1
+            (> (vector-at x i) (vector-at y i)) 1
+            :else (recur (+ i 1))))))
+
+(defn- tag-of [d :document] :string
+  (cond (kind? d :null) "nil"
+        (kind? d :bool) "bool"
+        (kind? d :i64) "int"
+        (kind? d :string) "str"
+        (kind? d :keyword) "kw"
+        (kind? d :vector) "vec"
+        (kind? d :map) "map"
+        :else ""))
+
+(defn- kw-text [d :document] :string
+  (let [t (document-edn-print d)]
+    (string-substring t 1 (string-byte-length t))))
+
+(defn- payload-text [d :document] :string
+  (cond (kind? d :i64) (string-from-i64 (i64-of d))
+        (kind? d :keyword) (kw-text d)
+        :else (text-of d)))
+
+(defn- insert-at [p :vector-i64 idx :i64 x :i64] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (cond (= i (vector-count p)) (if (= idx i) (vector-conj out x) out)
+          (= i idx) (recur (+ i 1) (vector-conj (vector-conj out x) (vector-at p i)))
+          :else (recur (+ i 1) (vector-conj out (vector-at p i))))))
+
+(defn- key-at [m :document i :i64] :document (entry-key (entry-at m i)))
+
+(defn- key-slot-for [m :document p :vector-i64 x :i64] :i64
+  (loop [i 0]
+    (if (= i (vector-count p))
+      i
+      (if (< (compare-doc (key-at m x) (key-at m (vector-at p i))) 0)
+        i
+        (recur (+ i 1))))))
+
+(defn- sorted-keys [m :document] :vector-i64
+  (loop [i 0 p (vector-i64)]
+    (if (= i (document-count m)) p (recur (+ i 1) (insert-at p (key-slot-for m p i) i)))))
+
+(defn- compare-vec [a :document b :document] :i64
+  (let [na (document-count a) nb (document-count b)]
+    (loop [i 0]
+      (cond (= i na) (if (= i nb) 0 -1)
+            (= i nb) 1
+            :else (let [c (compare-doc (nth-doc a i) (nth-doc b i))]
+                    (if (= c 0) (recur (+ i 1)) c))))))
+
+(defn- compare-map [a :document b :document] :i64
+  (let [pa (sorted-keys a) pb (sorted-keys b)
+        na (vector-count pa) nb (vector-count pb)]
+    (loop [i 0]
+      (cond (= i na) (if (= i nb) 0 -1)
+            (= i nb) 1
+            :else (let [ea (entry-at a (vector-at pa i))
+                        eb (entry-at b (vector-at pb i))
+                        ck (compare-doc (entry-key ea) (entry-key eb))
+                        c (if (= ck 0) (compare-doc (entry-val ea) (entry-val eb)) ck)]
+                    (if (= c 0) (recur (+ i 1)) c))))))
+
+(defn- compare-doc [a :document b :document] :i64
+  (let [t (compare-text (tag-of a) (tag-of b))]
+    (cond (not (= t 0)) t
+          (kind? a :null) 0
+          (kind? a :bool) (- (if (bool-of a) 1 0) (if (bool-of b) 1 0))
+          (kind? a :map) (compare-map a b)
+          (kind? a :vector) (compare-vec a b)
+          :else (compare-text (payload-text a) (payload-text b)))))
+
+(defn- be-bytes [out :vector-i64 n :i64 width :i64] :vector-i64
+  (loop [i (- width 1) acc out]
+    (if (< i 0) acc (recur (- i 1) (vector-conj acc (bit-and (u64-shift-right n (* i 8)) 255))))))
+
+(defn- cbor-head [out :vector-i64 major :i64 n :i64] :vector-i64
+  (let [m (* major 32)]
+    (cond (< n 24) (vector-conj out (+ m n))
+          (< n 256) (be-bytes (vector-conj out (+ m 24)) n 1)
+          (< n 65536) (be-bytes (vector-conj out (+ m 25)) n 2)
+          (< n 4294967296) (be-bytes (vector-conj out (+ m 26)) n 4)
+          :else (be-bytes (vector-conj out (+ m 27)) n 8))))
+
+(defn- cont-byte [c :i64 shift :i64] :i64 (+ 128 (bit-and (u64-shift-right c shift) 63)))
+
+(defn- utf8-into [out :vector-i64 c :i64] :vector-i64
+  (cond (< c 128) (vector-conj out c)
+        (< c 2048) (vector-conj (vector-conj out (+ 192 (u64-shift-right c 6))) (cont-byte c 0))
+        (< c 65536) (vector-conj (vector-conj (vector-conj out (+ 224 (u64-shift-right c 12)))
+                                              (cont-byte c 6))
+                                 (cont-byte c 0))
+        :else (vector-conj (vector-conj (vector-conj (vector-conj out (+ 240 (u64-shift-right c 18)))
+                                                     (cont-byte c 12))
+                                        (cont-byte c 6))
+                           (cont-byte c 0))))
+
+(defn- string-utf8-bytes [s :string] :vector-i64
+  (let [n (string-byte-length s)]
+    (loop [i 0 acc (vector-i64)]
+      (if (>= i n)
+        acc
+        (let [c (string-code-point-at s i)]
+          (recur (+ i (utf8-width c)) (utf8-into acc c)))))))
+
+(defn- text-into [out :vector-i64 s :string] :vector-i64
+  (let [n (string-byte-length s)]
+    (loop [i 0 acc (cbor-head out 3 n)]
+      (if (>= i n)
+        acc
+        (let [c (string-code-point-at s i)]
+          (recur (+ i (utf8-width c)) (utf8-into acc c)))))))
+
+(defn- vec-into [out :vector-i64 v :document] :vector-i64
+  (let [n (document-count v)]
+    (loop [i 0 acc (cbor-head out 4 n)]
+      (if (= i n) acc (recur (+ i 1) (encode-into acc (nth-doc v i)))))))
+
+(defn- map-into [out :vector-i64 m :document] :vector-i64
+  (let [p (sorted-keys m) n (vector-count p)]
+    (loop [i 0 acc (cbor-head out 4 n)]
+      (if (= i n)
+        acc
+        (let [e (entry-at m (vector-at p i))]
+          (recur (+ i 1)
+                 (encode-into (encode-into (cbor-head acc 4 2) (entry-key e))
+                              (entry-val e))))))))
+
+(defn- encode-into [out :vector-i64 d :document] :vector-i64
+  (if (kind? d :null)
+    (text-into (cbor-head out 4 1) "nil")
+    (let [o (text-into (cbor-head out 4 2) (tag-of d))]
+      (cond (kind? d :bool) (vector-conj o (if (bool-of d) 245 244))
+            (kind? d :map) (map-into o d)
+            (kind? d :vector) (vec-into o d)
+            :else (text-into o (payload-text d))))))
+
+(defn canonical-cbor-bytes [d :document] :vector-i64
+  (encode-into (vector-i64) d))
+
+(defn typed-cid [kind :keyword cid-str :string] :document
+  (document-map (kw :cid-kind) (kw kind) (kw :cid) (document-string cid-str)))
+
+(defn compute-cid [kind :keyword d :document] :document
+  (typed-cid kind (cid/cidv1 113 (sha/digest-hex (canonical-cbor-bytes d)))))
+
+(defn value-cid [d :document] :document
+  (compute-cid :cid/value d))
+
+;; ── 1. Strict 3-Identity Separation: Typed CIDs & Monotonic Handles ──────────
+
+(defn check-cid-slot [expected-kind :keyword cid-doc :document] :keyword
+  (if (or (not (kind? cid-doc :map)) (not (= 2 (document-count cid-doc))))
+    :oac/cid-kind-conflation
+    (let [k (at cid-doc :cid-kind)
+          v (at cid-doc :cid)]
+      (if (not (document-equal? k (kw expected-kind)))
+        :oac/cid-kind-conflation
+        (if (and (kind? v :string) (cid/cid-valid? (text-of v)))
+          :ok
+          :oac/cid-kind-conflation)))))
+
+(defn handle-table-new [] :document
+  (document-map (kw :high-water-mark) (document-i64 0)
+                (kw :live) (document-map)
+                (kw :freed) (document-map)))
+
+(defn handle-alloc [table :document val-cid :document] :document
+  (if (not (= :ok (check-cid-slot :cid/value val-cid)))
+    (document-map (kw :ok) (document-bool false)
+                  (kw :error) (kw :oac/cid-kind-conflation)
+                  (kw :table) table)
+    (let [hwm (i64-of (at table :high-water-mark))
+          nxt (+ hwm 1)]
+      (if (or (<= nxt 0) (> nxt (max-live-handles)))
+        (document-map (kw :ok) (document-bool false)
+                      (kw :error) (kw :sandbox/handle-limit-exceeded)
+                      (kw :table) table)
+        (let [live (document-assoc (at table :live) (document-i64 nxt) val-cid)
+              updated (document-map (kw :high-water-mark) (document-i64 nxt)
+                                    (kw :live) live
+                                    (kw :freed) (at table :freed))]
+          (document-map (kw :ok) (document-bool true)
+                        (kw :error) (kw :ok)
+                        (kw :handle) (document-i64 nxt)
+                        (kw :table) updated))))))
+
+(defn- handle-lookup-error [table :document h :i64] :keyword
+  (let [hk (document-i64 h)
+        live (at table :live)
+        freed (at table :freed)]
+    (cond (<= h 0) :sandbox/invalid-raw-handle
+          (> h (max-live-handles)) :sandbox/handle-out-of-range
+          (has-doc-key? freed hk) :sandbox/stale-freed-handle
+          (not (has-doc-key? live hk)) :sandbox/unknown-handle
+          :else :ok)))
+
+(defn handle-free [table :document h :i64] :document
+  (let [err (handle-lookup-error table h)]
+    (if (not (= err :ok))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw err)
+                    (kw :table) table)
+      (let [hk (document-i64 h)
+            live (document-dissoc (at table :live) hk)
+            freed (document-assoc (at table :freed) hk (document-bool true))
+            updated (document-map (kw :high-water-mark) (at table :high-water-mark)
+                                  (kw :live) live
+                                  (kw :freed) freed)]
+        (document-map (kw :ok) (document-bool true)
+                      (kw :error) (kw :ok)
+                      (kw :table) updated)))))
+
+(defn handle-resolve [table :document h :i64] :document
+  (let [err (handle-lookup-error table h)]
+    (if (not (= err :ok))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw err))
+      (let [live (at table :live)
+            v (option-value-of [:option :document] (document-get live (document-i64 h)) (document-null))]
+        (document-map (kw :ok) (document-bool true)
+                      (kw :error) (kw :ok)
+                      (kw :value-cid) v)))))
+
+;; Externalize live handles to ValueCIDs in deterministic handle-id order;
+;; raw run-local handle numbers are stripped and never persisted.
+(defn externalize-handles [table :document] :document
+  (let [live (at table :live)
+        hwm (i64-of (at table :high-water-mark))]
+    (loop [h 1 idx 0 out (document-vector)]
+      (if (> h hwm)
+        out
+        (let [hk (document-i64 h)]
+          (if (has-doc-key? live hk)
+            (let [v (option-value-of [:option :document] (document-get live hk) (document-null))
+                  item (document-map (kw :logical-index) (document-i64 idx)
+                                     (kw :value-cid) v)]
+              (recur (+ h 1) (+ idx 1) (document-vector-conj out item)))
+            (recur (+ h 1) idx out)))))))
+
+;; Hydrate externalized ValueCID projections into a fresh monotonic handle table (1..n).
+(defn hydrate-handles [projection :document] :document
+  (if (not (kind? projection :vector))
+    (document-map (kw :ok) (document-bool false)
+                  (kw :error) (kw :sandbox/invalid-checkpoint)
+                  (kw :table) (handle-table-new))
+    (let [n (document-count projection)]
+      (loop [i 0 tbl (handle-table-new)]
+        (if (>= i n)
+          (document-map (kw :ok) (document-bool true)
+                        (kw :error) (kw :ok)
+                        (kw :table) tbl)
+          (let [item (nth-doc projection i)
+                vc (at item :value-cid)
+                res (handle-alloc tbl vc)]
+            (if (bool-of (at res :ok))
+              (recur (+ i 1) (at res :table))
+              res)))))))
+
+;; ── 2. :kotoba.fast-sandbox.checkpoint/v1 Validator & Canonical Digest ───────
+
+(defn- secret-marker-in-string? [s :string] :bool
+  (or (>= (string-index-of s "sk-") 0)
+      (>= (string-index-of s "ghp_") 0)
+      (>= (string-index-of s "Bearer ") 0)
+      (>= (string-index-of s "-----BEGIN") 0)))
+
+(defn- doc-contains-secret? [d :document] :bool
+  (cond (kind? d :string) (secret-marker-in-string? (text-of d))
+        (kind? d :vector)
+        (let [n (document-count d)]
+          (loop [i 0]
+            (if (>= i n)
+              false
+              (if (doc-contains-secret? (nth-doc d i)) true (recur (+ i 1))))))
+        (kind? d :map)
+        (let [n (document-count d)]
+          (loop [i 0]
+            (if (>= i n)
+              false
+              (let [e (entry-at d i)]
+                (if (or (doc-contains-secret? (entry-key e))
+                        (doc-contains-secret? (entry-val e)))
+                  true
+                  (recur (+ i 1)))))))
+        :else false))
+
+(defn- raw-handle-key? [k :keyword] :bool
+  (or (= k :raw-handle) (= k :handle) (= k :raw-ptr)
+      (= k :pointer) (= k :fd) (= k :host-object)))
+
+(defn- raw-handle-kind-val? [k :keyword] :bool
+  (or (= k :handle) (= k :raw-handle) (= k :raw-ptr) (= k :pointer)))
+
+(defn- doc-contains-raw-handle? [d :document] :bool
+  (cond (kind? d :vector)
+        (let [n (document-count d)]
+          (loop [i 0]
+            (if (>= i n)
+              false
+              (if (doc-contains-raw-handle? (nth-doc d i)) true (recur (+ i 1))))))
+        (kind? d :map)
+        (let [n (document-count d)]
+          (loop [i 0]
+            (if (>= i n)
+              false
+              (let [e (entry-at d i)
+                    ek (entry-key e)
+                    ev (entry-val e)]
+                (cond (and (kind? ek :keyword) (raw-handle-key? (kw-of ek))) true
+                      (and (kind? ek :keyword) (= :kind (kw-of ek))
+                           (kind? ev :keyword) (raw-handle-kind-val? (kw-of ev))) true
+                      (doc-contains-raw-handle? ev) true
+                      :else (recur (+ i 1)))))))
+        :else false))
+
+(defn- allowed-checkpoint-key? [k :keyword] :bool
+  (or (= k :schema-version) (= k :world-root) (= k :code-env)
+      (= k :continuation) (= k :journal-head) (= k :open-leases)
+      (= k :parent-checkpoint-cid) (= k :origin-isa)))
+
+(defn- checkpoint-has-unknown-key? [cp :document] :bool
+  (let [n (document-count cp)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [k (entry-key (entry-at cp i))]
+          (if (and (kind? k :keyword) (allowed-checkpoint-key? (kw-of k)))
+            (recur (+ i 1))
+            true))))))
+
+(defn- valid-isa? [d :document] :bool
+  (and (kind? d :keyword)
+       (let [k (kw-of d)]
+         (or (= k :aarch64-darwin) (= k :aarch64-linux)
+             (= k :x86_64-linux) (= k :x86_64-aiueos-user-v2)))))
+
+(defn- non-neg-i64? [d :document] :bool
+  (and (kind? d :i64) (>= (i64-of d) 0)))
+
+(defn- validate-bound-definitions [bd :document] :keyword
+  (cond (kind? bd :null) :ok
+        (not (kind? bd :map)) :sandbox/invalid-checkpoint
+        :else
+        (let [n (document-count bd)]
+          (loop [i 0]
+            (if (>= i n)
+              :ok
+              (let [e (entry-at bd i)
+                    ek (entry-key e)
+                    ev (entry-val e)
+                    r (check-cid-slot :cid/definition-v2 ev)]
+                (cond (not (kind? ek :string)) :sandbox/invalid-checkpoint
+                      (not (= r :ok)) r
+                      :else (recur (+ i 1)))))))))
+
+(defn- validate-code-env [env :document] :keyword
+  (if (not (kind? env :map))
+    :sandbox/invalid-checkpoint
+    (let [r1 (check-cid-slot :cid/source-lock (at env :source-lock-cid))
+          r2 (check-cid-slot :cid/definition-v2 (at env :root-definition-cid))
+          r3 (validate-bound-definitions (at env :bound-definitions))]
+      (cond (not (= r1 :ok)) r1
+            (not (= r2 :ok)) r2
+            (not (= r3 :ok)) r3
+            :else :ok))))
+
+(defn- validate-slots [slots :document] :keyword
+  (if (not (kind? slots :vector))
+    :sandbox/invalid-checkpoint
+    (let [n (document-count slots)]
+      (loop [i 0]
+        (if (>= i n)
+          :ok
+          (let [s (nth-doc slots i)
+                sk (kw-of (at s :kind))
+                sv (at s :value)]
+            (cond (not (kind? s :map)) :sandbox/invalid-checkpoint
+                  (not (non-neg-i64? (at s :slot))) :sandbox/invalid-checkpoint
+                  (= sk :i64) (if (kind? sv :i64) (recur (+ i 1)) :sandbox/invalid-checkpoint)
+                  (= sk :bool) (if (kind? sv :bool) (recur (+ i 1)) :sandbox/invalid-checkpoint)
+                  (= sk :value-cid) (let [r (check-cid-slot :cid/value sv)]
+                                      (if (= r :ok) (recur (+ i 1)) r))
+                  :else :sandbox/invalid-checkpoint)))))))
+
+(defn- validate-handle-projection [proj :document] :keyword
+  (if (not (kind? proj :vector))
+    :sandbox/invalid-checkpoint
+    (let [n (document-count proj)]
+      (loop [i 0]
+        (if (>= i n)
+          :ok
+          (let [item (nth-doc proj i)
+                r (check-cid-slot :cid/value (at item :value-cid))]
+            (cond (not (kind? item :map)) :sandbox/invalid-checkpoint
+                  (not (non-neg-i64? (at item :logical-index))) :sandbox/invalid-checkpoint
+                  (not (= r :ok)) r
+                  :else (recur (+ i 1)))))))))
+
+(defn- validate-budgets [b :document] :keyword
+  (if (and (kind? b :map)
+           (non-neg-i64? (at b :fuel))
+           (non-neg-i64? (at b :cells))
+           (non-neg-i64? (at b :bytes))
+           (non-neg-i64? (at b :frames)))
+    :ok
+    :sandbox/invalid-checkpoint))
+
+(defn- validate-continuation [cont :document] :keyword
+  (if (not (kind? cont :map))
+    :sandbox/invalid-checkpoint
+    (let [r-slots (validate-slots (at cont :slots))
+          r-proj (validate-handle-projection (at cont :handle-projection))
+          r-bud (validate-budgets (at cont :remaining-budgets))]
+      (cond (not (non-neg-i64? (at cont :safepoint-id))) :sandbox/invalid-checkpoint
+            (not (= r-slots :ok)) r-slots
+            (not (= r-proj :ok)) r-proj
+            (not (= r-bud :ok)) r-bud
+            :else :ok))))
+
+(defn- validate-open-leases [leases :document] :keyword
+  (if (not (kind? leases :vector))
+    :sandbox/invalid-checkpoint
+    (let [n (document-count leases)]
+      (loop [i 0]
+        (if (>= i n)
+          :ok
+          (let [l (nth-doc leases i)
+                r (check-cid-slot :cid/credential-card-ref (at l :credential-card))]
+            (cond (not (kind? l :map)) :sandbox/invalid-checkpoint
+                  (not (kind? (at l :lease-kind) :keyword)) :sandbox/invalid-checkpoint
+                  (not (= r :ok)) r
+                  (not (kind? (at l :scope-digest) :string)) :sandbox/invalid-checkpoint
+                  (not (non-neg-i64? (at l :expires-unix-sec))) :sandbox/invalid-checkpoint
+                  :else (recur (+ i 1)))))))))
+
+(defn validate-checkpoint [cp :document] :keyword
+  (cond (not (kind? cp :map)) :sandbox/invalid-checkpoint
+        (checkpoint-has-unknown-key? cp) :sandbox/unknown-checkpoint-field
+        (not (= (checkpoint-schema-version) (text-of (at cp :schema-version))))
+        :sandbox/unknown-checkpoint-field
+        (doc-contains-raw-handle? cp) :sandbox/raw-handle-forbidden
+        (doc-contains-secret? cp) :sandbox/secret-in-checkpoint-forbidden
+        (not (valid-isa? (at cp :origin-isa))) :sandbox/invalid-checkpoint
+        :else
+        (let [r-wr (check-cid-slot :cid/value (at cp :world-root))
+              r-ce (validate-code-env (at cp :code-env))
+              r-ct (validate-continuation (at cp :continuation))
+              r-jh (check-cid-slot :cid/effect-journal (at cp :journal-head))
+              r-ol (validate-open-leases (at cp :open-leases))
+              pcp (at cp :parent-checkpoint-cid)
+              r-pc (if (kind? pcp :null) :ok (check-cid-slot :cid/sandbox-checkpoint pcp))]
+          (cond (not (= r-wr :ok)) r-wr
+                (not (= r-ce :ok)) r-ce
+                (not (= r-ct :ok)) r-ct
+                (not (= r-jh :ok)) r-jh
+                (not (= r-ol :ok)) r-ol
+                (not (= r-pc :ok)) r-pc
+                :else :ok))))
+
+(defn check-budget-non-inflation [cp :document requested :document] :keyword
+  (let [v-err (validate-checkpoint cp)]
+    (if (not (= v-err :ok))
+      v-err
+      (if (not (= :ok (validate-budgets requested)))
+        :sandbox/budget-inflation-forbidden
+        (let [rec (at (at cp :continuation) :remaining-budgets)]
+          (if (or (> (i64-of (at requested :fuel)) (i64-of (at rec :fuel)))
+                  (> (i64-of (at requested :cells)) (i64-of (at rec :cells)))
+                  (> (i64-of (at requested :bytes)) (i64-of (at rec :bytes)))
+                  (> (i64-of (at requested :frames)) (i64-of (at rec :frames))))
+            :sandbox/budget-inflation-forbidden
+            :ok))))))
+
+(defn checkpoint-cid-result [cp :document] :document
+  (let [err (validate-checkpoint cp)]
+    (if (not (= err :ok))
+      (document-map (kw :ok) (document-bool false) (kw :error) (kw err))
+      (let [bytes (canonical-cbor-bytes cp)
+            hex (sha/digest-hex bytes)
+            cid-doc (typed-cid :cid/sandbox-checkpoint (cid/cidv1 113 hex))]
+        (document-map (kw :ok) (document-bool true)
+                      (kw :error) (kw :ok)
+                      (kw :sha256) (document-string hex)
+                      (kw :checkpoint-cid) cid-doc)))))
+
+;; ── Receipts ─────────────────────────────────────────────────────────────────
+
+(defn- make-receipt [action :keyword verdict :keyword reason :keyword
+                     fuel-consumed :i64 admission-cid :document] :document
+  (let [body (document-map (kw :action) (kw action)
+                           (kw :verdict) (kw verdict)
+                           (kw :reason) (kw reason)
+                           (kw :fuel-consumed) (document-i64 fuel-consumed)
+                           (kw :admission-cid) admission-cid)]
+    (document-assoc body (kw :receipt-cid) (compute-cid :cid/execution-receipt body))))
+
+;; ── 3. 5-Way AdmissionCID Host Grant Intersection & Revocation (Gate G3) ─────
+
+(defn- vec-contains-doc? [v :document target :document] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (document-equal? (nth-doc v i) target)
+            true
+            (recur (+ i 1))))))))
+
+(defn- intersect-three-vecs [a :document b :document c :document] :document
+  (if (or (not (kind? a :vector)) (not (kind? b :vector)) (not (kind? c :vector)))
+    (document-vector)
+    (let [n (document-count a)]
+      (loop [i 0 out (document-vector)]
+        (if (>= i n)
+          (document-vector-sort out)
+          (let [el (nth-doc a i)]
+            (if (and (kind? el :keyword)
+                     (vec-contains-doc? b el)
+                     (vec-contains-doc? c el)
+                     (not (vec-contains-doc? out el)))
+              (recur (+ i 1) (document-vector-conj out el))
+              (recur (+ i 1) out))))))))
+
+(defn- valid-admission-limits? [lim :document] :keyword
+  (if (not (kind? lim :map))
+    :sandbox/invalid-resource-limits
+    (let [fuel (i64-of (at lim :fuel))
+          cells (i64-of (at lim :cells))
+          bytes (i64-of (at lim :bytes))
+          frames (i64-of (at lim :frames))
+          mh (i64-of (at lim :max-handles))
+          mounts (i64-of (at lim :host-mounts))]
+      (cond (not (= mounts 0)) :sandbox/host-mounts-forbidden
+            (or (<= fuel 0) (<= cells 0) (<= bytes 0) (<= frames 0)
+                (<= mh 0) (> mh (max-live-handles)))
+            :sandbox/invalid-resource-limits
+            :else :ok))))
+
+(defn admit-grant [req :document] :document
+  (let [auth (kw-of (at req :authority-source))
+        revoked? (or (bool-of (at req :revoked))
+                     (= :revoked (kw-of (at req :grant-status))))
+        now (i64-of (at req :now-unix-sec))
+        exp (i64-of (at req :expires-unix-sec))
+        card (at req :credential-card)
+        card-err (if (kind? card :null) :ok (check-cid-slot :cid/credential-card-ref card))
+        lim-err (valid-admission-limits? (at req :limits))
+        caps (intersect-three-vecs (at req :delegation) (at req :local-policy) (at req :artifact-decl))]
+    (cond
+      (not (= auth :host-grant-intersection))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw :oac/authority-mint-from-cid)
+                    (kw :receipt) (make-receipt :admit-grant :denied :oac/authority-mint-from-cid 0 (document-null)))
+
+      revoked?
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw :sandbox/grant-revoked)
+                    (kw :receipt) (make-receipt :admit-grant :revoked :sandbox/grant-revoked 0 (document-null)))
+
+      (> now exp)
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw :sandbox/grant-expired)
+                    (kw :receipt) (make-receipt :admit-grant :expired :sandbox/grant-expired 0 (document-null)))
+
+      (not (= card-err :ok))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw card-err)
+                    (kw :receipt) (make-receipt :admit-grant :denied card-err 0 (document-null)))
+
+      (not (= lim-err :ok))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw lim-err)
+                    (kw :receipt) (make-receipt :admit-grant :denied lim-err 0 (document-null)))
+
+      (= 0 (document-count caps))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw :sandbox/empty-grant-intersection)
+                    (kw :receipt) (make-receipt :admit-grant :denied :sandbox/empty-grant-intersection 0 (document-null)))
+
+      :else
+      (let [payload (document-map (kw :capabilities) caps
+                                  (kw :limits) (at req :limits)
+                                  (kw :credential-card) card
+                                  (kw :expires-unix-sec) (document-i64 exp))
+            adm-cid (compute-cid :cid/admission payload)
+            grant (document-map (kw :admission-cid) adm-cid
+                                (kw :capabilities) caps
+                                (kw :limits) (at req :limits)
+                                (kw :credential-card) card
+                                (kw :grant-status) (kw :active)
+                                (kw :revoked) (document-bool false)
+                                (kw :expires-unix-sec) (document-i64 exp))
+            rcpt (make-receipt :admit-grant :allowed :ok 0 adm-cid)]
+        (document-map (kw :ok) (document-bool true)
+                      (kw :error) (kw :ok)
+                      (kw :admission-cid) adm-cid
+                      (kw :grant) grant
+                      (kw :receipt) rcpt)))))
+
+(defn revoke-grant [grant :document reason :string] :document
+  (let [adm-cid (at grant :admission-cid)
+        revoked-grant (document-assoc
+                       (document-assoc
+                        (document-assoc grant (kw :grant-status) (kw :revoked))
+                        (kw :revoked) (document-bool true))
+                       (kw :revoke-reason) (document-string reason))
+        rcpt (make-receipt :revoke-grant :revoked :sandbox/grant-revoked 0 adm-cid)]
+    (document-map (kw :ok) (document-bool true)
+                  (kw :error) (kw :ok)
+                  (kw :grant) revoked-grant
+                  (kw :receipt) rcpt)))
+
+;; ── 4. Cooperative Fuel-Piggybacked Safepoint Step Machine (Gate G2) ─────────
+
+(defn- world-state-cid [step :i64 acc :i64] :document
+  (value-cid (document-map (kw :step) (document-i64 step)
+                           (kw :acc) (document-i64 acc))))
+
+(defn- step-delta [acc :i64 step :i64] :i64
+  (bit-and (+ (* acc 31) (+ (* step 7) 13)) 2147483647))
+
+;; Run deterministic computation from (step, acc) toward target-steps,
+;; consuming 1 fuel per step and cooperatively pausing when step == pause-at-step
+;; (set pause-at-step = -1 to run without pausing).
+(defn step-compute [step :i64 acc :i64 target-steps :i64
+                    fuel :i64 pause-at-step :i64] :document
+  (loop [s step a acc f fuel consumed 0]
+    (cond
+      (= s target-steps)
+      (let [final-val (document-map (kw :step) (document-i64 s)
+                                    (kw :acc) (document-i64 a)
+                                    (kw :target-steps) (document-i64 target-steps))
+            final-cid (value-cid final-val)]
+        (document-map (kw :ok) (document-bool true)
+                      (kw :status) (kw :completed)
+                      (kw :error) (kw :ok)
+                      (kw :step) (document-i64 s)
+                      (kw :acc) (document-i64 a)
+                      (kw :remaining-fuel) (document-i64 f)
+                      (kw :fuel-consumed) (document-i64 consumed)
+                      (kw :final-value-cid) final-cid))
+
+      (<= f 0)
+      (document-map (kw :ok) (document-bool false)
+                    (kw :status) (kw :trapped)
+                    (kw :error) (kw :sandbox/out-of-fuel)
+                    (kw :step) (document-i64 s)
+                    (kw :acc) (document-i64 a)
+                    (kw :remaining-fuel) (document-i64 0)
+                    (kw :fuel-consumed) (document-i64 consumed))
+
+      :else
+      (let [s1 (+ s 1)
+            a1 (step-delta a s1)
+            f1 (- f 1)
+            c1 (+ consumed 1)]
+        (if (and (>= pause-at-step 0) (= s1 pause-at-step) (< s1 target-steps))
+          (document-map (kw :ok) (document-bool true)
+                        (kw :status) (kw :paused)
+                        (kw :error) (kw :ok)
+                        (kw :safepoint-id) (document-i64 s1)
+                        (kw :step) (document-i64 s1)
+                        (kw :acc) (document-i64 a1)
+                        (kw :target-steps) (document-i64 target-steps)
+                        (kw :remaining-fuel) (document-i64 f1)
+                        (kw :fuel-consumed) (document-i64 c1)
+                        (kw :world-root) (world-state-cid s1 a1))
+          (recur s1 a1 f1 c1))))))
+
+;; Run until cooperative safepoint and emit a validated :kotoba.fast-sandbox.checkpoint/v1.
+(defn pause-at-safepoint [cfg :document] :document
+  (let [step (i64-of (at cfg :step))
+        acc (i64-of (at cfg :acc))
+        target (i64-of (at cfg :target-steps))
+        budgets (at cfg :budgets)
+        fuel (i64-of (at budgets :fuel))
+        pause-at (i64-of (at cfg :pause-at-step))
+        run (step-compute step acc target fuel pause-at)]
+    (if (not (= :paused (kw-of (at run :status))))
+      run
+      (let [s1 (i64-of (at run :step))
+            a1 (i64-of (at run :acc))
+            f1 (i64-of (at run :remaining-fuel))
+            wr (at run :world-root)
+            proj (externalize-handles (at cfg :handle-table))
+            rem-b (document-assoc budgets (kw :fuel) (document-i64 f1))
+            slots (document-vector
+                   (document-map (kw :slot) (document-i64 0) (kw :kind) (kw :i64) (kw :value) (document-i64 s1))
+                   (document-map (kw :slot) (document-i64 1) (kw :kind) (kw :i64) (kw :value) (document-i64 a1))
+                   (document-map (kw :slot) (document-i64 2) (kw :kind) (kw :i64) (kw :value) (document-i64 target))
+                   (document-map (kw :slot) (document-i64 3) (kw :kind) (kw :value-cid) (kw :value) wr))
+            cont (document-map (kw :safepoint-id) (document-i64 s1)
+                               (kw :slots) slots
+                               (kw :handle-projection) proj
+                               (kw :remaining-budgets) rem-b)
+            cp (document-map (kw :schema-version) (document-string (checkpoint-schema-version))
+                             (kw :world-root) wr
+                             (kw :code-env) (at cfg :code-env)
+                             (kw :continuation) cont
+                             (kw :journal-head) (at cfg :journal-head)
+                             (kw :open-leases) (at cfg :open-leases)
+                             (kw :origin-isa) (at cfg :origin-isa))
+            cid-res (checkpoint-cid-result cp)]
+        (if (not (bool-of (at cid-res :ok)))
+          cid-res
+          (let [rcpt (make-receipt :pause-session :allowed :ok
+                                   (i64-of (at run :fuel-consumed)) (at cfg :admission-cid))]
+            (document-map (kw :ok) (document-bool true)
+                          (kw :status) (kw :paused)
+                          (kw :error) (kw :ok)
+                          (kw :checkpoint) cp
+                          (kw :checkpoint-cid) (at cid-res :checkpoint-cid)
+                          (kw :receipt) rcpt)))))))
+
+(defn- slot-i64 [slots :document idx :i64] :i64
+  (i64-of (at (nth-doc slots idx) :value)))
+
+;; Resume from a SandboxCheckpoint on target-isa (may differ from origin-isa):
+;;   1. Validate checkpoint fail-closed.
+;;   2. Recompute 5-way AdmissionCID fail-closed (revoked/expired -> denied + receipt).
+;;   3. Check budget non-inflation fail-closed.
+;;   4. Hydrate ValueCIDs into fresh monotonic handle table.
+;;   5. Continue computation to completion.
+(defn resume-session [cp :document target-isa :keyword
+                      admission-req :document requested-budgets :document] :document
+  (let [cp-err (validate-checkpoint cp)]
+    (if (not (= cp-err :ok))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw cp-err)
+                    (kw :receipt) (make-receipt :resume-session :denied cp-err 0 (document-null)))
+      (if (not (valid-isa? (kw target-isa)))
+        (document-map (kw :ok) (document-bool false)
+                      (kw :error) (kw :sandbox/invalid-target-isa)
+                      (kw :receipt) (make-receipt :resume-session :denied :sandbox/invalid-target-isa 0 (document-null)))
+        (let [adm (admit-grant admission-req)]
+          (if (not (bool-of (at adm :ok)))
+            (let [a-err (kw-of (at adm :error))
+                  verdict (if (= a-err :sandbox/grant-revoked) :revoked
+                              (if (= a-err :sandbox/grant-expired) :expired :denied))]
+              (document-map (kw :ok) (document-bool false)
+                            (kw :error) (kw a-err)
+                            (kw :receipt) (make-receipt :resume-session verdict a-err 0 (document-null))))
+            (let [bud-err (check-budget-non-inflation cp requested-budgets)]
+              (if (not (= bud-err :ok))
+                (document-map (kw :ok) (document-bool false)
+                              (kw :error) (kw bud-err)
+                              (kw :receipt) (make-receipt :resume-session :denied bud-err 0 (at adm :admission-cid)))
+                (let [cont (at cp :continuation)
+                      hyd (hydrate-handles (at cont :handle-projection))]
+                  (if (not (bool-of (at hyd :ok)))
+                    (let [h-err (kw-of (at hyd :error))]
+                      (document-map (kw :ok) (document-bool false)
+                                    (kw :error) (kw h-err)
+                                    (kw :receipt) (make-receipt :resume-session :denied h-err 0 (at adm :admission-cid))))
+                    (let [slots (at cont :slots)
+                          s0 (slot-i64 slots 0)
+                          a0 (slot-i64 slots 1)
+                          tgt (slot-i64 slots 2)
+                          fuel (i64-of (at requested-budgets :fuel))
+                          run (step-compute s0 a0 tgt fuel -1)
+                          rcpt (make-receipt :resume-session
+                                             (if (bool-of (at run :ok)) :allowed :trapped)
+                                             (kw-of (at run :error))
+                                             (i64-of (at run :fuel-consumed))
+                                             (at adm :admission-cid))]
+                      (document-map (kw :ok) (at run :ok)
+                                    (kw :status) (at run :status)
+                                    (kw :error) (at run :error)
+                                    (kw :origin-isa) (at cp :origin-isa)
+                                    (kw :target-isa) (kw target-isa)
+                                    (kw :final-value-cid) (at run :final-value-cid)
+                                    (kw :remaining-fuel) (at run :remaining-fuel)
+                                    (kw :handle-table) (at hyd :table)
+                                    (kw :admission-cid) (at adm :admission-cid)
+                                    (kw :receipt) rcpt))))))))))))
+
+;; ── 5. FS35 / KRR1 / KLR1 Effect Journal Reconciliation ──────────────────────
+
+(defn- find-journal-entry [journal :document ns-id :string turn-id :string] :document
+  (if (not (kind? journal :vector))
+    (document-null)
+    (let [n (document-count journal)]
+      (loop [i 0]
+        (if (>= i n)
+          (document-null)
+          (let [e (nth-doc journal i)]
+            (if (and (= ns-id (text-of (at e :turn-namespace-id)))
+                     (= turn-id (text-of (at e :turn-id))))
+              e
+              (recur (+ i 1)))))))))
+
+(defn reconcile-journal-turn [journal :document ns-id :string turn-id :string] :document
+  (let [entry (find-journal-entry journal ns-id turn-id)]
+    (if (kind? entry :null)
+      (document-map (kw :ok) (document-bool true)
+                    (kw :action) (kw :execute-fresh)
+                    (kw :error) (kw :ok)
+                    (kw :external-provider-calls) (document-i64 1))
+      (let [st (kw-of (at entry :commit-state))]
+        (cond
+          (= st :committed)
+          (let [res-cid (at entry :result-value-cid)
+                c-err (check-cid-slot :cid/value res-cid)]
+            (if (not (= c-err :ok))
+              (document-map (kw :ok) (document-bool false)
+                            (kw :action) (kw :halt-fail-closed)
+                            (kw :error) (kw c-err)
+                            (kw :external-provider-calls) (document-i64 0))
+              (document-map (kw :ok) (document-bool true)
+                            (kw :action) (kw :replay-cached)
+                            (kw :error) (kw :ok)
+                            (kw :result-value-cid) res-cid
+                            (kw :external-provider-calls) (document-i64 0))))
+
+          (= st :unknown)
+          (document-map (kw :ok) (document-bool false)
+                        (kw :action) (kw :halt-fail-closed)
+                        (kw :error) (kw :sandbox/unknown-turn-no-auto-replay)
+                        (kw :external-provider-calls) (document-i64 0)
+                        (kw :auto-replayed) (document-bool false))
+
+          (= st :refused)
+          (document-map (kw :ok) (document-bool false)
+                        (kw :action) (kw :replay-refused)
+                        (kw :error) (kw :sandbox/turn-previously-refused)
+                        (kw :external-provider-calls) (document-i64 0))
+
+          :else
+          (document-map (kw :ok) (document-bool false)
+                        (kw :action) (kw :halt-fail-closed)
+                        (kw :error) (kw :sandbox/invalid-journal-entry)
+                        (kw :external-provider-calls) (document-i64 0)))))))
+
+;; ── 6. O(1) CoW ForkSession & Generation Ceiling (Gate G4) ───────────────────
+
+(defn- derive-child-turn-ns [parent-ns :string child-id :string base-cp-cid :string] :string
+  (let [seed (string-concat parent-ns
+                            (string-concat "|"
+                                           (string-concat child-id
+                                                          (string-concat "|" base-cp-cid))))
+        digest (sha/digest-hex (string-utf8-bytes seed))]
+    (string-substring digest 0 32)))
+
+(defn fork-session [parent-session :document cp :document child-id :string
+                    target-isa :keyword child-admission-req :document
+                    gen-count :i64] :document
+  (cond
+    (>= gen-count (max-generation-records))
+    (document-map (kw :ok) (document-bool false)
+                  (kw :error) (kw :sandbox/generation-ceiling-reached)
+                  (kw :retire-generation) (document-bool true)
+                  (kw :receipt) (make-receipt :fork-session :denied :sandbox/generation-ceiling-reached 0 (document-null)))
+
+    (not (valid-isa? (kw target-isa)))
+    (document-map (kw :ok) (document-bool false)
+                  (kw :error) (kw :sandbox/invalid-target-isa)
+                  (kw :receipt) (make-receipt :fork-session :denied :sandbox/invalid-target-isa 0 (document-null)))
+
+    :else
+    (let [cp-res (checkpoint-cid-result cp)]
+      (if (not (bool-of (at cp-res :ok)))
+        (let [cp-err (kw-of (at cp-res :error))]
+          (document-map (kw :ok) (document-bool false)
+                        (kw :error) (kw cp-err)
+                        (kw :receipt) (make-receipt :fork-session :denied cp-err 0 (document-null))))
+        (let [adm (admit-grant child-admission-req)]
+          (if (not (bool-of (at adm :ok)))
+            (let [a-err (kw-of (at adm :error))
+                  verdict (if (= a-err :sandbox/grant-revoked) :revoked
+                              (if (= a-err :sandbox/grant-expired) :expired :denied))]
+              (document-map (kw :ok) (document-bool false)
+                            (kw :error) (kw a-err)
+                            (kw :receipt) (make-receipt :fork-session verdict a-err 0 (document-null))))
+            (let [hyd (hydrate-handles (at (at cp :continuation) :handle-projection))]
+              (if (not (bool-of (at hyd :ok)))
+                (let [h-err (kw-of (at hyd :error))]
+                  (document-map (kw :ok) (document-bool false)
+                                (kw :error) (kw h-err)
+                                (kw :receipt) (make-receipt :fork-session :denied h-err 0 (at adm :admission-cid))))
+                (let [base-cid-doc (at cp-res :checkpoint-cid)
+                      base-cid-str (text-of (at base-cid-doc :cid))
+                      parent-ns (text-of (at parent-session :turn-namespace-id))
+                      child-ns (derive-child-turn-ns parent-ns child-id base-cid-str)
+                      next-gen (+ gen-count 1)
+                      child-sess (document-map (kw :session-id) (document-string child-id)
+                                               (kw :parent-session-id) (at parent-session :session-id)
+                                               (kw :base-checkpoint-cid) base-cid-doc
+                                               (kw :world-root) (at cp :world-root)
+                                               (kw :turn-namespace-id) (document-string child-ns)
+                                               (kw :target-isa) (kw target-isa)
+                                               (kw :admission-cid) (at adm :admission-cid)
+                                               (kw :handle-table) (at hyd :table)
+                                               (kw :generation-record-count) (document-i64 next-gen)
+                                               (kw :state) (kw :active))
+                      rcpt (make-receipt :fork-session :allowed :ok 0 (at adm :admission-cid))]
+                  (document-map (kw :ok) (document-bool true)
+                                (kw :error) (kw :ok)
+                                (kw :session) child-sess
+                                (kw :receipt) rcpt))))))))))
+
+(defn record-generation-step [session :document] :document
+  (let [cnt (i64-of (at session :generation-record-count))]
+    (if (>= cnt (max-generation-records))
+      (document-map (kw :ok) (document-bool false)
+                    (kw :error) (kw :sandbox/generation-ceiling-reached)
+                    (kw :retire-generation) (document-bool true)
+                    (kw :session) (document-assoc session (kw :state) (kw :retired)))
+      (document-map (kw :ok) (document-bool true)
+                    (kw :error) (kw :ok)
+                    (kw :retire-generation) (document-bool false)
+                    (kw :session) (document-assoc session (kw :generation-record-count) (document-i64 (+ cnt 1)))))))
