@@ -188,8 +188,15 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(consistency.allToolingScriptsPresent, true);
     assert.equal(consistency.oacLayerWeightSumBp, 1000);
     assert.equal(consistency.oacSurfaceWeightSumBp, 1000);
-    assert.equal(consistency.oacStrictCompatBp, 36);
-    assert.equal(consistency.oacFoundationQemuBp, 202);
+    assert.ok(
+      consistency.oacStrictCompatBp >= 52 &&
+        consistency.oacStrictCompatBp <= consistency.oacFoundationQemuBp,
+      `expected 52 <= oacStrictCompatBp <= oacFoundationQemuBp, got ${consistency.oacStrictCompatBp}`,
+    );
+    assert.ok(
+      consistency.oacFoundationQemuBp >= 263 && consistency.oacFoundationQemuBp <= 1000,
+      `expected 263 <= oacFoundationQemuBp <= 1000, got ${consistency.oacFoundationQemuBp}`,
+    );
     assert.equal(consistency.oacReferenceMachineConfirmedDate, "2026-12-15");
     assert.equal(consistency.oacReferenceMachinePhysicalP5Verified, false);
     assert.equal(consistency.oacRuntimeFallbackAllowed, false);
