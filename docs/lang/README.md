@@ -23,6 +23,7 @@ engineering problem domains and 11 major languages, separating implemented,
 partial, designed, and intentionally excluded capabilities.
 **Content-addressed incidence:** [`incidence.md`](./incidence.md) — immutable
 role relations, organization projection, and DID/VC/UCAN/ZCAP adapter boundary.
+**Ontology-as-Code (Kotoba S-form):** [`ontology-as-code.md`](./ontology-as-code.md) — canonical pure Kotoba S-form ontology vocabulary ([`lang/ontology-as-code.kotoba`](../../lang/ontology-as-code.kotoba)), CID-kind separation, bounded claims, kinetic action contracts, L0–L3 verification, and migration from `lang/*.edn` (companion KOTOBA-985 derivation draft: [`form-ontology-and-derivation.md`](./form-ontology-and-derivation.md)).
 
 **Security, runtime and build scorecard** — [English](./security-speed-scorecard.md)
 and [日本語](./security-speed-scorecard.ja.md). The scorecard records rubric scores

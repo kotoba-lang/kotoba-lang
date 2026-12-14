@@ -5,7 +5,8 @@ boundary the issue asks for and gives a conformance record that can be checked
 once a projection and derivation verifier exist. It changes no Definition CID,
 no payload version and no runtime authority.
 
-Machine-readable draft: `lang/form-ontology.edn`.
+Machine-readable draft (legacy EDN): `lang/form-ontology.edn`.
+Canonical Kotoba S-form Ontology-as-Code specification and vocabulary: [`docs/lang/ontology-as-code.md`](./ontology-as-code.md) and [`lang/ontology-as-code.kotoba`](../../lang/ontology-as-code.kotoba).
 Conformance record: `lang/form-ontology-conformance/manifest.edn`.
 Block store: `lang/form-ontology-conformance/blocks.edn`, generated from
 `blocks-source.edn`.
