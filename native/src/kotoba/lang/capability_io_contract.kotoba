@@ -1,0 +1,294 @@
+;; Native Amu-selfhost Capability-Scoped I/O Contract Validator & Conformance Fixtures
+;; (KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero ambient host I/O, zero ambient authority, zero C/JVM fallback.
+;;
+;; Enforces:
+;;   - Deny-by-default capability admission (ADR-safe-capability-language.md)
+;;   - Path-traversal & prefix-confusion rejection (../, absolute /, NUL, /data2 vs /data)
+;;   - Strict read/write operation separation (:fs/read never implies :fs/write)
+;;   - Bounded byte budget admission (<= grant max-bytes and <= 8 MiB global cap)
+;;   - Green-Cross fail-closed network egress (egress off by default; wildcard "*" forbidden)
+;;   - Immediate revocation enforcement (:revoked true denies all operations)
+(ns kotoba.lang.capability-io-contract
+  (:export [global-max-io-bytes
+            make-grant path-safe-relative? path-within-prefix?
+            admit-fs-read admit-fs-write admit-net-egress
+            evaluate-fixture-case evaluate-fixture-batch canonical-io-fixtures]))
+
+;; ── Constants & Document Accessors ──────────────────────────────────────────
+
+(defn global-max-io-bytes [] :i64 8388608)
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- vec-has-kw? [v :document target :keyword] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)
+          tdoc (kw target)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (document-equal? (nth-doc v i) tdoc)
+            true
+            (recur (+ i 1))))))))
+
+(defn- vec-has-str? [v :document target :string] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :string) (= target (str-of el)))
+              true
+              (recur (+ i 1)))))))))
+
+(defn- receipt [verdict :keyword code :keyword effect :keyword target :string bytes :i64] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (kw code)
+    (kw :effect) (kw effect)
+    (kw :target) (document-string target)
+    (kw :bytes) (document-i64 bytes)))
+
+;; ── Path Safety & Prefix Isolation ──────────────────────────────────────────
+
+(defn- utf8-width [cp :i64] :i64
+  (if (< cp 128) 1 (if (< cp 2048) 2 (if (< cp 65536) 3 4))))
+
+(defn- has-bad-control-or-backslash? [p :string] :bool
+  (let [n (string-byte-length p)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [cp (string-code-point-at p i)]
+          (if (or (= cp 0) (= cp 92) (< cp 32))
+            true
+            (recur (+ i (utf8-width cp)))))))))
+
+(defn- has-dotdot-segment? [p :string] :bool
+  (let [n (string-byte-length p)]
+    (loop [start 0]
+      (if (>= start n)
+        false
+        (let [sl (string-index-of-from p "/" start)
+              seg-end (if (< sl 0) n sl)
+              seg (string-substring p start seg-end)]
+          (if (or (= seg "..") (= seg ".") (= seg ""))
+            true
+            (if (< sl 0)
+              false
+              (recur (+ sl 1)))))))))
+
+;; Relative normalized POSIX path only: non-empty, no leading/trailing '/',
+;; no empty '//' segments, no '.' or '..' segments, no backslash or control chars.
+(defn path-safe-relative? [p :string] :bool
+  (let [n (string-byte-length p)]
+    (if (= n 0)
+      false
+      (if (= 47 (string-code-point-at p 0))
+        false
+        (if (= 47 (string-code-point-at p (- n 1)))
+          false
+          (if (has-bad-control-or-backslash? p)
+            false
+            (not (has-dotdot-segment? p))))))))
+
+;; Ensures path either equals prefix or starts with "<prefix>/" so "data2/x"
+;; NEVER matches prefix "data".
+(defn path-within-prefix? [p :string prefix :string] :bool
+  (if (or (not (path-safe-relative? p)) (not (path-safe-relative? prefix)))
+    false
+    (let [np (string-byte-length p)
+          nf (string-byte-length prefix)]
+      (if (= p prefix)
+        true
+        (and (> np nf)
+             (= prefix (string-substring p 0 nf))
+             (= 47 (string-code-point-at p nf)))))))
+
+;; ── Grant Constructor & Admission Evaluators ────────────────────────────────
+
+(defn make-grant
+  [principal :string ops :document path-prefix :string max-bytes :i64
+   egress-enabled :bool allowed-hosts :document revoked :bool] :document
+  (document-map
+    (kw :principal) (document-string principal)
+    (kw :operations) ops
+    (kw :path-prefix) (document-string path-prefix)
+    (kw :max-bytes) (document-i64 max-bytes)
+    (kw :network-egress) (document-bool egress-enabled)
+    (kw :allowed-hosts) allowed-hosts
+    (kw :revoked) (document-bool revoked)))
+
+(defn- grant-struct-ok? [g :document] :bool
+  (and (kind? g :map)
+       (kind? (at g :principal) :string)
+       (> (string-byte-length (str-of (at g :principal))) 0)
+       (kind? (at g :operations) :vector)
+       (kind? (at g :revoked) :bool)))
+
+(defn admit-fs-read [grant :document path :string req-bytes :i64] :document
+  (if (not (grant-struct-ok? grant))
+    (receipt :deny :cap/invalid-grant :fs/read path req-bytes)
+    (if (bool-of (at grant :revoked))
+      (receipt :deny :cap/grant-revoked :fs/read path req-bytes)
+      (if (not (vec-has-kw? (at grant :operations) :fs/read))
+        (receipt :deny :cap/operation-not-granted :fs/read path req-bytes)
+        (if (not (path-safe-relative? path))
+          (receipt :deny :cap/unsafe-path :fs/read path req-bytes)
+          (if (not (path-within-prefix? path (str-of (at grant :path-prefix))))
+            (receipt :deny :cap/path-outside-prefix :fs/read path req-bytes)
+            (let [limit (i64-of (at grant :max-bytes))]
+              (if (or (< req-bytes 0) (> req-bytes limit) (> req-bytes 8388608))
+                (receipt :deny :cap/byte-budget-exceeded :fs/read path req-bytes)
+                (receipt :allow :cap/admitted :fs/read path req-bytes)))))))))
+
+(defn admit-fs-write [grant :document path :string req-bytes :i64 content-tag :string] :document
+  (if (not (grant-struct-ok? grant))
+    (receipt :deny :cap/invalid-grant :fs/write path req-bytes)
+    (if (bool-of (at grant :revoked))
+      (receipt :deny :cap/grant-revoked :fs/write path req-bytes)
+      (if (not (vec-has-kw? (at grant :operations) :fs/write))
+        (receipt :deny :cap/operation-not-granted :fs/write path req-bytes)
+        (if (not (path-safe-relative? path))
+          (receipt :deny :cap/unsafe-path :fs/write path req-bytes)
+          (if (not (path-within-prefix? path (str-of (at grant :path-prefix))))
+            (receipt :deny :cap/path-outside-prefix :fs/write path req-bytes)
+            (if (= 0 (string-byte-length content-tag))
+              (receipt :deny :cap/missing-content-digest :fs/write path req-bytes)
+              (let [limit (i64-of (at grant :max-bytes))]
+                (if (or (<= req-bytes 0) (> req-bytes limit) (> req-bytes 8388608))
+                  (receipt :deny :cap/byte-budget-exceeded :fs/write path req-bytes)
+                  (receipt :allow :cap/admitted :fs/write path req-bytes))))))))))
+
+(defn- valid-concrete-host? [host :string] :bool
+  (and (> (string-byte-length host) 0)
+       (< (string-index-of host "*") 0)
+       (< (string-index-of host " ") 0)
+       (< (string-index-of host "/") 0)))
+
+(defn admit-net-egress [grant :document host :string req-bytes :i64] :document
+  (if (not (grant-struct-ok? grant))
+    (receipt :deny :cap/invalid-grant :net/egress host req-bytes)
+    (if (bool-of (at grant :revoked))
+      (receipt :deny :cap/grant-revoked :net/egress host req-bytes)
+      (if (not (bool-of (at grant :network-egress)))
+        (receipt :deny :cap/egress-disabled-by-default :net/egress host req-bytes)
+        (if (not (vec-has-kw? (at grant :operations) :net/egress))
+          (receipt :deny :cap/operation-not-granted :net/egress host req-bytes)
+          (if (or (>= (string-index-of host "*") 0)
+                  (vec-has-str? (at grant :allowed-hosts) "*"))
+            (receipt :deny :cap/wildcard-host-forbidden :net/egress host req-bytes)
+            (if (not (valid-concrete-host? host))
+              (receipt :deny :cap/invalid-host :net/egress host req-bytes)
+              (if (not (vec-has-str? (at grant :allowed-hosts) host))
+                (receipt :deny :cap/host-not-allowlisted :net/egress host req-bytes)
+                (let [limit (i64-of (at grant :max-bytes))]
+                  (if (or (< req-bytes 0) (> req-bytes limit) (> req-bytes 8388608))
+                    (receipt :deny :cap/byte-budget-exceeded :net/egress host req-bytes)
+                    (receipt :allow :cap/admitted :net/egress host req-bytes)))))))))))
+
+;; ── Conformance Fixture Evaluator ───────────────────────────────────────────
+
+(defn evaluate-fixture-case [fx :document] :document
+  (let [grant (at fx :grant)
+        op (at fx :op)
+        target (str-of (at fx :target))
+        bytes (i64-of (at fx :bytes))
+        tag (str-of (at fx :content-tag))
+        res (if (document-equal? op (kw :fs/read))
+              (admit-fs-read grant target bytes)
+              (if (document-equal? op (kw :fs/write))
+                (admit-fs-write grant target bytes tag)
+                (admit-net-egress grant target bytes)))
+        matched (and (document-equal? (at res :verdict) (at fx :expected-verdict))
+                     (document-equal? (at res :code) (at fx :expected-code)))]
+    (document-assoc res (kw :matched) (document-bool matched))))
+
+(defn evaluate-fixture-batch [fixtures :document] :document
+  (let [n (if (kind? fixtures :vector) (document-count fixtures) 0)]
+    (loop [i 0 allowed 0 denied 0 matched 0]
+      (if (>= i n)
+        (document-map
+          (kw :total) (document-i64 n)
+          (kw :allowed) (document-i64 allowed)
+          (kw :denied) (document-i64 denied)
+          (kw :matched) (document-i64 matched)
+          (kw :all-matched) (document-bool (= matched n)))
+        (let [r (evaluate-fixture-case (nth-doc fixtures i))
+              is-allow (document-equal? (at r :verdict) (kw :allow))
+              is-match (bool-of (at r :matched))]
+          (recur (+ i 1)
+                 (if is-allow (+ allowed 1) allowed)
+                 (if is-allow denied (+ denied 1))
+                 (if is-match (+ matched 1) matched)))))))
+
+;; Built-in canonical positive & negative conformance fixtures (10 cases).
+(defn canonical-io-fixtures [] :document
+  (document-edn-read
+    "[{:id :pos-scoped-fs-read
+       :grant {:principal \"kotoba-lsp\" :operations [:fs/read] :path-prefix \"workspace/src\" :max-bytes 65536 :network-egress false :allowed-hosts [] :revoked false}
+       :op :fs/read :target \"workspace/src/main.kotoba\" :bytes 1024 :content-tag \"\"
+       :expected-verdict :allow :expected-code :cap/admitted}
+      {:id :neg-path-traversal
+       :grant {:principal \"kotoba-lsp\" :operations [:fs/read] :path-prefix \"workspace/src\" :max-bytes 65536 :network-egress false :allowed-hosts [] :revoked false}
+       :op :fs/read :target \"workspace/src/../../etc/passwd\" :bytes 64 :content-tag \"\"
+       :expected-verdict :deny :expected-code :cap/unsafe-path}
+      {:id :neg-prefix-confusion
+       :grant {:principal \"kotoba-lsp\" :operations [:fs/read] :path-prefix \"workspace/src\" :max-bytes 65536 :network-egress false :allowed-hosts [] :revoked false}
+       :op :fs/read :target \"workspace/src2/secret.kotoba\" :bytes 64 :content-tag \"\"
+       :expected-verdict :deny :expected-code :cap/path-outside-prefix}
+      {:id :neg-read-grant-cannot-write
+       :grant {:principal \"kotoba-lsp\" :operations [:fs/read] :path-prefix \"workspace/src\" :max-bytes 65536 :network-egress false :allowed-hosts [] :revoked false}
+       :op :fs/write :target \"workspace/src/main.kotoba\" :bytes 128 :content-tag \"sha256:abcd\"
+       :expected-verdict :deny :expected-code :cap/operation-not-granted}
+      {:id :pos-scoped-fs-write
+       :grant {:principal \"kotoba-fmt\" :operations [:fs/read :fs/write] :path-prefix \"workspace/src\" :max-bytes 65536 :network-egress false :allowed-hosts [] :revoked false}
+       :op :fs/write :target \"workspace/src/main.kotoba\" :bytes 256 :content-tag \"sha256:abcd\"
+       :expected-verdict :allow :expected-code :cap/admitted}
+      {:id :neg-revoked-grant
+       :grant {:principal \"kotoba-fmt\" :operations [:fs/read :fs/write] :path-prefix \"workspace/src\" :max-bytes 65536 :network-egress false :allowed-hosts [] :revoked true}
+       :op :fs/read :target \"workspace/src/main.kotoba\" :bytes 64 :content-tag \"\"
+       :expected-verdict :deny :expected-code :cap/grant-revoked}
+      {:id :neg-byte-budget-exceeded
+       :grant {:principal \"kotoba-lsp\" :operations [:fs/read] :path-prefix \"workspace/src\" :max-bytes 4096 :network-egress false :allowed-hosts [] :revoked false}
+       :op :fs/read :target \"workspace/src/big.kotoba\" :bytes 8192 :content-tag \"\"
+       :expected-verdict :deny :expected-code :cap/byte-budget-exceeded}
+      {:id :neg-greencross-egress-off-default
+       :grant {:principal \"kotoba-pkg\" :operations [:net/egress] :path-prefix \"workspace\" :max-bytes 65536 :network-egress false :allowed-hosts [\"registry.kotoba-lang.org\"] :revoked false}
+       :op :net/egress :target \"registry.kotoba-lang.org\" :bytes 512 :content-tag \"\"
+       :expected-verdict :deny :expected-code :cap/egress-disabled-by-default}
+      {:id :neg-wildcard-host-forbidden
+       :grant {:principal \"kotoba-pkg\" :operations [:net/egress] :path-prefix \"workspace\" :max-bytes 65536 :network-egress true :allowed-hosts [\"*\"] :revoked false}
+       :op :net/egress :target \"registry.kotoba-lang.org\" :bytes 512 :content-tag \"\"
+       :expected-verdict :deny :expected-code :cap/wildcard-host-forbidden}
+      {:id :pos-allowlisted-egress
+       :grant {:principal \"kotoba-pkg\" :operations [:net/egress] :path-prefix \"workspace\" :max-bytes 65536 :network-egress true :allowed-hosts [\"registry.kotoba-lang.org\"] :revoked false}
+       :op :net/egress :target \"registry.kotoba-lang.org\" :bytes 512 :content-tag \"\"
+       :expected-verdict :allow :expected-code :cap/admitted}]"))

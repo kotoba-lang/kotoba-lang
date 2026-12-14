@@ -1,0 +1,280 @@
+;; Native Amu-selfhost Kotoba Standard Library: UTF-8/Text & Bounded Collections
+;; (KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, zero C/JVM fallback.
+;;
+;; Enforces Amu bounded-container invariants (<= 32 items per document vector)
+;; fail-closed rather than silently truncating or trapping.
+(ns kotoba.lang.stdlib-text-coll
+  (:export [max-bounded-items
+            utf8-char-width utf8-codepoint-count utf8-valid-ascii?
+            text-starts-with? text-ends-with?
+            text-trim-left text-trim-right text-trim
+            text-index-of text-split-lines text-join-vec
+            vec-i64-sum vec-i64-min vec-i64-max vec-i64-contains?
+            vec-i64-reverse vec-i64-take vec-i64-drop vec-i64-slice
+            vec-i64-sort-asc vec-i64-distinct
+            doc-vec-concat-bounded doc-vec-chunk-bounded]))
+
+;; ── Constants & Document Helpers ────────────────────────────────────────────
+
+(defn max-bounded-items [] :i64 32)
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- ok-doc [val :document] :document
+  (document-map (kw :ok) (document-bool true) (kw :value) val))
+
+(defn- err-doc [code :keyword] :document
+  (document-map (kw :ok) (document-bool false) (kw :error) (kw code)))
+
+;; ── UTF-8 & Text Helpers ────────────────────────────────────────────────────
+
+(defn utf8-char-width [cp :i64] :i64
+  (if (< cp 128)
+    1
+    (if (< cp 2048)
+      2
+      (if (< cp 65536) 3 4))))
+
+(defn utf8-codepoint-count [s :string] :i64
+  (let [n (string-byte-length s)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (let [cp (string-code-point-at s i)]
+          (recur (+ i (utf8-char-width cp)) (+ acc 1)))))))
+
+(defn utf8-valid-ascii? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (loop [i 0]
+      (if (>= i n)
+        true
+        (let [cp (string-code-point-at s i)]
+          (if (< cp 128)
+            (recur (+ i 1))
+            false))))))
+
+(defn text-starts-with? [s :string prefix :string] :bool
+  (let [n (string-byte-length s)
+        m (string-byte-length prefix)]
+    (if (= m 0)
+      true
+      (and (>= n m) (= prefix (string-substring s 0 m))))))
+
+(defn text-ends-with? [s :string suffix :string] :bool
+  (let [n (string-byte-length s)
+        m (string-byte-length suffix)]
+    (if (= m 0)
+      true
+      (and (>= n m) (= suffix (string-substring s (- n m) n))))))
+
+(defn- ascii-space? [cp :i64] :bool
+  (or (= cp 32) (= cp 9) (= cp 10) (= cp 13)))
+
+(defn text-trim-left [s :string] :string
+  (let [n (string-byte-length s)]
+    (loop [i 0]
+      (if (>= i n)
+        ""
+        (let [cp (string-code-point-at s i)]
+          (if (ascii-space? cp)
+            (recur (+ i 1))
+            (string-substring s i n)))))))
+
+(defn text-trim-right [s :string] :string
+  (let [n (string-byte-length s)]
+    ;; Scan forward by UTF-8 codepoints to track byte offset right after the
+    ;; last non-whitespace scalar value (UTF-8 boundary safe).
+    (let [end-pos (loop [i 0 last-end 0]
+                    (if (>= i n)
+                      last-end
+                      (let [cp (string-code-point-at s i)
+                            nxt (+ i (utf8-char-width cp))]
+                        (if (ascii-space? cp)
+                          (recur nxt last-end)
+                          (recur nxt nxt)))))]
+      (string-substring s 0 end-pos))))
+
+(defn text-trim [s :string] :string
+  (text-trim-right (text-trim-left s)))
+
+(defn text-index-of [s :string needle :string] :i64
+  (if (= 0 (string-byte-length needle))
+    0
+    (string-index-of s needle)))
+
+;; Bounded line split: splits on LF (and strips trailing CR on CRLF).
+;; Fails closed with {:ok false :error :stdlib/bound-exceeded} if line count > 32.
+(defn- strip-trailing-cr [line :string] :string
+  (let [n (string-byte-length line)]
+    (if (and (> n 0) (= 13 (string-code-point-at line (- n 1))))
+      (string-substring line 0 (- n 1))
+      line)))
+
+(defn text-split-lines [s :string] :document
+  (let [n (string-byte-length s)]
+    (if (= n 0)
+      (ok-doc (document-vector))
+      (loop [start 0 out (document-vector) cnt 0]
+        (if (>= cnt 32)
+          (err-doc :stdlib/bound-exceeded)
+          (let [nl (string-index-of-from s "\n" start)]
+            (if (< nl 0)
+              (let [tail (strip-trailing-cr (string-substring s start n))]
+                (ok-doc (document-vector-conj out (document-string tail))))
+              (let [part (strip-trailing-cr (string-substring s start nl))
+                    nxt (document-vector-conj out (document-string part))
+                    after (+ nl 1)]
+                (if (= after n)
+                  (ok-doc nxt)
+                  (recur after nxt (+ cnt 1)))))))))))
+
+(defn text-join-vec [vec-doc :document sep :string] :document
+  (if (not (kind? vec-doc :vector))
+    (err-doc :stdlib/expected-vector)
+    (let [n (document-count vec-doc)]
+      (loop [i 0 acc ""]
+        (if (>= i n)
+          (ok-doc (document-string acc))
+          (let [el (nth-doc vec-doc i)]
+            (if (not (kind? el :string))
+              (err-doc :stdlib/expected-string)
+              (let [part (str-of el)
+                    nxt (if (= i 0) part (string-concat (string-concat acc sep) part))]
+                (recur (+ i 1) nxt)))))))))
+
+;; ── Bounded :vector-i64 Collection Helpers ──────────────────────────────────
+
+(defn vec-i64-sum [v :vector-i64] :i64
+  (let [n (vector-count v)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (recur (+ i 1) (+ acc (vector-at v i)))))))
+
+(defn vec-i64-min [v :vector-i64 default-val :i64] :i64
+  (let [n (vector-count v)]
+    (if (= n 0)
+      default-val
+      (loop [i 1 best (vector-at v 0)]
+        (if (>= i n)
+          best
+          (let [x (vector-at v i)]
+            (recur (+ i 1) (if (< x best) x best))))))))
+
+(defn vec-i64-max [v :vector-i64 default-val :i64] :i64
+  (let [n (vector-count v)]
+    (if (= n 0)
+      default-val
+      (loop [i 1 best (vector-at v 0)]
+        (if (>= i n)
+          best
+          (let [x (vector-at v i)]
+            (recur (+ i 1) (if (> x best) x best))))))))
+
+(defn vec-i64-contains? [v :vector-i64 target :i64] :bool
+  (let [n (vector-count v)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (if (= target (vector-at v i))
+          true
+          (recur (+ i 1)))))))
+
+(defn vec-i64-reverse [v :vector-i64] :vector-i64
+  (let [n (vector-count v)]
+    (loop [i (- n 1) out (vector-i64)]
+      (if (< i 0)
+        out
+        (recur (- i 1) (vector-conj out (vector-at v i)))))))
+
+(defn vec-i64-slice [v :vector-i64 start :i64 end :i64] :vector-i64
+  (let [n (vector-count v)
+        s (if (< start 0) 0 (if (> start n) n start))
+        e (if (< end s) s (if (> end n) n end))]
+    (loop [i s out (vector-i64)]
+      (if (>= i e)
+        out
+        (recur (+ i 1) (vector-conj out (vector-at v i)))))))
+
+(defn vec-i64-take [v :vector-i64 k :i64] :vector-i64
+  (vec-i64-slice v 0 k))
+
+(defn vec-i64-drop [v :vector-i64 k :i64] :vector-i64
+  (vec-i64-slice v k (vector-count v)))
+
+(defn- insert-sorted-i64 [sorted :vector-i64 x :i64] :vector-i64
+  (let [n (vector-count sorted)]
+    (loop [i 0 inserted false out (vector-i64)]
+      (if (>= i n)
+        (if inserted out (vector-conj out x))
+        (let [cur (vector-at sorted i)]
+          (if (and (not inserted) (< x cur))
+            (recur (+ i 1) true (vector-conj (vector-conj out x) cur))
+            (recur (+ i 1) inserted (vector-conj out cur))))))))
+
+(defn vec-i64-sort-asc [v :vector-i64] :vector-i64
+  (let [n (vector-count v)]
+    (loop [i 0 acc (vector-i64)]
+      (if (>= i n)
+        acc
+        (recur (+ i 1) (insert-sorted-i64 acc (vector-at v i)))))))
+
+(defn vec-i64-distinct [v :vector-i64] :vector-i64
+  (let [n (vector-count v)]
+    (loop [i 0 out (vector-i64)]
+      (if (>= i n)
+        out
+        (let [x (vector-at v i)]
+          (if (vec-i64-contains? out x)
+            (recur (+ i 1) out)
+            (recur (+ i 1) (vector-conj out x))))))))
+
+;; ── Bounded :document Vector Helpers (Fail-Closed at 32 Items) ──────────────
+
+(defn doc-vec-concat-bounded [a :document b :document] :document
+  (if (or (not (kind? a :vector)) (not (kind? b :vector)))
+    (err-doc :stdlib/expected-vector)
+    (let [na (document-count a)
+          nb (document-count b)]
+      (if (> (+ na nb) 32)
+        (err-doc :stdlib/bound-exceeded)
+        (let [out (loop [i 0 acc a]
+                    (if (>= i nb)
+                      acc
+                      (recur (+ i 1) (document-vector-conj acc (nth-doc b i)))))]
+          (ok-doc out))))))
+
+(defn- take-doc-range [v :document start :i64 end :i64] :document
+  (loop [i start out (document-vector)]
+    (if (>= i end)
+      out
+      (recur (+ i 1) (document-vector-conj out (nth-doc v i))))))
+
+(defn doc-vec-chunk-bounded [v :document chunk-size :i64] :document
+  (if (not (kind? v :vector))
+    (err-doc :stdlib/expected-vector)
+    (if (<= chunk-size 0)
+      (err-doc :stdlib/invalid-chunk-size)
+      (let [n (document-count v)]
+        (loop [i 0 chunks (document-vector) cnt 0]
+          (if (>= i n)
+            (ok-doc chunks)
+            (if (>= cnt 32)
+              (err-doc :stdlib/bound-exceeded)
+              (let [end (if (> (+ i chunk-size) n) n (+ i chunk-size))]
+                (recur end
+                       (document-vector-conj chunks (take-doc-range v i end))
+                       (+ cnt 1))))))))))

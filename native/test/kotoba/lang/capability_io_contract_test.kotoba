@@ -1,0 +1,58 @@
+;; Native Amu-selfhost conformance test suite for kotoba.lang.capability-io-contract
+;; (KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.capability-io-contract-test
+  (:require [kotoba.lang.capability-io-contract :as cap]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn main [] :i64
+  (let [ro-grant (cap/make-grant "lsp-worker" (document-edn-read "[:fs/read]")
+                                 "repo/docs" 4096 false (document-vector) false)
+        rw-grant (cap/make-grant "fmt-worker" (document-edn-read "[:fs/read :fs/write]")
+                                 "repo/docs" 4096 false (document-vector) false)
+        net-grant (cap/make-grant "pkg-worker" (document-edn-read "[:net/egress]")
+                                  "repo" 4096 true (document-edn-read "[\"kotoba-lang.org\"]") false)
+        batch (cap/evaluate-fixture-batch (cap/canonical-io-fixtures))
+        r-ok (cap/admit-fs-read ro-grant "repo/docs/lsp.md" 512)
+        r-abs (cap/admit-fs-read ro-grant "/etc/passwd" 64)
+        w-notag (cap/admit-fs-write rw-grant "repo/docs/lsp.md" 64 "")
+        n-unlisted (cap/admit-net-egress net-grant "unreviewed.example" 128)
+        n-ok (cap/admit-net-egress net-grant "kotoba-lang.org" 128)]
+    (+
+      ;; 1. Global bound and path safety primitives
+      (check (= 8388608 (cap/global-max-io-bytes)))
+      (check (cap/path-safe-relative? "repo/docs/lsp.md"))
+      (check (not (cap/path-safe-relative? "")))
+      (check (not (cap/path-safe-relative? "/repo/docs")))
+      (check (not (cap/path-safe-relative? "repo/docs/")))
+      (check (not (cap/path-safe-relative? "repo/../secret")))
+      (check (not (cap/path-safe-relative? "repo//docs")))
+      (check (cap/path-within-prefix? "repo/docs/lsp.md" "repo/docs"))
+      (check (cap/path-within-prefix? "repo/docs" "repo/docs"))
+      (check (not (cap/path-within-prefix? "repo/docs2/lsp.md" "repo/docs")))
+
+      ;; 2. Direct admission positive & negative controls
+      (check (document-equal? (kw :allow) (at r-ok :verdict)))
+      (check (document-equal? (kw :cap/admitted) (at r-ok :code)))
+      (check (document-equal? (kw :deny) (at r-abs :verdict)))
+      (check (document-equal? (kw :cap/unsafe-path) (at r-abs :code)))
+      (check (document-equal? (kw :deny) (at w-notag :verdict)))
+      (check (document-equal? (kw :cap/missing-content-digest) (at w-notag :code)))
+      (check (document-equal? (kw :deny) (at n-unlisted :verdict)))
+      (check (document-equal? (kw :cap/host-not-allowlisted) (at n-unlisted :code)))
+      (check (document-equal? (kw :allow) (at n-ok :verdict)))
+
+      ;; 3. Canonical 10-fixture batch (3 positive allows, 7 fail-closed denies)
+      (check (= 10 (i64-of (at batch :total))))
+      (check (= 3 (i64-of (at batch :allowed))))
+      (check (= 7 (i64-of (at batch :denied))))
+      (check (= 10 (i64-of (at batch :matched))))
+      (check (bool-of (at batch :all-matched))))))
