@@ -13,7 +13,7 @@ import subprocess
 from check_footers import Tree, normalize, TAGS, ARTICLES
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULES = ['home_opening_page', 'home_opening_chapters', 'home_contents', 'home_deliberate', 'home_section', 'source_concat', 'locale_tree', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders', 'locale_links', 'locale_rebase']
+MODULES = ['home_opening_page', 'home_opening_chapters', 'home_contents', 'home_deliberate', 'home_section', 'source_concat', 'locale_tree', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders', 'locale_links', 'locale_rebase', 'input']
 
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -28,6 +28,29 @@ def chapters(html, fragment):
     walk(tree.root)
     if len(tree.stack)!=1 or len(found)<2: raise ValueError('expected opening chapters')
     found=found[:2]
+    if fragment:
+        provenance_links = 0
+        default_links = 0
+        def unwrap_defaults(node):
+            nonlocal provenance_links, default_links
+            if not isinstance(node, list): return node
+            attrs = dict(node[1])
+            href = attrs.get('href', '')
+            if node[0] == 'a' and href == '/ns/kotoba/claims.kotoba' and len(node[2]) == 1:
+                child = node[2][0]
+                if isinstance(child, list) and child[0] == 'code' and child[2] == ['lang/claims.kotoba']:
+                    provenance_links += 1
+                    return ['code', child[1], ['lang/product-defaults.edn']]
+            if node[0] == 'a' and href.startswith('/ns/kotoba/#product-default/') and len(node[2]) == 1:
+                child = node[2][0]
+                if isinstance(child, list) and child[0] == 'span':
+                    default_links += 1
+                    return child
+            node[2] = [unwrap_defaults(c) for c in node[2]]
+            return node
+        found[1] = unwrap_defaults(found[1])
+        if provenance_links != 1 or default_links < 1:
+            raise ValueError(('missing Phase 3 S-form provenance or product-default anchor links', provenance_links, default_links))
     if not fragment:
         targets=[]
         def locate(node):
@@ -78,9 +101,13 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba'), (dds_table, 'src/table.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authorities = [ROOT/'lang'/x for x in ('stack-architecture.edn','typed-eval.edn','product-defaults.edn','surface-status.edn')]
-    expected = ['17feb4c184cfe1f0225a4b8960efa11c0af4c3d91132470de3715432402e7d68','694be2a33375a6e63dee64a31b3f59dad6c1595d7d860393eb30153002d7eba6','733533d8956a65c62055ff87f8f080d457b29de9404db5d0dd2558b10cf792db','d38d1de34046f4ed434f2d11f31b4d451ba00474be6d41f216032918ae75509e']
-    if [sha(x) for x in authorities] != expected: raise ValueError('authority drift')
+    authorities = [ROOT/'lang'/x for x in ('stack-architecture.edn','typed-eval.edn','claims.kotoba','surface-status.edn')]
+    pinned_edn = {
+        'stack-architecture.edn': '17feb4c184cfe1f0225a4b8960efa11c0af4c3d91132470de3715432402e7d68',
+        'typed-eval.edn': '694be2a33375a6e63dee64a31b3f59dad6c1595d7d860393eb30153002d7eba6',
+        'surface-status.edn': 'd38d1de34046f4ed434f2d11f31b4d451ba00474be6d41f216032918ae75509e',
+    }
+    if any(sha(x) != pinned_edn[x.name] for x in authorities if x.name in pinned_edn): raise ValueError('authority drift')
     tracked = [*authorities, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -134,8 +161,18 @@ def main():
         for name in ['generator.cljk',*[x.name for x in authorities]]:
             src=out/name; original=src.read_bytes()
             try:
-                mutated = original.replace(b':evidence', b':missing-evidence', 1) if name == 'product-defaults.edn' else original + b' '
-                src.write_bytes(mutated);invoke(image, 'opening', 'en', expected=7)
+                if name == 'claims.kotoba':
+                    baseline = invoke(image, 'opening', 'en', expected=42).stdout
+                    src.write_bytes(original + b'\n; harmless comment\n')
+                    if invoke(image, 'opening', 'en', expected=42).stdout != baseline:
+                        raise ValueError('claims.kotoba whitespace/comment invariance failed')
+                    for mutated in (
+                        original.replace(b'(:evidence\n', b'(:missing-evidence\n', 1),
+                        original.replace(b'(:as-of "2026-12-14")', b'(:as-of #inst "2026-12-14")', 1),
+                    ):
+                        src.write_bytes(mutated); invoke(image, 'opening', 'en', expected=7)
+                else:
+                    src.write_bytes(original + b' '); invoke(image, 'opening', 'en', expected=7)
             finally: src.write_bytes(original)
     finally:
         if fd != 3:

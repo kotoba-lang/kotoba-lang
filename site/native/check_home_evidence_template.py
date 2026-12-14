@@ -13,7 +13,7 @@ import subprocess
 from check_footers import Tree, normalize, TAGS, ARTICLES
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULES = ['home_evidence_template', 'home_claims', 'home_contents', 'home_section', 'source_concat', 'locale_tree', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders', 'locale_links', 'locale_rebase']
+MODULES = ['home_evidence_template', 'home_claims', 'home_contents', 'home_section', 'source_concat', 'locale_tree', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders', 'locale_links', 'locale_rebase', 'input']
 
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -27,6 +27,29 @@ def chapters(html, fragment):
     walk(tree.root)
     if len(tree.stack)!=1 or len(found)!=(1 if fragment else 5):raise ValueError('expected chapter blocks')
     node=found[0] if fragment else found[2]
+    if fragment:
+        provenance_links = 0
+        claim_links = 0
+        def unwrap_claims(n):
+            nonlocal provenance_links, claim_links
+            if not isinstance(n, list): return n
+            attrs = dict(n[1])
+            href = attrs.get('href', '')
+            if n[0] == 'a' and href == '/ns/kotoba/claims.kotoba' and len(n[2]) == 1:
+                child = n[2][0]
+                if isinstance(child, list) and child[0] == 'code' and child[2] == ['lang/claims.kotoba']:
+                    provenance_links += 1
+                    return ['code', child[1], ['lang/safety-claims.edn']]
+            if n[0] == 'a' and href.startswith('/ns/kotoba/#claim/') and len(n[2]) == 1:
+                child = n[2][0]
+                if isinstance(child, list) and child[0] == 'span':
+                    claim_links += 1
+                    return child
+            n[2] = [unwrap_claims(c) for c in n[2]]
+            return n
+        node = unwrap_claims(node)
+        if provenance_links != 1 or claim_links < 1:
+            raise ValueError(('missing Phase 3 S-form provenance or claim anchor links', provenance_links, claim_links))
     if not fragment:
         matches=[i for i,c in enumerate(node[2]) if isinstance(c,list) and c[0]=='section' and dict(c[1]).get('id')=='benchmark']
         if len(matches)!=1:raise ValueError('benchmark slot missing')
@@ -64,9 +87,12 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authorities = [ROOT/'site/benchmarks/embench-c-parity-20261015.json',ROOT/'lang/safety-claims.edn',ROOT/'lang/docs-release.edn']
-    expected = ['6352f6e90e7b456b77cbddc1edc2a91bfc3bd9f9a5f98dcc22fa788d51923411','ae29c947ee5e161f84e60625b0bcc3541f1c019ea0110b767796de1140fb415c','db5581afe2799519a604f8e16fab40691dfb877246d26690c4bf85ed80d756f9']
-    if [sha(x) for x in authorities] != expected: raise ValueError('authority drift')
+    authorities = [ROOT/'site/benchmarks/embench-c-parity-20261015.json',ROOT/'lang/claims.kotoba',ROOT/'lang/docs-release.edn']
+    pinned = {
+        'embench-c-parity-20261015.json': '6352f6e90e7b456b77cbddc1edc2a91bfc3bd9f9a5f98dcc22fa788d51923411',
+        'docs-release.edn': 'db5581afe2799519a604f8e16fab40691dfb877246d26690c4bf85ed80d756f9',
+    }
+    if any(sha(x) != pinned[x.name] for x in authorities if x.name in pinned): raise ValueError('authority drift')
     tracked = [*authorities, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -79,7 +105,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
     shutil.copyfile(ROOT / 'site/generate.cljk', out / 'generator.cljk')
-    for authority,name in zip(authorities,('embench-parity.json','safety-claims.edn','docs-release.edn')): shutil.copyfile(authority,out/name)
+    for authority,name in zip(authorities,('embench-parity.json','claims.kotoba','docs-release.edn')): shutil.copyfile(authority,out/name)
     lock = out / 'project.ksl'
     lock.write_text('KSL1\nentry /src/site/native/home_evidence_template_file.kotoba\nroot /src\n' +
                     ''.join('file ' + sha(out / path) + ' /' + path + '\n' for _, path in sorted(source, key=lambda x: x[1])))
@@ -117,11 +143,21 @@ def main():
             return {'tag':tag,'sha256':hashlib.sha256(r.stdout).hexdigest()}
         with ThreadPoolExecutor(max_workers=3) as pool: results = list(pool.map(check, selected))
         invoke(image, '../ja', expected=7)
-        for name in ('generator.cljk','embench-parity.json','safety-claims.edn','docs-release.edn'):
+        for name in ('generator.cljk','embench-parity.json','claims.kotoba','docs-release.edn'):
             src=out/name; original=src.read_bytes()
             try:
-                mutated = original.replace(b':tcb', b':missing-tcb', 1) if name == 'safety-claims.edn' else original + b' '
-                src.write_bytes(mutated);invoke(image, 'en', expected=7)
+                if name == 'claims.kotoba':
+                    baseline = invoke(image, 'en', expected=42).stdout
+                    src.write_bytes(original + b'\n; harmless comment\n')
+                    if invoke(image, 'en', expected=42).stdout != baseline:
+                        raise ValueError('claims.kotoba whitespace/comment invariance failed')
+                    for mutated in (
+                        original.replace(b'(:tcb', b'(:missing-tcb', 1),
+                        original.replace(b'(:as-of "2026-12-14")', b'(:as-of #inst "2026-12-14")', 1),
+                    ):
+                        src.write_bytes(mutated); invoke(image, 'en', expected=7)
+                else:
+                    src.write_bytes(original + b' '); invoke(image, 'en', expected=7)
             finally: src.write_bytes(original)
     finally:
         if fd != 3:
