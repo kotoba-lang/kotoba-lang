@@ -115,7 +115,10 @@ export interface DomainReport {
 export interface RepoConsistencyReport {
   readonly ok: boolean;
   readonly surfaceStatusProfileVersion: number;
+  readonly surfaceStatusAsOf: string;
+  readonly surfaceMatrixAsOfSynced: boolean;
   readonly surfaceStatusInvariantsChecked: readonly string[];
+  readonly nativeStdlibSuitesRegistered: readonly string[];
   readonly oacLayerWeightSumBp: number;
   readonly oacSurfaceWeightSumBp: number;
   readonly oacStrictCompatBp: number;
@@ -677,20 +680,34 @@ function sumCapturedIntegers(text: string, pattern: RegExp): number {
 
 export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
   const surfaceStatusPath = join(repoRoot, "lang", "surface-status.edn");
+  const surfaceMatrixPath = join(repoRoot, "docs", "lang", "surface-matrix.md");
+  const nativeJsonPath = join(repoRoot, "native", "native.json");
   const oacPath = join(repoRoot, "lang", "aiueos-aosp-compat-ontology.kotoba");
   const maturityMdPath = join(repoRoot, "docs", "maturity.md");
 
   const surfaceText = readFileSync(surfaceStatusPath, "utf8");
+  const surfaceMatrixText = readFileSync(surfaceMatrixPath, "utf8");
+  const nativeJsonText = readFileSync(nativeJsonPath, "utf8");
   const oacText = readFileSync(oacPath, "utf8");
   const maturityText = readFileSync(maturityMdPath, "utf8");
 
-  // 1. lang/surface-status.edn consistency
+  // 1. lang/surface-status.edn & docs/lang/surface-matrix.md & native/native.json consistency
   const profileMatch = /:kotoba\.lang\.surface-status\/profile-version\s+(\d+)/.exec(surfaceText);
   const profileVersion = profileMatch ? Number.parseInt(profileMatch[1]!, 10) : -1;
   if (profileVersion !== 6) {
     throw new StackMaturityValidationError(
       "REPO_CONSISTENCY_MISMATCH",
       `Expected lang/surface-status.edn profile-version 6, got ${profileVersion}`,
+    );
+  }
+  const asOfMatch = /:kotoba\.lang\.surface-status\/as-of\s+"([^"]+)"/.exec(surfaceText);
+  const surfaceStatusAsOf = asOfMatch?.[1] ?? "";
+  const surfaceMatrixAsOfSynced =
+    surfaceStatusAsOf.length > 0 && surfaceMatrixText.includes(`| as-of | ${surfaceStatusAsOf} |`);
+  if (!surfaceMatrixAsOfSynced) {
+    throw new StackMaturityValidationError(
+      "REPO_CONSISTENCY_MISMATCH",
+      `docs/lang/surface-matrix.md is out of sync with lang/surface-status.edn as-of "${surfaceStatusAsOf}"`,
     );
   }
   const requiredInvariants = [
@@ -704,6 +721,23 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
       throw new StackMaturityValidationError(
         "REPO_CONSISTENCY_MISMATCH",
         `lang/surface-status.edn missing expected invariant ${inv}`,
+      );
+    }
+  }
+  const requiredNativeStdlibSuites = [
+    "native/test/kotoba/lang/stdlib_text_coll_test.kotoba",
+    "native/test/kotoba/lang/capability_io_contract_test.kotoba",
+    "native/test/kotoba/lang/stdlib_map_set_algo_test.kotoba",
+    "native/test/kotoba/lang/stdlib_error_result_test.kotoba",
+    "native/test/kotoba/lang/capability_fs_net_envelope_test.kotoba",
+  ] as const;
+  const nativeSpec = JSON.parse(nativeJsonText) as { tests?: unknown };
+  const registeredTests = Array.isArray(nativeSpec.tests) ? nativeSpec.tests : [];
+  for (const suite of requiredNativeStdlibSuites) {
+    if (!registeredTests.includes(suite)) {
+      throw new StackMaturityValidationError(
+        "REPO_CONSISTENCY_MISMATCH",
+        `native/native.json missing registered native stdlib/capability suite ${suite}`,
       );
     }
   }
@@ -788,7 +822,10 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
   return {
     ok: true,
     surfaceStatusProfileVersion: profileVersion,
+    surfaceStatusAsOf,
+    surfaceMatrixAsOfSynced,
     surfaceStatusInvariantsChecked: requiredInvariants,
+    nativeStdlibSuitesRegistered: requiredNativeStdlibSuites,
     oacLayerWeightSumBp,
     oacSurfaceWeightSumBp,
     oacStrictCompatBp,
@@ -836,7 +873,7 @@ function formatSummary(report: StackMaturityReport): string {
   }
   lines.push("");
   lines.push(
-    `Repo Consistency: ok=${report.repoConsistency.ok} (profile=${report.repoConsistency.surfaceStatusProfileVersion}, oac=${report.repoConsistency.oacLayerWeightSumBp}/${report.repoConsistency.oacSurfaceWeightSumBp}bp, strict=${report.repoConsistency.oacStrictCompatBp}bp, qemu=${report.repoConsistency.oacFoundationQemuBp}bp, 7735hs=${report.repoConsistency.oacReferenceMachineConfirmedDate}, p5=${report.repoConsistency.oacReferenceMachinePhysicalP5Verified}, lspLink=${report.repoConsistency.maturityMdHasLspSetupLink}, x86Linux=${report.repoConsistency.maturityMdHasX86LinuxEvidence}, d6Pending=${report.repoConsistency.maturityMdD6HonestlyPending})`,
+    `Repo Consistency: ok=${report.repoConsistency.ok} (profile=${report.repoConsistency.surfaceStatusProfileVersion}, surfaceAsOf=${report.repoConsistency.surfaceStatusAsOf}, matrixSynced=${report.repoConsistency.surfaceMatrixAsOfSynced}, nativeStdlibSuites=${report.repoConsistency.nativeStdlibSuitesRegistered.length}, oac=${report.repoConsistency.oacLayerWeightSumBp}/${report.repoConsistency.oacSurfaceWeightSumBp}bp, strict=${report.repoConsistency.oacStrictCompatBp}bp, qemu=${report.repoConsistency.oacFoundationQemuBp}bp, 7735hs=${report.repoConsistency.oacReferenceMachineConfirmedDate}, p5=${report.repoConsistency.oacReferenceMachinePhysicalP5Verified}, lspLink=${report.repoConsistency.maturityMdHasLspSetupLink}, x86Linux=${report.repoConsistency.maturityMdHasX86LinuxEvidence}, d6Pending=${report.repoConsistency.maturityMdD6HonestlyPending})`,
   );
   return lines.join("\n");
 }

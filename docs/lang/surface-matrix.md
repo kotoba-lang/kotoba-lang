@@ -8,7 +8,7 @@ Check: `kbb -M:surface-matrix --check`
 |---|---|
 | surface-status version | 1 |
 | profile version | 6 |
-| as-of | 2026-08-30 |
+| as-of | 2026-12-15 |
 | authority ADR | `docs/adr/ADR-kotoba-language-surface-status.md` |
 
 WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source.
@@ -69,7 +69,7 @@ WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source
 | `inline-fn-callbacks` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
 | `lazy-sequences` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
 | `library-heads` | `implemented-partial` | compiler-native-host, kir, kotoba-wasm, restricted-esm | subvec is :vector-i64 only (no :vector-f64 allocation to copy into). string-parse-i64 answers [:result :i64 :keyword], never traps and never wraps. |
-| `merge-with-head` | `not-yet-implemented` |  |  |
+| `merge-with-head` | `not-yet-implemented` |  | Frontend `merge-with` head remains :not-yet-implemented; bounded library-level map-merge / map-merge-with-op verified natively in native/test/kotoba/lang/stdlib_map_set_algo_test.kotoba (amu 82e89490, 2026-12-15). |
 | `module-type-parameters` | `implemented-partial` | compiler |  |
 | `multi-collection-map` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
 | `named-multi-arity-functions` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
@@ -78,13 +78,13 @@ WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source
 | `nested-destructuring` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm | Source and intermediate collection expressions are each evaluated exactly once. |
 | `ns-attr-map-declarations` | `implemented-partial` | compiler |  |
 | `option-flow` | `implemented-partial` | compiler, kir, kotoba-cljs, restricted-esm, wasm32 |  |
-| `portable-source-stdlib` | `implemented-partial` |  |  |
+| `portable-source-stdlib` | `implemented-partial` | compiler-native-host | Bounded native Amu stdlib (UTF-8/text, map/set/fold combinators, [:result T E]/:abort/diagnostics, capability-scoped FS+HTTP envelopes) verified natively (amu 82e89490, 2026-12-15); multi-arity export and wasm32 typed option/map remain open. |
 | `portable-value-model` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm | Primary Wasm preserves literal IDs while dynamic string results use allocation-checked descriptors with canonical content IDs; primary CLJS uses native immutable strings and symbols; compiler uses a distinct typed symbol value kind and checked dynamic construction, and its string operations share the UTF-8 byte-boundary contract. |
 | `protocol-and-record-dispatch` | `implemented-partial` | compiler, kir, kotoba-cljs, kotoba-wasm, wasm32 |  |
 | `pure-s-expression-core` | `implemented-partial` | compiler | ADR-544 step 1 pure heads, admitted by the frontend as desugars onto primitives it already had, so nothing new reaches a backend. They carry no authority of their own: perform resolves through the same capability registry as cap-call, contributes the same effect row, and is refused by the same :pure-product head set; ref takes one simple symbol and evaluates to it, which is naming a definition and not dereferencing a content address. The grammar authority admits the same four (`:sugar :pure-s-expression-core`), carried to all five copies in the 2026-09-06 wave. |
 | `record-schema-values` | `implemented-partial` | compiler, kotoba-kir, kotoba-wasm |  |
 | `reduce-function` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
-| `reduce-over-typed-set` | `not-yet-implemented` |  |  |
+| `reduce-over-typed-set` | `not-yet-implemented` |  | Frontend `reduce` over typed sets remains :not-yet-implemented; bounded library folds (reduce-doc-i64-set, reduce-doc-set-union, reduce-i64-bounded) verified natively in native/test/kotoba/lang/stdlib_map_set_algo_test.kotoba (amu 82e89490, 2026-12-15). |
 | `refer-clojure-no-op` | `implemented` | compiler |  |
 | `release-integration` | `implemented-partial` |  |  |
 | `require-refer` | `implemented-partial` | compiler |  |

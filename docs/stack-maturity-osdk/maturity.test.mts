@@ -147,6 +147,9 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     const consistency = verifyRepoConsistency(repoRoot);
     assert.equal(consistency.ok, true);
     assert.equal(consistency.surfaceStatusProfileVersion, 6);
+    assert.equal(consistency.surfaceStatusAsOf, "2026-12-15");
+    assert.equal(consistency.surfaceMatrixAsOfSynced, true);
+    assert.equal(consistency.nativeStdlibSuitesRegistered.length, 5);
     assert.equal(consistency.oacLayerWeightSumBp, 1000);
     assert.equal(consistency.oacSurfaceWeightSumBp, 1000);
     assert.equal(consistency.oacStrictCompatBp, 36);
