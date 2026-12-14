@@ -1,7 +1,7 @@
-<!-- Generated from lang/specs/ontology-as-code.kotoba (Ontology CID: bafyreifbnwjejv5yvfcuw6kptd334jolaoo5h4fc4ol5kk56gvuyebte3e); DO NOT EDIT BY HAND. -->
+<!-- Generated from lang/specs/ontology-as-code.kotoba (Ontology CID: bafyreieoo5jgie6l4zczd2k3ycoy2eoj6fyjwcl2hpif6zruxn4ytr7qzy); DO NOT EDIT BY HAND. -->
 # Kotoba Ontology-as-Code (OaC) Specification (`kotoba/oac/v1`)
 
-> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code.kotoba`](../../lang/specs/ontology-as-code.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreifbnwjejv5yvfcuw6kptd334jolaoo5h4fc4ol5kk56gvuyebte3e`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
+> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code.kotoba`](../../lang/specs/ontology-as-code.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreieoo5jgie6l4zczd2k3ycoy2eoj6fyjwcl2hpif6zruxn4ytr7qzy`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
 
 Status: **proposed normative specification** · Scope: **KOTOBA-985** · As of: **2026-12-14**  
 Authority repository: `kotoba-lang/kotoba-lang`
@@ -22,10 +22,10 @@ Verified Ontology DAG-CBOR Closure:
 
 | Module Path | Ontology Module | DAG-CBOR Bytes | Ontology CID (`:cid/ontology`) |
 | --- | --- | --- | --- |
-| `lang/ontology-as-code.kotoba` | `kotoba.ontology.core` | 37337 | `bafyreicurtces4rwppcoypbftfakaqbric3ephzijgqwv2s7f6pqtp55ii` |
+| `lang/ontology-as-code.kotoba` | `kotoba.ontology.core` | 41462 | `bafyreiemkeqic326xq3piqhwvhgvylx5guujy2okcmdkx6cy33crh2yflq` |
 | `lang/ontology-as-code-docs.kotoba` | `kotoba.ontology.docs` | 14837 | `bafyreie4ykxwgtkws33t6zfn7qptvtmleaoswqnswozrqemno3eqvlgam4` |
 | `lang/ontology-as-code-examples.kotoba` | `kotoba.ontology.examples` | 6346 | `bafyreibkkb5hn7wvak3hoe2qvi5zhs3m2oiwuvfnmidz56566byyi3w54q` |
-| `lang/specs/ontology-as-code.kotoba` | `kotoba.spec.ontology-as-code` | 43725 | `bafyreifbnwjejv5yvfcuw6kptd334jolaoo5h4fc4ol5kk56gvuyebte3e` |
+| `lang/specs/ontology-as-code.kotoba` | `kotoba.spec.ontology-as-code` | 46488 | `bafyreieoo5jgie6l4zczd2k3ycoy2eoj6fyjwcl2hpif6zruxn4ytr7qzy` |
 
 This specification defines **Kotoba Ontology-as-Code (OaC)** as a canonical **pure Kotoba S-form** vocabulary on the IPLD Data Model (`lang/pure-form.ipldsch`). It changes **no** `payload-v2` Definition CID, **no** existing `lang/*.edn` consumer, and **no** runtime authority boundary.
 
@@ -127,6 +127,20 @@ Only the following 20 declaration/value heads (15 core ontology heads + 5 specif
 
 Value constructor form: `(cid <cid-kind-kw> "<cidv1-base32>")` — constructs a kind-tagged CID reference. Bare untyped CID strings in CID-typed slots MUST be rejected or checked against the slot's declared CID kind.
 
+### 3.1.1 Extended Columnar/Vector Datatypes & Schema-Optimization Metadata (`KOTOBA-984`)
+
+So that Kotoba (`kotoba/oac/v1`), Kotobase selective indexing (`ADR-kotoba-ipld-layout-and-schema-optimization.md` §2.3), and Yataverse `snapshot/v2` share a single declarative SSOT without altering `payload-v2` Definition CIDs, `lang/ontology-as-code.kotoba` defines two additional canonical datatypes (`:kotoba/Decimal128`, `:kotoba/Vector`, refused in `payload-v2` DefCID like `:kotoba/F32`) and five pure-data schema-optimization metadata properties (NEVER affecting `payload-v2` DefCID or minting authority):
+
+| Datatype / Property | Shape / Allowed Values | Contract / Default Rule | Fail-Closed L1 Rejection Code |
+| --- | --- | --- | --- |
+| `:kotoba/Decimal128` | `:bytes` / Arrow `decimal128` / `xsd:decimal` | Exact 16-byte signed two's-complement unscaled little-endian integer with `:precision` (`1..38`) and `:scale`; refused in `payload-v2` DefCID | — |
+| `:kotoba/Vector` | `:bytes` / Arrow `fixed_size_list<float32>` | Packed IEEE-754 little-endian `float32` vector with `:dimension` and `:similarity-metric` (`#{:cosine :dot :l2}`); refused in `payload-v2` DefCID | — |
+| `:index-roles` (`:kotoba/index-roles`) | Non-empty set subset of `#{:eavt :avet :vaet :aevt}` | Defaults to `#{:eavt}` (selective indexing per `KOTOBA-984` ADR §2.3) | `:oac/invalid-index-role` |
+| `:key-visibility` (`:kotoba/key-visibility`) | `:ordered-plaintext` / `:opaque-unordered` | `:opaque-unordered` enforces fail-closed range refusal (`:kotobase.storage/opaque-unordered-range-refused` per `ADR-2609060000`) and MUST NOT be paired with `:avet` in `:index-roles` | `:oac/invalid-key-visibility`, `:oac/opaque-unordered-avet-range-conflict` |
+| `:storage-tier` (`:kotoba/storage-tier`) | `:inline-datom` / `:columnar-arrow` / `:external-fbl` | Routes large bytes, vectors, and analytics out of small-block Datom indexes | `:oac/invalid-storage-tier` |
+| `:temporal-mode` (`:kotoba/temporal-mode`) | `:tx-only` / `:bitemporal` | Declares transaction-time only vs bitemporal history tracking | `:oac/invalid-temporal-mode` |
+| `:loss-declaration` (`:kotoba/loss-declaration`) | Vector of explicit loss codes / descriptions | Required on every `(projection ...)` naming distinctions collapsed when projecting to OSDK binary links, Arrow tables, JSON-LD, Turtle, or Markdown | `:oac/invalid-module-header` |
+
 ### 3.2 Declared Classes (Projected from Ontology Graph)
 
 The table below is projected directly from `(class ...)` declarations in `lang/ontology-as-code.kotoba` and `lang/ontology-as-code-docs.kotoba`:
@@ -225,7 +239,7 @@ Full validated examples live in [`lang/ontology-as-code-examples.kotoba`](../../
   (:meaning "Appends a new immutable ontology claim revision root. :validate-only performs pure L0/L1/L2 checks without committing; :validate-and-execute requires host capability intersection and emits a mandatory causal receipt."))
 ```
 
-_Verified ontology references:_ `:kotoba/Resource`, `:kotoba/Artifact`, `:kotoba/ProgramVersion`, `:kotoba/Review`, `:kotoba/SafetyClaim`, `:kotoba/ProductDefault`, `:kotoba/Capability`, `:kotoba/ActionContract`, `:kotoba/ProjectionContract`, `:kotoba/SpecDocument`, `:kotoba/SpecSection`, `:kotoba/DecisionRecord`, `:kotoba/NonGoal`, `:kotoba/MigrationPhase`, `:kotoba/depends-on`, `:kotoba/has-review`, `:kotoba/has-section`, `:kotoba/has-decision-record`, `:oac/closed-declaration-heads`, `:t3-confinement`, `:action/admit-claim-revision`
+_Verified ontology references:_ `:kotoba/Resource`, `:kotoba/Artifact`, `:kotoba/ProgramVersion`, `:kotoba/Review`, `:kotoba/SafetyClaim`, `:kotoba/ProductDefault`, `:kotoba/Capability`, `:kotoba/ActionContract`, `:kotoba/ProjectionContract`, `:kotoba/SpecDocument`, `:kotoba/SpecSection`, `:kotoba/DecisionRecord`, `:kotoba/NonGoal`, `:kotoba/MigrationPhase`, `:kotoba/depends-on`, `:kotoba/has-review`, `:kotoba/has-section`, `:kotoba/has-decision-record`, `:oac/closed-declaration-heads`, `:kotoba/Decimal128`, `:kotoba/Vector`, `:kotoba/index-roles`, `:kotoba/key-visibility`, `:kotoba/storage-tier`, `:kotoba/temporal-mode`, `:kotoba/loss-declaration`, `:oac/valid-index-roles`, `:oac/valid-key-visibility`, `:oac/opaque-unordered-forbids-avet-range`, `:oac/valid-storage-tier`, `:oac/valid-temporal-mode`, `:t3-confinement`, `:action/admit-claim-revision`
 
 ---
 
@@ -326,6 +340,11 @@ Checkers evaluate L0 before L1, and L1 before L2, returning structured rejection
 | `:oac/evidence-locator-complete` | `:L1` | `:oac/invalid-evidence-locator` | Every evidence-locator MUST carry a valid typed CID and an explicit IPLD path vector (empty [] only for whole-block root). |
 | `:oac/cid-is-not-authority` | `:L1` | `:oac/authority-mint-from-cid` | An ActionContract MUST NOT derive authority from CID possession, IRI naming, or ontology membership; effectful actions require :authority-source :host-grant-intersection and :receipt-required true. |
 | `:oac/action-requires-capabilities` | `:L1` | `:oac/action-missing-capability` | An ActionContract with a non-empty :effect-row MUST declare a non-empty :capabilities set and MUST support :validate-only dry-run alongside :validate-and-execute. |
+| `:oac/valid-index-roles` | `:L1` | `:oac/invalid-index-role` | When declared on a property, :index-roles MUST be a non-empty set drawn strictly from #{:eavt :avet :vaet :aevt} (default #{:eavt}). |
+| `:oac/valid-key-visibility` | `:L1` | `:oac/invalid-key-visibility` | When declared on a property, :key-visibility MUST be either :ordered-plaintext or :opaque-unordered. |
+| `:oac/opaque-unordered-forbids-avet-range` | `:L1` | `:oac/opaque-unordered-avet-range-conflict` | A property declaring :key-visibility :opaque-unordered MUST NOT declare ordered :avet in :index-roles (fail-closed per ADR-2609060000). |
+| `:oac/valid-storage-tier` | `:L1` | `:oac/invalid-storage-tier` | When declared on a property or class, :storage-tier MUST be one of :inline-datom, :columnar-arrow, or :external-fbl. |
+| `:oac/valid-temporal-mode` | `:L1` | `:oac/invalid-temporal-mode` | When declared on a property or class, :temporal-mode MUST be either :tx-only or :bitemporal. |
 | `:oac/names-are-metadata-only` | `:L2` | `:oac/name-used-as-identity` | Queries and joins over content-addressed entities MUST key on typed CID, never on :display-name. |
 | `:oac/derivation-pinned-inputs` | `:L2` | `:oac/derivation-unpinned-inputs` | Derivation re-verification MUST compare dataRootCid and ruleSetCid against caller-pinned expectations and verify that submitted steps reach the conclusion. |
 | `:oac/spec-references-resolve` | `:L1` | `:oac/dangling-reference` | Every ontology ID referenced in a spec-document, spec-section, or decision-record (classes, relations, invariants, actions, projections, claims, sections, non-goals, migration-phases, or superseded-by ADRs) MUST resolve within the module or its explicit imports. |
@@ -405,12 +424,13 @@ The conformance suite under [`lang/ontology-as-code-conformance/`](../../lang/on
 
 ### 9.1 Conformance Fixtures (Projected from `lang/ontology-as-code-conformance/manifest.kotoba`)
 
-- **Core positive fixtures (4):**
+- **Core positive fixtures (5):**
   - `positive/minimal_ontology_module.kotoba` — Valid minimal pure Kotoba S-form ontology module covering core declaration heads.
   - `positive/program_version_and_review.kotoba` — Valid ProgramVersion + Review + EvidenceLocator + RuleSet with strict CID-kind separation.
   - `positive/safety_and_product_claims.kotoba` — Valid SafetyClaim and ProductDefault with TCB, negative evidence, residual risk, and valid qualification states.
   - `positive/action_validate_and_execute.kotoba` — Valid kinetic ActionContract with effect row, capabilities, validate-only/validate-and-execute, receipt, and host-grant authority.
-- **Core negative fixtures (10, each asserting a distinct fail-closed rejection code):**
+  - `positive/schema_optimization_extensions.kotoba` — Valid KOTOBA-984 schema-optimization extensions using :kotoba/Decimal128, :kotoba/Vector, :index-roles, :key-visibility, :storage-tier, :temporal-mode, and :loss-declaration.
+- **Core negative fixtures (15, each asserting a distinct fail-closed rejection code):**
   - `negative/cid_kind_conflation.kotoba` -> `:oac/cid-kind-conflation` — Rejects using a :cid/source-form CID where :cid/definition-v2 is required.
   - `negative/claim_missing_tcb.kotoba` -> `:oac/claim-missing-tcb` — Rejects a SafetyClaim omitting its trusted computing base (:tcb).
   - `negative/claim_missing_residual_risk.kotoba` -> `:oac/claim-missing-residual-risk` — Rejects a ProductDefault omitting its :residual-risk boundary.
@@ -421,6 +441,11 @@ The conformance suite under [`lang/ontology-as-code-conformance/`](../../lang/on
   - `negative/unknown_declaration_head.kotoba` -> `:oac/unknown-declaration-head` — Rejects ambient macro / unrecognized declaration head (defmacro) inside (ontology ...).
   - `negative/invalid_evidence_locator.kotoba` -> `:oac/invalid-evidence-locator` — Rejects an evidence-locator missing its IPLD :path vector.
   - `negative/action_missing_capability.kotoba` -> `:oac/action-missing-capability` — Rejects an effectful ActionContract declaring an empty :capabilities set.
+  - `negative/invalid_index_role.kotoba` -> `:oac/invalid-index-role` — Rejects an unknown Datom index role outside #{:eavt :avet :vaet :aevt}.
+  - `negative/opaque_unordered_avet_conflict.kotoba` -> `:oac/opaque-unordered-avet-range-conflict` — Rejects combining :key-visibility :opaque-unordered with ordered :avet in :index-roles.
+  - `negative/invalid_key_visibility.kotoba` -> `:oac/invalid-key-visibility` — Rejects an unknown :key-visibility value outside #{:ordered-plaintext :opaque-unordered}.
+  - `negative/invalid_storage_tier.kotoba` -> `:oac/invalid-storage-tier` — Rejects an unknown :storage-tier value outside #{:inline-datom :columnar-arrow :external-fbl}.
+  - `negative/invalid_temporal_mode.kotoba` -> `:oac/invalid-temporal-mode` — Rejects an unknown :temporal-mode value outside #{:tx-only :bitemporal}.
 - **Spec & ADR Markdown projection fixtures (5: 1 positive, 4 negative):**
   - `positive/spec_document_and_adr.kotoba` (accept) — Valid spec-document + spec-section + decision-record + non-goal + migration-phase referencing real ontology IDs.
   - `negative/spec_section_dangling_reference.kotoba` -> `:oac/dangling-reference` — Rejects a spec-section referencing a nonexistent invariant/action/class.

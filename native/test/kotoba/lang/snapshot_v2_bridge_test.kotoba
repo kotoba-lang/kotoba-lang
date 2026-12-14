@@ -1,0 +1,337 @@
+;; Native Amu test suite for kotoba.lang.snapshot-v2-bridge
+;; (KOTOBA-984, ADR-0050 §4 #1, ADR-2609060000, ADR-2610101200).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.snapshot-v2-bridge-test
+  (:require [kotoba.lang.snapshot-v2-bridge :as b]))
+
+(defn- check [ok :bool] :i64 (if ok 0 1))
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- ds [s :string] :document (document-string s))
+(defn- di [n :i64] :document (document-i64 n))
+(defn- db [v :bool] :document (document-bool v))
+
+(defn- get-k [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+
+(defn- get-s [m :document k :string] :document
+  (option-value-of [:option :document] (document-get m (ds k)) (document-null)))
+
+(defn- text-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- nth-doc [v :document i :i64] :document
+  (option-value-of [:option :document] (document-vector-at v i) (document-null)))
+
+(defn- pad5 [n :i64] :string
+  (let [s (string-from-i64 n)
+        len (string-byte-length s)]
+    (cond (= len 1) (string-concat "0000" s)
+          (= len 2) (string-concat "000" s)
+          (= len 3) (string-concat "00" s)
+          (= len 4) (string-concat "0" s)
+          :else s)))
+
+(defn- build-k400-entries-cbor [] :vector-i64
+  ;; Encode canonical CBOR array of 400 [key, i] pairs:
+  ;; array(400) header = 0x99 0x01 0x90 (major 4, ai=25, uint16 BE 400)
+  (loop [i 0 out [153 1 144]]
+    (if (= i 400)
+      out
+      (let [pair-bs (b/cbor-encode-doc (document-vector (ds (string-concat "k" (pad5 i))) (di i)))
+            n (vector-count pair-bs)
+            next-out (loop [j 0 acc out]
+                       (if (= j n) acc (recur (+ j 1) (vector-conj acc (vector-at pair-bs j)))))]
+        (recur (+ i 1) next-out)))))
+
+(defn- flip-bit [bs :vector-i64 idx :i64] :vector-i64
+  (let [n (vector-count bs)]
+    (loop [i 0 out (vector-alloc n)]
+      (if (= i n)
+        out
+        (let [v (vector-at bs i)]
+          (recur (+ i 1) (vector-assoc! out i (if (= i idx) (bit-xor v 1) v))))))))
+
+(defn- test-i64-and-f64 [] :i64
+  (let [pos-i64 9007199255975559
+        neg-i64 -9007199262395313
+        k-neg (b/encode-i64-key neg-i64)
+        k-m1 (b/encode-i64-key -1)
+        k-zero (b/encode-i64-key 0)
+        k-pos (b/encode-i64-key pos-i64)
+        dec-pos (b/decode-i64-key k-pos)
+        dec-neg (b/decode-i64-key k-neg)
+        ;; Exact I64 CBOR round-trip
+        cbor-ints (b/cbor-encode-doc (document-vector (di pos-i64) (di neg-i64)))
+        dec-ints (b/cbor-decode-doc cbor-ints)
+        dec-vec (get-k dec-ints :value)
+        ;; Bit-exact F64 (1/7 and -0.0) + NaN/Inf refusal
+        f64-one-seventh (b/hex->bytes "3fc2492492492492")
+        f64-neg-zero (b/hex->bytes "8000000000000000")
+        f64-qnan (b/hex->bytes "7ff8000000000000")
+        f64-pinf (b/hex->bytes "7ff0000000000000")
+        f64-ninf (b/hex->bytes "fff0000000000000")
+        cbor-f1 (b/encode-exact-f64-cbor f64-one-seventh)
+        cbor-f2 (b/encode-exact-f64-cbor f64-neg-zero)
+        dec-f1 (b/cbor-decode-doc cbor-f1)
+        dec-f2 (b/cbor-decode-doc cbor-f2)]
+    (+
+      (check (< (b/compare-lex-utf8 k-neg k-m1) 0))
+      (check (< (b/compare-lex-utf8 k-m1 k-zero) 0))
+      (check (< (b/compare-lex-utf8 k-zero k-pos) 0))
+      (check (and (bool-of (get-k dec-pos :ok)) (= (i64-of (get-k dec-pos :value)) pos-i64)))
+      (check (and (bool-of (get-k dec-neg :ok)) (= (i64-of (get-k dec-neg :value)) neg-i64)))
+      (check (bool-of (get-k dec-ints :ok)))
+      (check (= (i64-of (nth-doc dec-vec 0)) pos-i64))
+      (check (= (i64-of (nth-doc dec-vec 1)) neg-i64))
+      (check (= :ok (b/check-f64-raw8 f64-one-seventh)))
+      (check (= :ok (b/check-f64-raw8 f64-neg-zero)))
+      (check (= :ipld/non-finite-f64 (b/check-f64-raw8 f64-qnan)))
+      (check (= :ipld/non-finite-f64 (b/check-f64-raw8 f64-pinf)))
+      (check (= :ipld/non-finite-f64 (b/check-f64-raw8 f64-ninf)))
+      (check (= 0 (vector-count (b/encode-exact-f64-cbor f64-qnan))))
+      (check (and (bool-of (get-k dec-f1 :ok))
+                  (string=? (text-of (get-k (get-k dec-f1 :value) :hex)) "3fc2492492492492")))
+      (check (and (bool-of (get-k dec-f2 :ok))
+                  (string=? (text-of (get-k (get-k dec-f2 :value) :hex)) "8000000000000000"))))))
+
+(defn- test-prolly-golden-400 [] :i64
+  ;; Golden vector from KOTOBA-984 PR #947 & app-itonami-yataverse PR #398:
+  ;; k00000..k00399 -> 0..399, targetChunk = 32
+  ;; Expected root CID: bafyreict4d64gmmt6j33twjd5edmjckp65kxzrbd26tiyqwjhjqhuo3pom
+  (let [entries-cbor (build-k400-entries-cbor)
+        built (b/build-prolly-tree-cbor-entries entries-cbor 32)
+        root-cid (text-of (get-k built :root-cid))
+        blocks (get-k built :blocks)
+        lk0 (b/prolly-point-lookup blocks root-cid "k00000")
+        lk199 (b/prolly-point-lookup blocks root-cid "k00199")
+        lk399 (b/prolly-point-lookup blocks root-cid "k00399")
+        lkmiss (b/prolly-point-lookup blocks root-cid "k00999")
+        ;; Signed I64 Prolly range scan [lo, hi) with > 2^53 negative/positive values
+        neg-i64 -9007199262395313
+        pos-i64 9007199255975559
+        i64-entries (document-vector
+                      (document-vector (ds (b/encode-i64-key neg-i64)) (di 2))
+                      (document-vector (ds (b/encode-i64-key 0)) (di 3))
+                      (document-vector (ds (b/encode-i64-key pos-i64)) (di 1)))
+        i64-tree (b/build-prolly-tree-i64 i64-entries 32)
+        i64-root (text-of (get-k i64-tree :root-cid))
+        i64-blks (get-k i64-tree :blocks)
+        scan-neg (b/prolly-range-scan-i64 i64-blks i64-root :lexicographic-utf8 neg-i64 0)
+        scan-opaque (b/prolly-range-scan-i64 i64-blks i64-root :opaque-unordered neg-i64 0)]
+    (+
+      (check (string=? root-cid "bafyreict4d64gmmt6j33twjd5edmjckp65kxzrbd26tiyqwjhjqhuo3pom"))
+      (check (and (bool-of (get-k lk0 :ok)) (bool-of (get-k lk0 :found)) (= (i64-of (get-k lk0 :value)) 0)))
+      (check (and (bool-of (get-k lk199 :ok)) (bool-of (get-k lk199 :found)) (= (i64-of (get-k lk199 :value)) 199)))
+      (check (and (bool-of (get-k lk399 :ok)) (bool-of (get-k lk399 :found)) (= (i64-of (get-k lk399 :value)) 399)))
+      (check (and (bool-of (get-k lkmiss :ok)) (not (bool-of (get-k lkmiss :found)))))
+      ;; Half-open [neg-i64, 0) includes neg-i64 (eid 2) and excludes 0 (eid 3)!
+      (check (and (bool-of (get-k scan-neg :ok))
+                  (= 1 (document-count (get-k scan-neg :hits)))
+                  (= 2 (i64-of (nth-doc (nth-doc (get-k scan-neg :hits) 0) 1)))))
+      ;; :opaque-unordered fails closed!
+      (check (and (not (bool-of (get-k scan-opaque :ok)))
+                  (= :kotobase.storage/opaque-unordered-range-refused (kw-of (get-k scan-opaque :code)))))
+      (check (= :kotobase.storage/opaque-unordered-range-refused
+                (b/check-range-guard :opaque-unordered "a" "z")))
+      (check (= :kotobase.storage/empty-ordered-map-range
+                (b/check-range-guard :lexicographic-utf8 "k1" "k1")))
+      (check (= :ok (b/check-range-guard :lexicographic-utf8 "a" "z"))))))
+
+(defn- test-carv2-and-adl [] :i64
+  (let [b1 (b/cbor-encode-doc (document-map (ds "schema") (ds "yataverse.ontology.snapshot/v2")
+                                            (ds "adl_version") (di 1)))
+        c1 (b/make-cidv1-dag-cbor b1)
+        b2 (b/utf8-bytes "kotoba-984-raw-column-chunk")
+        c2 (b/make-cidv1-raw b2)
+        car (b/pack-carv2 (document-vector (ds c1))
+                          (document-vector (document-vector (ds c1) (ds (b/bytes->hex b1)))
+                                           (document-vector (ds c2) (ds (b/bytes->hex b2)))))
+        hdr (b/validate-carv2-header car)
+        got1 (b/carv2-get-verified-block car c1)
+        got2 (b/carv2-get-verified-block car c2)
+        ;; 1-bit tamper inside the CARv1 payload area (after header + c1 CID)
+        tampered-car (flip-bit car (- (+ 51 (i64-of (get-k hdr :data-size))) 2))
+        tamper-res (b/carv2-get-verified-block tampered-car c2)
+        ;; CIDv0 rejection
+        cidv0 "QmYjtig7VJQ6XsnUjqqJvj7QaMcCAwtrgNdahSiFofrE7o"
+        cidv0-res (b/carv2-get-verified-block car cidv0)
+        ;; ADL manifest validation
+        good-adl (document-map (ds "schema") (ds "yataverse.ontology.snapshot/v2") (ds "adl_version") (di 1))
+        bad-adl (document-map (ds "schema") (ds "yataverse.ontology.snapshot/v2") (ds "adl_version") (di 2))]
+    (+
+      (check (bool-of (get-k hdr :ok)))
+      (check (= 51 (i64-of (get-k hdr :data-offset))))
+      (check (and (bool-of (get-k got1 :ok))
+                  (string=? (text-of (get-k got1 :payload-hex)) (b/bytes->hex b1))))
+      (check (and (bool-of (get-k got2 :ok))
+                  (string=? (text-of (get-k got2 :payload-hex)) (b/bytes->hex b2))))
+      (check (and (not (bool-of (get-k tamper-res :ok)))
+                  (= :block/cid-mismatch (kw-of (get-k tamper-res :code)))))
+      (check (and (not (bool-of (get-k cidv0-res :ok)))
+                  (= :car/cidv0-rejected (kw-of (get-k cidv0-res :code)))))
+      (check (= :car/cidv0-rejected (b/validate-cidv1 cidv0)))
+      (check (= :car/cidv0-rejected (b/verify-block cidv0 b2)))
+      (check (= :block/cid-mismatch (b/verify-block c2 (flip-bit b2 0))))
+      (check (= :ok (b/validate-adl-manifest good-adl)))
+      (check (= :snapshot-v2/unsupported-adl-version (b/validate-adl-manifest bad-adl))))))
+
+(defn- test-logical-commit-v2 [] :i64
+  (let [s0 "bafyreidurzpnqfjdxzxnzeipdebipkmkushheiu7t5mm24sba6xu6b7cwy"
+        s1 "bafyreicl6ujc6ncfktctxxroxognfn7d2fqavvrryoc2lv6m4i6hpbkfti"
+        s2 "bafyreib4oafkwcwsvzyxjysuwmsb2zigmiece4pihcwzoekssg4fk34cha"
+        s-other "bafyreihzlbfbvi3w24l3n6ofovirnqvyj74zkwtld6pqaor2qg4zk26wgi"
+        col-cid "bafyreigsrluvzx5at6bkkeu4p3wd63r6hzefp2vq2euvpeaq4tylcllzgu"
+        csr-cid "bafyreifx7gocmnkklgl4sot4le6aletds4jmqxngn6t2ehxzcagllaxlnq"
+        cidv0 "QmYjtig7VJQ6XsnUjqqJvj7QaMcCAwtrgNdahSiFofrE7o"
+        p-a "bafyreia000000000000000000000000000000000000000000000000000000"
+        p-b "bafyreib000000000000000000000000000000000000000000000000000000"
+        ;; Genesis v1 commit (0 parents, epoch 0)
+        genesis (document-map (ds "format") (ds "kotobase.logical-commit/v1")
+                              (ds "parents") (document-vector)
+                              (ds "epoch") (di 0)
+                              (ds "database_id") (ds "db:kotoba-main")
+                              (ds "schema_root") (ds s0)
+                              (ds "model_contract_root") (ds s0)
+                              (ds "admission_policy_root") (ds s0))
+        ;; Parent A (epoch 2, schema s1 evolved additively from s0)
+        parent-a (document-map (ds "format") (ds "kotobase.logical-commit/v1")
+                               (ds "parents") (document-vector (ds "bafyreigen"))
+                               (ds "epoch") (di 2)
+                               (ds "database_id") (ds "db:kotoba-main")
+                               (ds "schema_root") (ds s1)
+                               (ds "schema_evolution_mode") (ds "additive")
+                               (ds "schema_evolution_chain") (document-vector (ds s0) (ds s1))
+                               (ds "model_contract_root") (ds s0)
+                               (ds "admission_policy_root") (ds s0))
+        ;; Parent B (epoch 3, schema s0)
+        parent-b (document-map (ds "format") (ds "kotobase.logical-commit/v1")
+                               (ds "parents") (document-vector (ds "bafyreigen"))
+                               (ds "epoch") (di 3)
+                               (ds "database_id") (ds "db:kotoba-main")
+                               (ds "schema_root") (ds s0)
+                               (ds "schema_evolution_mode") (ds "additive")
+                               (ds "schema_evolution_chain") (document-vector (ds s0))
+                               (ds "model_contract_root") (ds s0)
+                               (ds "admission_policy_root") (ds s0))
+        parents-map (document-map (ds p-a) parent-a (ds p-b) parent-b)
+        ;; Valid v2 merge commit: epoch = 1 + max(2, 3) = 4, additive schema evolution s0 -> s1 -> s2, plus view roots
+        good-v2 (document-map (ds "format") (ds "kotobase.logical-commit/v2")
+                              (ds "merge_policy") (ds "kotobase.merge/v1")
+                              (ds "parents") (document-vector (ds p-a) (ds p-b))
+                              (ds "epoch") (di 4)
+                              (ds "database_id") (ds "db:kotoba-main")
+                              (ds "schema_root") (ds s2)
+                              (ds "schema_evolution_mode") (ds "additive")
+                              (ds "schema_evolution_chain") (document-vector (ds s0) (ds s1) (ds s2))
+                              (ds "model_contract_root") (ds s0)
+                              (ds "admission_policy_root") (ds s0)
+                              (ds "column_root") (ds col-cid)
+                              (ds "csr_root") (ds csr-cid)
+                              (ds "oac_schema_cid") (ds s2))
+        ;; Forged epoch (claims epoch 99 instead of 4)
+        forged-epoch (document-assoc good-v2 (ds "epoch") (di 99))
+        ;; Breaking schema divergence (declared breaking mode)
+        breaking-schema (document-assoc good-v2 (ds "schema_evolution_mode") (ds "breaking"))
+        ;; Divergent schema chain missing parent A's schema_root s1
+        divergent-chain (document-assoc good-v2 (ds "schema_evolution_chain") (document-vector (ds s0) (ds s-other) (ds s2)))
+        ;; Unsorted parents [p-b, p-a]
+        unsorted-parents (document-assoc good-v2 (ds "parents") (document-vector (ds p-b) (ds p-a)))
+        ;; CIDv0 in optional additive view root
+        bad-view-root (document-assoc good-v2 (ds "column_root") (ds cidv0))]
+    (+
+      (check (= :ok (b/validate-logical-commit genesis (document-map))))
+      (check (= :ok (b/validate-logical-commit good-v2 parents-map)))
+      (check (= :invalid-epoch (b/validate-logical-commit forged-epoch parents-map)))
+      (check (= :incompatible-schema-evolution (b/validate-logical-commit breaking-schema parents-map)))
+      (check (= :incompatible-schema-evolution (b/validate-logical-commit divergent-chain parents-map)))
+      (check (= :commit/unsorted-or-duplicate-parents (b/validate-logical-commit unsorted-parents parents-map)))
+      (check (= :car/cidv0-rejected (b/validate-logical-commit bad-view-root parents-map))))))
+
+(defn- test-framed-wire-bridge [] :i64
+  (let [;; 1. describe framed round-trip
+        req-desc (document-map (ds "op") (ds "describe")
+                               (ds "protocol") (ds "yataverse.kotobase.bridge/v1")
+                               (ds "requestId") (di 7))
+        resp-desc-frame (b/dispatch-bridge-frame (b/encode-bridge-frame req-desc))
+        dec-desc (b/decode-bridge-frame resp-desc-frame)
+        desc-env (get-k dec-desc :value)
+        desc-res (get-s desc-env "result")
+        ;; 2. verify_block ok + mismatch framed round-trip
+        sample-bytes (b/utf8-bytes "kotoba-amu-native-bridge-payload")
+        sample-cid (b/make-cidv1-raw sample-bytes)
+        req-vb-ok (document-map (ds "op") (ds "verify_block")
+                                (ds "protocol") (ds "yataverse.kotobase.bridge/v1")
+                                (ds "requestId") (di 8)
+                                (ds "cid") (ds sample-cid)
+                                (ds "payload") (document-map (kw :__cbor_type) (kw :bytes)
+                                                             (kw :hex) (ds (b/bytes->hex sample-bytes))))
+        resp-vb-ok (get-k (b/decode-bridge-frame (b/dispatch-bridge-frame (b/encode-bridge-frame req-vb-ok))) :value)
+        req-vb-bad (document-assoc req-vb-ok (ds "payload")
+                     (document-map (kw :__cbor_type) (kw :bytes)
+                                   (kw :hex) (ds (b/bytes->hex (flip-bit sample-bytes 0)))))
+        resp-vb-bad (get-k (b/decode-bridge-frame (b/dispatch-bridge-frame (b/encode-bridge-frame req-vb-bad))) :value)
+        ;; 3. check_range_guard fail-closed on :opaque-unordered
+        req-rg (document-map (ds "op") (ds "check_range_guard")
+                             (ds "protocol") (ds "yataverse.kotobase.bridge/v1")
+                             (ds "requestId") (di 9)
+                             (ds "comparator") (ds ":opaque-unordered")
+                             (ds "lo") (ds "a")
+                             (ds "hi") (ds "z"))
+        resp-rg (get-k (b/decode-bridge-frame (b/dispatch-bridge-frame (b/encode-bridge-frame req-rg))) :value)
+        ;; 4. traverse_2hop over verified CSR block
+        csr-doc (document-map (ds "adj") (document-map (ds "1") (document-vector (di 2) (di 3))
+                                                       (ds "2") (document-vector (di 4))
+                                                       (ds "3") (document-vector (di 4) (di 5))))
+        csr-bytes (b/cbor-encode-doc csr-doc)
+        csr-cid (b/make-cidv1-dag-cbor csr-bytes)
+        req-2hop (document-map (ds "op") (ds "traverse_2hop")
+                               (ds "protocol") (ds "yataverse.kotobase.bridge/v1")
+                               (ds "requestId") (di 10)
+                               (ds "rootCid") (ds csr-cid)
+                               (ds "blocks") (document-map (ds csr-cid) (ds (b/bytes->hex csr-bytes)))
+                               (ds "startEid") (di 1))
+        resp-2hop (get-k (b/decode-bridge-frame (b/dispatch-bridge-frame (b/encode-bridge-frame req-2hop))) :value)
+        nodes-2hop (get-s (get-s resp-2hop "result") "nodes")
+        ;; 5. Truncated frame & length mismatch fail closed
+        trunc-dec (b/decode-bridge-frame [1 2])
+        badlen-dec (b/decode-bridge-frame [10 0 0 0 1 2])]
+    (+
+      (check (bool-of (get-k dec-desc :ok)))
+      (check (bool-of (get-s desc-env "ok")))
+      (check (= 7 (i64-of (get-s desc-env "requestId"))))
+      (check (string=? "yataverse.kotobase.bridge/v1" (text-of (get-s desc-res "protocolVersion"))))
+      (check (not (bool-of (get-s desc-res "wasmRequired"))))
+      (check (bool-of (get-s desc-res "supportsExactI64")))
+      (check (bool-of (get-s desc-res "supportsBitExactF64")))
+      (check (= 1025 (i64-of (get-s desc-res "carv2IndexCodec"))))
+      (check (= 51 (i64-of (get-s desc-res "carv2DataOffset"))))
+      (check (bool-of (get-s resp-vb-ok "ok")))
+      (check (and (not (bool-of (get-s resp-vb-bad "ok")))
+                  (string=? ":block/cid-mismatch" (text-of (get-s resp-vb-bad "code")))))
+      (check (and (not (bool-of (get-s resp-rg "ok")))
+                  (string=? ":kotobase.storage/opaque-unordered-range-refused" (text-of (get-s resp-rg "code")))))
+      (check (and (bool-of (get-s resp-2hop "ok"))
+                  (= 4 (document-count nodes-2hop))
+                  (= 2 (i64-of (nth-doc nodes-2hop 0)))
+                  (= 5 (i64-of (nth-doc nodes-2hop 3)))))
+      (check (and (not (bool-of (get-k trunc-dec :ok)))
+                  (= :bridge/truncated-frame (kw-of (get-k trunc-dec :code)))))
+      (check (and (not (bool-of (get-k badlen-dec :ok)))
+                  (= :bridge/frame-length-mismatch (kw-of (get-k badlen-dec :code))))))))
+
+(defn main [] :i64
+  (+ (test-i64-and-f64)
+     (test-prolly-golden-400)
+     (test-carv2-and-adl)
+     (test-logical-commit-v2)
+     (test-framed-wire-bridge)))
