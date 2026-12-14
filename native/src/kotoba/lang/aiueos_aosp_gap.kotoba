@@ -1,0 +1,548 @@
+;; Native Amu-selfhost AIUEOS x Android AOSP / LineageOS 24.0 Compatibility
+;; Gap, ISA Parity, C-Free Purity, TOC Bottleneck & Dijkstra Calculator
+;; (KOTOBA-1045 / KOTOBA-1046).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, zero C/JVM fallback.
+;;
+;; Mirrors lang/aiueos-aosp-compat-ontology.kotoba (10 layers L0..L9 summing to
+;; 1000 bp; 36 CompatSurfaces summing to 1000 bp and 1,264 pinned-manifest.xml
+;; repositories; measured os/aiueos/ LOC & provenance counts).
+;;
+;; Bounded-container note (amu 82e89490): containers are bounded at <=32 items,
+;; so the 36 surfaces are stored across two 18-element vectors (:surfaces-a,
+;; :surfaces-b) and graph state maps are 2-sharded (:lo for 0..17, :hi for 18..35).
+(ns kotoba.lang.aiueos-aosp-gap
+  (:export [canonical-dataset
+            weight-conservation-ok?
+            layer-strict-bp layer-foundation-bp layer-remaining-gap-bp layer-otehon-projects
+            total-strict-compat-bp total-foundation-qemu-bp total-remaining-gap-bp total-otehon-projects
+            gap-kind-remaining-bp gap-kind-surface-count
+            isa-x86-64-bp isa-aarch64-bp isa-parity-delta-bp
+            c-free-kotoba-ratio-bp c-free-all-code-ratio-bp amu-provenance-purity-bp
+            c-free-surface-count c-bound-remaining-bp
+            dag-acyclic?
+            toc-surface-impact-bp toc-top1-surface-id toc-top1-impact-bp
+            dijkstra-dist-to milestone-closure-effort
+            check-otehon-baseline check-compat-surface check-dataset-invariants]))
+
+;; ── Document access helpers ─────────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- di [n :i64] :document (document-i64 n))
+
+(defn- at [m :document k :keyword] :document
+  (if (= :map (document-kind m))
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- at-i [m :document idx :i64] :document
+  (if (= :map (document-kind m))
+    (option-value-of [:option :document] (document-get m (di idx)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (= :vector (document-kind v))
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- i64-val [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-val [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- kind? [d :document k :keyword] :bool
+  (= k (document-kind d)))
+
+;; Two-shard surface table access (<= 18 entries per vector)
+(defn- surface-count [ds :document] :i64
+  (let [sa (at ds :surfaces-a)
+        sb (at ds :surfaces-b)
+        na (if (kind? sa :vector) (document-count sa) 0)
+        nb (if (kind? sb :vector) (document-count sb) 0)]
+    (+ na nb)))
+
+(defn- surface-at [ds :document i :i64] :document
+  (let [sa (at ds :surfaces-a)
+        na (if (kind? sa :vector) (document-count sa) 0)]
+    (if (< i na)
+      (nth-doc sa i)
+      (nth-doc (at ds :surfaces-b) (- i na)))))
+
+;; Two-shard integer-keyed map (<= 18 entries per shard, safe under amu 32-item cap)
+(defn- smap-empty [] :document
+  (document-map (kw :lo) (document-map) (kw :hi) (document-map)))
+
+(defn- smap-has? [sm :document idx :i64] :bool
+  (if (< idx 18)
+    (document-contains (at sm :lo) (di idx))
+    (document-contains (at sm :hi) (di idx))))
+
+(defn- smap-get [sm :document idx :i64] :i64
+  (if (< idx 18)
+    (i64-val (at-i (at sm :lo) idx))
+    (i64-val (at-i (at sm :hi) idx))))
+
+(defn- smap-put [sm :document idx :i64 val :document] :document
+  (if (< idx 18)
+    (document-assoc sm (kw :lo) (document-assoc (at sm :lo) (di idx) val))
+    (document-assoc sm (kw :hi) (document-assoc (at sm :hi) (di idx) val))))
+
+(defn- smap-count [sm :document] :i64
+  (+ (document-count (at sm :lo)) (document-count (at sm :hi))))
+
+;; Compact tuple layout for each surface (indices 0..35):
+;;   [0:layer 1:weight 2:strict 3:qemu 4:projects 5:gap-kind 6:c-free
+;;    7:x86-state 8:a64-state 9:effort 10:risk 11:milestone 12:deps]
+(defn- s-layer [s :document] :i64 (i64-val (nth-doc s 0)))
+(defn- s-weight [s :document] :i64 (i64-val (nth-doc s 1)))
+(defn- s-strict [s :document] :i64 (i64-val (nth-doc s 2)))
+(defn- s-qemu [s :document] :i64 (i64-val (nth-doc s 3)))
+(defn- s-proj [s :document] :i64 (i64-val (nth-doc s 4)))
+(defn- s-gap-doc [s :document] :document (nth-doc s 5))
+(defn- s-cfree [s :document] :bool (bool-val (nth-doc s 6)))
+(defn- s-x86-doc [s :document] :document (nth-doc s 7))
+(defn- s-a64-doc [s :document] :document (nth-doc s 8))
+(defn- s-effort [s :document] :i64 (i64-val (nth-doc s 9)))
+(defn- s-risk [s :document] :i64 (i64-val (nth-doc s 10)))
+(defn- s-milestone [s :document] :i64 (i64-val (nth-doc s 11)))
+(defn- s-deps [s :document] :document (nth-doc s 12))
+
+;; ── Canonical Measured Dataset (2026-12-14, 10 layers, 36 surfaces) ─────────
+;; Cross-checked 1:1 against lang/aiueos-aosp-compat-ontology.kotoba.
+
+(defn- canonical-layers [] :document
+  (document-edn-read
+    "[[100 82] [80 10] [120 78] [110 49] [100 56] [110 137] [90 36] [110 617] [100 174] [80 25]]"))
+
+(defn- canonical-surfaces-a [] :document
+  (document-edn-read
+    "[[0 25 12 20  21 :compiler-blocked true  :implemented-partial :blocked            18 4 1 []]
+      [0 30  5  8  22 :x86-only         true  :implemented-partial :blocked            28 5 1 [0]]
+      [0 25  4  7  28 :compiler-blocked true  :implemented-partial :missing            24 5 1 [0 1]]
+      [0 20  0  2  11 :compiler-blocked true  :missing             :missing            26 4 2 [0 1]]
+      [1 30  5 22   4 :qemu-only        false :implemented-partial :direction-measured 16 3 1 [1]]
+      [1 25  0 10   2 :abi-divergent    false :direction-measured  :missing            22 4 2 [4]]
+      [1 25  0 12   4 :qemu-only        false :direction-measured  :missing            20 3 3 [5]]
+      [2 35  5 18   9 :c-bound          false :implemented-partial :direction-measured 24 5 1 [2 4]]
+      [2 35  0 14  24 :c-bound          false :direction-measured  :missing            30 5 2 [7]]
+      [2 25  0  8   7 :c-bound          false :direction-measured  :missing            26 4 3 [8]]
+      [2 25  0 10  38 :c-bound          false :direction-measured  :missing            28 4 3 [8]]
+      [3 45  0  3  22 :abi-divergent    false :proposed            :proposed           38 5 2 [8]]
+      [3 35  0  4   7 :missing          false :proposed            :missing            32 4 2 [11 9]]
+      [3 30  0  5  20 :missing          false :direction-measured  :missing            26 3 3 [12]]
+      [4 35  0  2   5 :missing          false :proposed            :proposed           34 5 2 [11]]
+      [4 20  0  1   3 :missing          false :proposed            :proposed           20 3 2 [11 7]]
+      [4 25  3  8  12 :abi-divergent    false :implemented-partial :proposed           24 4 3 [14]]
+      [4 20  0  4  36 :missing          false :direction-measured  :missing            26 4 3 [16]]]"))
+
+(defn- canonical-surfaces-b [] :document
+  (document-edn-read
+    "[[5 30  0  0   8 :missing          false :missing             :missing            28 4 3 [14 16]]
+      [5 30  0  4  12 :missing          false :missing             :missing            32 4 4 [18 10 15]]
+      [5 25  0  1  16 :missing          false :missing             :missing            26 3 4 [18 9]]
+      [5 25  0  0 101 :missing          false :missing             :missing            30 4 5 [19 20]]
+      [6 35  0  0   6 :abi-divergent    false :missing             :missing            34 5 3 [3 11]]
+      [6 30  0  0  29 :compiler-blocked false :missing             :missing            28 4 3 [3 22]]
+      [6 25  0  0   1 :missing          false :missing             :missing            24 4 4 [23 14 16]]
+      [7 35  0  0   9 :missing          false :missing             :missing            45 5 4 [24]]
+      [7 25  0  2  49 :missing          false :proposed            :missing            24 3 4 [25 17]]
+      [7 30  0  6   9 :compiler-blocked false :direction-measured  :missing            36 5 4 [0 25 19]]
+      [7 20  0  0 550 :missing          false :missing             :missing            32 3 4 [22 23]]
+      [8 30  0 12   4 :qemu-only        false :direction-measured  :missing            30 4 4 [19 14]]
+      [8 30  0  2  21 :missing          false :missing             :missing            38 5 4 [25 29 13]]
+      [8 20  0  0  18 :missing          false :missing             :missing            20 2 5 [30]]
+      [8 20  0  2 131 :missing          false :missing             :missing            24 2 5 [30 26]]
+      [9 30  0  4   0 :abi-divergent    false :direction-measured  :missing            22 3 5 [30 27 26]]
+      [9 25  2  6   0 :abi-divergent    false :implemented-partial :proposed           20 3 5 [33 17]]
+      [9 25  0  5  25 :missing          false :proposed            :proposed           18 3 5 [34 31 21 6]]]"))
+
+(defn canonical-dataset [] :document
+  (document-map
+    (kw :layers) (canonical-layers)
+    (kw :surfaces-a) (canonical-surfaces-a)
+    (kw :surfaces-b) (canonical-surfaces-b)))
+
+;; ── Per-Layer & Global Aggregations ─────────────────────────────────────────
+
+(defn- layer-sum-field [ds :document layer-idx :i64 field-idx :i64] :i64
+  (let [n (surface-count ds)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (let [s (surface-at ds i)]
+          (if (= (s-layer s) layer-idx)
+            (recur (+ i 1) (+ acc (i64-val (nth-doc s field-idx))))
+            (recur (+ i 1) acc)))))))
+
+(defn layer-strict-bp [ds :document layer-idx :i64] :i64
+  (layer-sum-field ds layer-idx 2))
+
+(defn layer-foundation-bp [ds :document layer-idx :i64] :i64
+  (layer-sum-field ds layer-idx 3))
+
+(defn layer-remaining-gap-bp [ds :document layer-idx :i64] :i64
+  (- (layer-sum-field ds layer-idx 1) (layer-sum-field ds layer-idx 2)))
+
+(defn layer-otehon-projects [ds :document layer-idx :i64] :i64
+  (layer-sum-field ds layer-idx 4))
+
+(defn- total-sum-field [ds :document field-idx :i64] :i64
+  (let [n (surface-count ds)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (recur (+ i 1) (+ acc (i64-val (nth-doc (surface-at ds i) field-idx))))))))
+
+(defn total-strict-compat-bp [ds :document] :i64
+  (total-sum-field ds 2))
+
+(defn total-foundation-qemu-bp [ds :document] :i64
+  (total-sum-field ds 3))
+
+(defn total-remaining-gap-bp [ds :document] :i64
+  (- (total-sum-field ds 1) (total-sum-field ds 2)))
+
+(defn total-otehon-projects [ds :document] :i64
+  (total-sum-field ds 4))
+
+;; ── Weight & 1,264-Project Conservation Check ───────────────────────────────
+
+(defn weight-conservation-ok? [ds :document] :bool
+  (let [ls (at ds :layers)
+        nl (if (kind? ls :vector) (document-count ls) 0)]
+    (if (not (= nl 10))
+      false
+      (let [layer-check
+            (loop [l 0 wsum 0 psum 0]
+              (if (>= l nl)
+                (and (= wsum 1000) (= psum 1264))
+                (let [row (nth-doc ls l)
+                      lw (i64-val (nth-doc row 0))
+                      lp (i64-val (nth-doc row 1))
+                      sw (layer-sum-field ds l 1)
+                      sp (layer-sum-field ds l 4)]
+                  (if (and (= lw sw) (= lp sp))
+                    (recur (+ l 1) (+ wsum lw) (+ psum lp))
+                    false))))]
+        (and layer-check
+             (= 1000 (total-sum-field ds 1))
+             (= 1264 (total-otehon-projects ds)))))))
+
+;; ── Gap-Kind Breakdown ──────────────────────────────────────────────────────
+
+(defn gap-kind-remaining-bp [ds :document kind :keyword] :i64
+  (let [n (surface-count ds)
+        kdoc (kw kind)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (let [s (surface-at ds i)]
+          (if (document-equal? (s-gap-doc s) kdoc)
+            (recur (+ i 1) (+ acc (- (s-weight s) (s-strict s))))
+            (recur (+ i 1) acc)))))))
+
+(defn gap-kind-surface-count [ds :document kind :keyword] :i64
+  (let [n (surface-count ds)
+        kdoc (kw kind)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (let [s (surface-at ds i)]
+          (if (document-equal? (s-gap-doc s) kdoc)
+            (recur (+ i 1) (+ acc 1))
+            (recur (+ i 1) acc)))))))
+
+;; ── ISA Parity (x86_64 vs AArch64) ──────────────────────────────────────────
+
+(defn- isa-state-bp [w :i64 st :document] :i64
+  (if (document-equal? st (kw :ready-bounded))
+    w
+    (if (document-equal? st (kw :implemented-partial))
+      (quot w 2)
+      (if (document-equal? st (kw :direction-measured))
+        (quot w 4)
+        0))))
+
+(defn isa-x86-64-bp [ds :document] :i64
+  (let [n (surface-count ds)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (let [s (surface-at ds i)]
+          (recur (+ i 1) (+ acc (isa-state-bp (s-weight s) (s-x86-doc s)))))))))
+
+(defn isa-aarch64-bp [ds :document] :i64
+  (let [n (surface-count ds)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (let [s (surface-at ds i)]
+          (recur (+ i 1) (+ acc (isa-state-bp (s-weight s) (s-a64-doc s)))))))))
+
+(defn isa-parity-delta-bp [ds :document] :i64
+  (- (isa-x86-64-bp ds) (isa-aarch64-bp ds)))
+
+;; ── C-Free Selfhost Purity Metrics ──────────────────────────────────────────
+
+(defn c-free-kotoba-ratio-bp [kotoba-loc :i64 c-asm-loc :i64] :i64
+  (let [den (+ kotoba-loc c-asm-loc)]
+    (if (<= den 0) 0 (quot (* kotoba-loc 1000) den))))
+
+(defn c-free-all-code-ratio-bp [kotoba-loc :i64 c-asm-loc :i64 cljk-loc :i64] :i64
+  (let [den (+ (+ kotoba-loc c-asm-loc) cljk-loc)]
+    (if (<= den 0) 0 (quot (* kotoba-loc 1000) den))))
+
+(defn amu-provenance-purity-bp [amu-objs :i64 legacy-objs :i64] :i64
+  (let [den (+ amu-objs legacy-objs)]
+    (if (<= den 0) 0 (quot (* amu-objs 1000) den))))
+
+(defn c-free-surface-count [ds :document] :i64
+  (let [n (surface-count ds)]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (if (s-cfree (surface-at ds i))
+          (recur (+ i 1) (+ acc 1))
+          (recur (+ i 1) acc))))))
+
+(defn c-bound-remaining-bp [ds :document] :i64
+  (gap-kind-remaining-bp ds :c-bound))
+
+;; ── DAG Acyclicity (Iterative Kahn Elimination) ─────────────────────────────
+
+(defn- deps-satisfied? [deps :document done :document] :bool
+  (let [m (document-count deps)]
+    (loop [j 0]
+      (if (>= j m)
+        true
+        (if (smap-has? done (i64-val (nth-doc deps j)))
+          (recur (+ j 1))
+          false)))))
+
+(defn- kahn-step [ds :document done :document] :document
+  (let [n (surface-count ds)]
+    (loop [i 0 cur done]
+      (if (>= i n)
+        cur
+        (if (smap-has? cur i)
+          (recur (+ i 1) cur)
+          (if (deps-satisfied? (s-deps (surface-at ds i)) cur)
+            (recur (+ i 1) (smap-put cur i (document-bool true)))
+            (recur (+ i 1) cur)))))))
+
+(defn dag-acyclic? [ds :document] :bool
+  (let [n (surface-count ds)]
+    (loop [done (smap-empty)]
+      (let [prev-c (smap-count done)
+            nxt (kahn-step ds done)
+            nxt-c (smap-count nxt)]
+        (if (= nxt-c n)
+          true
+          (if (= nxt-c prev-c)
+            false
+            (recur nxt)))))))
+
+;; ── TOC Bottleneck Analysis (Direct + Transitive Downstream Gap) ────────────
+
+(defn- deps-touch-set? [deps :document reached :document] :bool
+  (let [m (document-count deps)]
+    (loop [j 0]
+      (if (>= j m)
+        false
+        (if (smap-has? reached (i64-val (nth-doc deps j)))
+          true
+          (recur (+ j 1)))))))
+
+(defn- expand-downstream [ds :document reached :document] :document
+  (let [n (surface-count ds)]
+    (loop [i 0 cur reached]
+      (if (>= i n)
+        cur
+        (if (smap-has? cur i)
+          (recur (+ i 1) cur)
+          (if (deps-touch-set? (s-deps (surface-at ds i)) cur)
+            (recur (+ i 1) (smap-put cur i (document-bool true)))
+            (recur (+ i 1) cur)))))))
+
+(defn toc-surface-impact-bp [ds :document sid :i64] :i64
+  (let [n (surface-count ds)
+        start (smap-put (smap-empty) sid (document-bool true))
+        reached (loop [cur start]
+                  (let [nxt (expand-downstream ds cur)]
+                    (if (= (smap-count nxt) (smap-count cur))
+                      nxt
+                      (recur nxt))))]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (if (smap-has? reached i)
+          (let [s (surface-at ds i)]
+            (recur (+ i 1) (+ acc (- (s-weight s) (s-strict s)))))
+          (recur (+ i 1) acc))))))
+
+(defn toc-top1-surface-id [ds :document] :i64
+  (let [n (surface-count ds)]
+    (loop [i 0 best-id 0 best-imp -1]
+      (if (>= i n)
+        best-id
+        (let [imp (toc-surface-impact-bp ds i)]
+          (if (> imp best-imp)
+            (recur (+ i 1) i imp)
+            (recur (+ i 1) best-id best-imp)))))))
+
+(defn toc-top1-impact-bp [ds :document] :i64
+  (toc-surface-impact-bp ds (toc-top1-surface-id ds)))
+
+;; ── Dijkstra Shortest-Cost Critical Path over Surface Dependency DAG ────────
+;; Matches scripts/check-aiueos-aosp-compat-oac.bb dijkstra-from-start:
+;;   - Roots (empty :depends-on) have dist = effort-cost(root).
+;;   - For every edge u -> v (u in depends-on(v)), relax dist[v] = min(dist[v], dist[u] + effort-cost(v)).
+
+(defn- init-dijkstra-dist [ds :document] :document
+  (let [n (surface-count ds)]
+    (loop [i 0 dist (smap-empty)]
+      (if (>= i n)
+        dist
+        (let [s (surface-at ds i)]
+          (if (= 0 (document-count (s-deps s)))
+            (recur (+ i 1) (smap-put dist i (di (s-effort s))))
+            (recur (+ i 1) dist)))))))
+
+(defn- pick-min-unvisited [n :i64 dist :document visited :document] :i64
+  (loop [i 0 best-id -1 best-d 999999999]
+    (if (>= i n)
+      best-id
+      (if (and (not (smap-has? visited i))
+               (smap-has? dist i))
+        (let [d (smap-get dist i)]
+          (if (< d best-d)
+            (recur (+ i 1) i d)
+            (recur (+ i 1) best-id best-d)))
+        (recur (+ i 1) best-id best-d)))))
+
+(defn- has-dep? [deps :document u :i64] :bool
+  (let [m (document-count deps)]
+    (loop [j 0]
+      (if (>= j m)
+        false
+        (if (= (i64-val (nth-doc deps j)) u)
+          true
+          (recur (+ j 1)))))))
+
+(defn- relax-from [ds :document u :i64 du :i64 dist :document] :document
+  (let [n (surface-count ds)]
+    (loop [v 0 cur dist]
+      (if (>= v n)
+        cur
+        (let [sv (surface-at ds v)]
+          (if (has-dep? (s-deps sv) u)
+            (let [alt (+ du (s-effort sv))
+                  better? (if (smap-has? cur v)
+                            (< alt (smap-get cur v))
+                            true)]
+              (if better?
+                (recur (+ v 1) (smap-put cur v (di alt)))
+                (recur (+ v 1) cur)))
+            (recur (+ v 1) cur)))))))
+
+(defn dijkstra-dist-to [ds :document target-id :i64] :i64
+  (let [n (surface-count ds)]
+    (loop [dist (init-dijkstra-dist ds) visited (smap-empty)]
+      (let [u (pick-min-unvisited n dist visited)]
+        (if (< u 0)
+          (if (smap-has? dist target-id)
+            (smap-get dist target-id)
+            -1)
+          (let [du (smap-get dist u)
+                nxt-vis (smap-put visited u (document-bool true))
+                nxt-dist (relax-from ds u du dist)]
+            (recur nxt-dist nxt-vis)))))))
+
+;; Cumulative prerequisite closure effort for Milestone M1..M5
+(defn- expand-prereqs [ds :document closure :document] :document
+  (let [n (surface-count ds)]
+    (loop [i 0 cur closure]
+      (if (>= i n)
+        cur
+        (if (smap-has? cur i)
+          (let [deps (s-deps (surface-at ds i))
+                m (document-count deps)
+                added (loop [j 0 c2 cur]
+                        (if (>= j m)
+                          c2
+                          (recur (+ j 1) (smap-put c2 (i64-val (nth-doc deps j)) (document-bool true)))))]
+            (recur (+ i 1) added))
+          (recur (+ i 1) cur))))))
+
+(defn milestone-closure-effort [ds :document milestone-code :i64] :i64
+  (let [n (surface-count ds)
+        seed (loop [i 0 c (smap-empty)]
+               (if (>= i n)
+                 c
+                 (if (= (s-milestone (surface-at ds i)) milestone-code)
+                   (recur (+ i 1) (smap-put c i (document-bool true)))
+                   (recur (+ i 1) c))))
+        closure (loop [cur seed]
+                  (let [nxt (expand-prereqs ds cur)]
+                    (if (= (smap-count nxt) (smap-count cur))
+                      nxt
+                      (recur nxt))))]
+    (loop [i 0 acc 0]
+      (if (>= i n)
+        acc
+        (if (smap-has? closure i)
+          (recur (+ i 1) (+ acc (s-effort (surface-at ds i))))
+          (recur (+ i 1) acc))))))
+
+;; ── Fail-Closed OaC Domain Invariant Validators ─────────────────────────────
+
+(defn- allowed-vm-profile? [p :document] :bool
+  (or (document-equal? p (kw :awai-vm-android-cuttlefish-kvm-gad))
+      (document-equal? p (kw :physical-device-hardware))))
+
+(defn check-otehon-baseline [b :document] :keyword
+  (if (not (kind? b :map))
+    :oac/invalid-module-header
+    (let [prof (at b :oracle-vm-profile)
+          fb (at b :runtime-fallback-allowed)]
+      (if (not (allowed-vm-profile? prof))
+        :aiueos/retired-linux-vm-premise
+        (if (or (not (kind? fb :bool)) (bool-val fb))
+          :aiueos/otehon-runtime-fallback
+          :ok)))))
+
+(defn- unverified-qual? [q :document] :bool
+  (or (document-equal? q (kw :proposed))
+      (document-equal? q (kw :direction))
+      (document-equal? q (kw :blocked))))
+
+(defn check-compat-surface [s :document] :keyword
+  (if (not (kind? s :map))
+    :oac/invalid-module-header
+    (let [w (i64-val (at s :surface-weight-bp))
+          strict (i64-val (at s :strict-compat-bp))
+          qemu (i64-val (at s :foundation-qemu-bp))
+          gap (at s :gap-kind)
+          cfree (bool-val (at s :selfhost-c-free))
+          qual (at s :qualification-state)]
+      (if (or (<= w 0) (< strict 0) (> strict w) (< qemu 0) (> qemu w))
+        :aiueos/weight-sum-mismatch
+        (if (and (document-equal? gap (kw :qemu-only))
+                 (or (= strict w) (and (> strict 0) (>= strict qemu))))
+          :aiueos/qemu-conflated-with-cts
+          (if (or (and (not cfree) (or (document-equal? gap (kw :closed)) (= strict w)))
+                  (and (document-equal? gap (kw :c-bound)) (or cfree (= strict w))))
+            :aiueos/c-tcb-in-selfhost-claim
+            (if (and (unverified-qual? qual) (= strict w))
+              :aiueos/unverified-counted-as-pass
+              :ok)))))))
+
+(defn check-dataset-invariants [ds :document] :keyword
+  (if (not (weight-conservation-ok? ds))
+    :aiueos/weight-sum-mismatch
+    (if (not (dag-acyclic? ds))
+      :aiueos/dependency-cycle
+      :ok)))
