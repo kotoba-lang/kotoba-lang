@@ -814,10 +814,10 @@
                     :x86_64_non_missing_surfaces (count (remove #(= :missing (:isa-x86-64-state (val %))) surfaces))
                     :aarch64_non_missing_surfaces (count (remove #(= :missing (:isa-aarch64-state (val %))) surfaces))}
 
-        ;; C-free selfhost purity metrics (surface-level + measured Phase A LOC)
+        ;; C-free selfhost purity metrics (surface-level + measured Wave 3 LOC)
         cfree-surfaces (filter #(:selfhost-c-free (val %)) surfaces)
         cbound-surfaces (filter #(= :c-bound (:gap-kind (val %))) surfaces)
-        kotoba-loc 58405
+        kotoba-loc 59715
         c-asm-loc 62392
         cljk-loc 25031
         c-free-purity {:c_free_surface_count (count cfree-surfaces)
@@ -1063,7 +1063,7 @@
   (println (str "- **Foundation / QEMU Progress (separate, NEVER summed)**: `" (get-in r [:totals :foundation_qemu_bp]) " / 1000 bp` (" (format "%.1f%%" (/ (double (get-in r [:totals :foundation_qemu_bp])) 10.0)) ")"))
   (println (str "- **Otehon Manifest Projects Partitioned**: `" (get-in r [:totals :otehon_manifest_projects]) "` across `" (get-in r [:totals :surface_count]) "` surfaces"))
   (println (str "- **ISA Parity (`x86_64` vs `AArch64`)**: `x86_64=" (get-in r [:isa_parity :x86_64_readiness_bp]) " bp` vs `AArch64=" (get-in r [:isa_parity :aarch64_readiness_bp]) " bp` (`delta=" (get-in r [:isa_parity :isa_parity_delta_bp]) " bp`)"))
-  (println (str "- **C-Free Selfhost Purity (`os/aiueos/`)**: `Kotoba/(Kotoba+C/asm) = " (get-in r [:c_free_purity :kotoba_over_kotoba_plus_c_bp]) " bp` (58,405 vs 62,392 LOC), `Amu provenance = " (get-in r [:c_free_purity :amu_provenance_purity_bp]) " bp` (102/110)"))
+  (println (str "- **C-Free Selfhost Purity (`os/aiueos/`)**: `Kotoba/(Kotoba+C/asm) = " (get-in r [:c_free_purity :kotoba_over_kotoba_plus_c_bp]) " bp` (59,715 vs 62,392 LOC), `Amu provenance = " (get-in r [:c_free_purity :amu_provenance_purity_bp]) " bp` (102/110)"))
   (println "\n### L0-L9 Layer Table\n")
   (println "| Layer | Weight (bp) | Strict (bp) | Foundation/QEMU (bp) | Remaining Gap (bp) | Otehon Projects | Surfaces |")
   (println "| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
