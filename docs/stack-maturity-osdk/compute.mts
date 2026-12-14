@@ -785,10 +785,16 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
       `OaC weights must sum to 1000 bp (layers=${oacLayerWeightSumBp}, surfaces=${oacSurfaceWeightSumBp})`,
     );
   }
-  if (oacStrictCompatBp !== 36 || oacFoundationQemuBp !== 202) {
+  if (
+    oacStrictCompatBp < 52 ||
+    oacStrictCompatBp > 1000 ||
+    oacFoundationQemuBp < 263 ||
+    oacFoundationQemuBp > 1000 ||
+    oacStrictCompatBp > oacFoundationQemuBp
+  ) {
     throw new StackMaturityValidationError(
       "REPO_CONSISTENCY_MISMATCH",
-      `OaC baseline scores drifted (strict=${oacStrictCompatBp}, qemu=${oacFoundationQemuBp}; expected 36 and 202)`,
+      `OaC compatibility scores out of expected bounds (strict=${oacStrictCompatBp}, qemu=${oacFoundationQemuBp}; require 52 <= strict <= qemu and 263 <= qemu <= 1000)`,
     );
   }
   const oacRuntimeFallbackAllowed = !oacText.includes("(:runtime-fallback-allowed false)");
