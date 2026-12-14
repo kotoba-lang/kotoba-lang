@@ -1,0 +1,284 @@
+;; Native Amu-selfhost Kotoba Standard Library: Typed [:result T E], :abort Bridge
+;; & Structured Diagnostic Envelopes
+;; (KOTOBA-1045 / KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, zero KBB/JVM/C fallback.
+;;
+;; Provides algebraic [:result T E] combinators (map-ok, and-then, unwrap-or,
+;; map-err, or-else), native :abort (throw/try/catch) -> [:result T E] bridges,
+;; and schema-validated structured diagnostic envelopes (:kotoba.diagnostic/v1).
+(ns kotoba.lang.stdlib-error-result
+  (:export [ok-i64 err-i64 is-ok-i64? is-err-i64? unwrap-or-i64 unwrap-err-or-i64
+            ok-doc err-doc is-ok-doc? is-err-doc? unwrap-or-doc unwrap-err-or-doc
+            map-ok-i64 and-then-i64 map-err-i64 or-else-i64
+            map-ok-doc-assoc and-then-doc-require-key
+            collect-ok-i64-bounded
+            try-div-abort-to-result try-range-abort-to-result
+            valid-severity? make-diagnostic-envelope validate-diagnostic-envelope
+            result-i64-to-envelope envelope-to-result-i64]))
+
+;; ── Document Accessors ──────────────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+;; ── Typed [:result T E] Constructors & Safe Extractors ──────────────────────
+
+(defn ok-i64 [v :i64] [:result :i64 :keyword]
+  (result-ok-of [:result :i64 :keyword] v))
+
+(defn err-i64 [e :keyword] [:result :i64 :keyword]
+  (result-err-of [:result :i64 :keyword] e))
+
+(defn is-ok-i64? [r [:result :i64 :keyword]] :bool
+  (result-ok?-of [:result :i64 :keyword] r))
+
+(defn is-err-i64? [r [:result :i64 :keyword]] :bool
+  (not (result-ok?-of [:result :i64 :keyword] r)))
+
+(defn unwrap-or-i64 [r [:result :i64 :keyword] fallback :i64] :i64
+  (result-value-of [:result :i64 :keyword] r fallback))
+
+(defn unwrap-err-or-i64 [r [:result :i64 :keyword] fallback :keyword] :keyword
+  (result-error-of [:result :i64 :keyword] r fallback))
+
+(defn ok-doc [v :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] v))
+
+(defn err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn is-ok-doc? [r [:result :document :keyword]] :bool
+  (result-ok?-of [:result :document :keyword] r))
+
+(defn is-err-doc? [r [:result :document :keyword]] :bool
+  (not (result-ok?-of [:result :document :keyword] r)))
+
+(defn unwrap-or-doc [r [:result :document :keyword] fallback :document] :document
+  (result-value-of [:result :document :keyword] r fallback))
+
+(defn unwrap-err-or-doc [r [:result :document :keyword] fallback :keyword] :keyword
+  (result-error-of [:result :document :keyword] r fallback))
+
+;; ── Algebraic Combinators: map-ok, and-then, map-err, or-else ───────────────
+
+;; Maps an ok :i64 payload through a named pure transform while short-circuiting
+;; errors unchanged. Fails closed with :err/unknown-op on unknown transform name.
+(defn map-ok-i64 [r [:result :i64 :keyword] op :keyword arg :i64] [:result :i64 :keyword]
+  (result-match-of [:result :i64 :keyword] r
+    v (if (= op :op/add)
+        (ok-i64 (+ v arg))
+        (if (= op :op/sub)
+          (ok-i64 (- v arg))
+          (if (= op :op/mul)
+            (ok-i64 (* v arg))
+            (if (= op :op/neg)
+              (ok-i64 (- 0 v))
+              (if (= op :op/abs)
+                (ok-i64 (if (< v 0) (- 0 v) v))
+                (err-i64 :err/unknown-op))))))
+    e (err-i64 e)))
+
+;; Monadic bind (and-then) for [:result :i64 :keyword] with fallible checked steps:
+;;   :step/div-checked      - divides by arg; fails closed :err/div-by-zero if arg == 0
+;;   :step/require-non-neg  - requires v >= 0; fails closed :err/negative-value
+;;   :step/require-le       - requires v <= arg; fails closed :err/limit-exceeded
+;;   :step/require-ge       - requires v >= arg; fails closed :err/below-minimum
+;; Short-circuits immediately on err without executing downstream checks.
+(defn and-then-i64 [r [:result :i64 :keyword] step :keyword arg :i64] [:result :i64 :keyword]
+  (result-match-of [:result :i64 :keyword] r
+    v (if (= step :step/div-checked)
+        (if (= arg 0)
+          (err-i64 :err/div-by-zero)
+          (ok-i64 (quot v arg)))
+        (if (= step :step/require-non-neg)
+          (if (< v 0)
+            (err-i64 :err/negative-value)
+            (ok-i64 v))
+          (if (= step :step/require-le)
+            (if (> v arg)
+              (err-i64 :err/limit-exceeded)
+              (ok-i64 v))
+            (if (= step :step/require-ge)
+              (if (< v arg)
+                (err-i64 :err/below-minimum)
+                (ok-i64 v))
+              (err-i64 :err/unknown-step)))))
+    e (err-i64 e)))
+
+(defn map-err-i64 [r [:result :i64 :keyword] from-err :keyword to-err :keyword] [:result :i64 :keyword]
+  (result-match-of [:result :i64 :keyword] r
+    v (ok-i64 v)
+    e (if (= e from-err) (err-i64 to-err) (err-i64 e))))
+
+(defn or-else-i64 [r [:result :i64 :keyword] fallback [:result :i64 :keyword]] [:result :i64 :keyword]
+  (result-match-of [:result :i64 :keyword] r
+    v (ok-i64 v)
+    e fallback))
+
+;; Maps over an ok :document map payload by associating (k, v); fails closed on
+;; non-map payload (:err/expected-map) or >= 32 entries (:err/bound-exceeded).
+(defn map-ok-doc-assoc [r [:result :document :keyword] k :keyword v :document] [:result :document :keyword]
+  (result-match-of [:result :document :keyword] r
+    m (if (not (kind? m :map))
+        (err-doc :err/expected-map)
+        (let [exists (document-contains m (kw k))
+              cnt (document-count m)]
+          (if (and (not exists) (>= cnt 32))
+            (err-doc :err/bound-exceeded)
+            (ok-doc (document-assoc m (kw k) v)))))
+    e (err-doc e)))
+
+;; Monadic bind extracting a required keyword field from a :document map result.
+(defn and-then-doc-require-key [r [:result :document :keyword] k :keyword] [:result :document :keyword]
+  (result-match-of [:result :document :keyword] r
+    m (if (not (kind? m :map))
+        (err-doc :err/expected-map)
+        (if (not (document-contains m (kw k)))
+          (err-doc :err/missing-key)
+          (ok-doc (at m k))))
+    e (err-doc e)))
+
+;; Bounded collection traversal: validates every element lies in [min-val, max-val]
+;; and count <= 32, failing fast on the first violation.
+(defn collect-ok-i64-bounded [vals :vector-i64 min-val :i64 max-val :i64] [:result :vector-i64 :keyword]
+  (if (> min-val max-val)
+    (result-err-of [:result :vector-i64 :keyword] :err/invalid-range)
+    (let [n (vector-count vals)]
+      (if (> n 32)
+        (result-err-of [:result :vector-i64 :keyword] :err/bound-exceeded)
+        (loop [i 0 out (vector-i64)]
+          (if (>= i n)
+            (result-ok-of [:result :vector-i64 :keyword] out)
+            (let [x (vector-at vals i)]
+              (if (or (< x min-val) (> x max-val))
+                (result-err-of [:result :vector-i64 :keyword] :err/out-of-range)
+                (recur (+ i 1) (vector-conj out x))))))))))
+
+;; ── Native :abort (throw/try/catch) -> [:result T E] Bridges ────────────────
+
+;; Private aborting helper: Amu infers :abort on its effect row and lowers it
+;; to [:result :i64 :keyword]; the exported wrapper catches it completely so
+;; no unhandled :abort crosses the export boundary.
+(defn- div-or-abort [a :i64 b :i64] :i64
+  (if (= b 0)
+    (throw :abort/div-by-zero)
+    (if (< a 0)
+      (throw :abort/negative-dividend)
+      (quot a b))))
+
+(defn try-div-abort-to-result [a :i64 b :i64] [:result :i64 :keyword]
+  (try (ok-i64 (div-or-abort a b))
+       (catch :keyword e (err-i64 e))))
+
+;; Multi-callee :abort propagation chain catching :string error payloads.
+(defn- require-lo-abort [x :i64 lo :i64] :i64
+  (if (< x lo)
+    (throw "abort:below-lower-bound")
+    x))
+
+(defn- require-range-abort [x :i64 lo :i64 hi :i64] :i64
+  (if (> lo hi)
+    (throw "abort:invalid-bounds")
+    (let [v (require-lo-abort x lo)]
+      (if (> v hi)
+        (throw "abort:above-upper-bound")
+        v))))
+
+(defn try-range-abort-to-result [x :i64 lo :i64 hi :i64] [:result :i64 :string]
+  (try (result-ok-of [:result :i64 :string] (require-range-abort x lo hi))
+       (catch :string e (result-err-of [:result :i64 :string] e))))
+
+;; ── Structured Diagnostic Envelopes (:kotoba.diagnostic/v1) ─────────────────
+
+(defn valid-severity? [sev :keyword] :bool
+  (or (= sev :info) (= sev :warn) (= sev :error) (= sev :fatal)))
+
+(defn make-diagnostic-envelope
+  [code :keyword severity :keyword message :string context :document] [:result :document :keyword]
+  (if (not (valid-severity? severity))
+    (err-doc :diag/invalid-severity)
+    (if (= 0 (string-byte-length message))
+      (err-doc :diag/empty-message)
+      (if (not (kind? context :map))
+        (err-doc :diag/invalid-context)
+        (if (> (document-count context) 16)
+          (err-doc :diag/context-bound-exceeded)
+          (ok-doc
+            (document-map
+              (kw :schema) (kw :kotoba.diagnostic/v1)
+              (kw :ok) (document-bool false)
+              (kw :code) (kw code)
+              (kw :severity) (kw severity)
+              (kw :message) (document-string message)
+              (kw :context) context)))))))
+
+(defn validate-diagnostic-envelope [env :document] [:result :document :keyword]
+  (if (not (kind? env :map))
+    (err-doc :diag/expected-map)
+    (if (not (document-equal? (at env :schema) (kw :kotoba.diagnostic/v1)))
+      (err-doc :diag/invalid-schema)
+      (if (not (kind? (at env :ok) :bool))
+        (err-doc :diag/missing-ok-flag)
+        (if (bool-of (at env :ok))
+          (if (not (document-contains env (kw :value)))
+            (err-doc :diag/missing-value)
+            (ok-doc env))
+          (if (not (kind? (at env :code) :keyword))
+            (err-doc :diag/missing-code)
+            (if (or (not (kind? (at env :severity) :keyword))
+                    (not (valid-severity? (kw-of (at env :severity)))))
+              (err-doc :diag/invalid-severity)
+              (if (or (not (kind? (at env :message) :string))
+                      (= 0 (string-byte-length (str-of (at env :message)))))
+                (err-doc :diag/empty-message)
+                (let [ctx (at env :context)]
+                  (if (not (kind? ctx :map))
+                    (err-doc :diag/invalid-context)
+                    (if (> (document-count ctx) 16)
+                      (err-doc :diag/context-bound-exceeded)
+                      (ok-doc env))))))))))))
+
+(defn result-i64-to-envelope [r [:result :i64 :keyword] domain :string] :document
+  (result-match-of [:result :i64 :keyword] r
+    v (document-map
+        (kw :schema) (kw :kotoba.diagnostic/v1)
+        (kw :ok) (document-bool true)
+        (kw :value) (document-i64 v)
+        (kw :domain) (document-string domain))
+    e (document-map
+        (kw :schema) (kw :kotoba.diagnostic/v1)
+        (kw :ok) (document-bool false)
+        (kw :code) (kw e)
+        (kw :severity) (kw :error)
+        (kw :message) (document-string (string-concat "operation failed in " domain))
+        (kw :context) (document-map (kw :domain) (document-string domain)))))
+
+(defn envelope-to-result-i64 [env :document] [:result :i64 :keyword]
+  (result-match-of [:result :document :keyword] (validate-diagnostic-envelope env)
+    valid (if (bool-of (at valid :ok))
+            (let [v (at valid :value)]
+              (if (kind? v :i64)
+                (ok-i64 (i64-of v))
+                (err-i64 :diag/expected-i64-value)))
+            (err-i64 (kw-of (at valid :code))))
+    e (err-i64 e)))

@@ -1,0 +1,165 @@
+;; Native Amu-selfhost conformance test suite for kotoba.lang.stdlib-error-result
+;; (KOTOBA-1045 / KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.stdlib-error-result-test
+  (:require [kotoba.lang.stdlib-error-result :as er]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+
+(defn- make-v4 [] :vector-i64
+  (vector-conj (vector-conj (vector-conj (vector-conj (vector-i64) 10) 20) 30) 40))
+
+(defn- make-v33 [] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (if (>= i 33)
+      out
+      (recur (+ i 1) (vector-conj out i)))))
+
+(defn main [] :i64
+  (let [r-ok (er/ok-i64 20)
+        r-err (er/err-i64 :err/initial)
+
+        ;; map-ok & and-then chains
+        m-ok (er/map-ok-i64 (er/map-ok-i64 r-ok :op/mul 3) :op/add 4)
+        m-short (er/map-ok-i64 r-err :op/unknown 1)
+        m-bad-op (er/map-ok-i64 r-ok :op/unknown 1)
+
+        chain-ok (er/and-then-i64
+                   (er/and-then-i64
+                     (er/and-then-i64 (er/ok-i64 100) :step/require-non-neg 0)
+                     :step/div-checked 5)
+                   :step/require-le 25)
+        chain-div0 (er/and-then-i64 (er/ok-i64 100) :step/div-checked 0)
+        chain-short (er/and-then-i64 chain-div0 :step/require-le 1)
+        chain-neg (er/and-then-i64 (er/ok-i64 -5) :step/require-non-neg 0)
+        chain-lim (er/and-then-i64 (er/ok-i64 50) :step/require-le 10)
+        chain-bad-step (er/and-then-i64 (er/ok-i64 10) :step/nope 0)
+
+        remapped (er/map-err-i64 chain-div0 :err/div-by-zero :math/zero-divisor)
+        recovered (er/or-else-i64 chain-div0 (er/ok-i64 77))
+        unrecovered (er/or-else-i64 (er/ok-i64 12) (er/ok-i64 77))
+
+        ;; Document result combinators
+        d-ok (er/map-ok-doc-assoc (er/ok-doc (document-edn-read "{:a 1}")) :b (document-i64 2))
+        d-req-ok (er/and-then-doc-require-key d-ok :b)
+        d-req-miss (er/and-then-doc-require-key d-ok :missing)
+        d-bad-kind (er/map-ok-doc-assoc (er/ok-doc (document-edn-read "[1 2]")) :k (document-i64 1))
+
+        ;; Bounded collection validation
+        col-ok (er/collect-ok-i64-bounded (make-v4) 0 100)
+        col-oor (er/collect-ok-i64-bounded (make-v4) 0 25)
+        col-ovf (er/collect-ok-i64-bounded (make-v33) 0 100)
+        col-badrng (er/collect-ok-i64-bounded (make-v4) 50 10)
+
+        ;; Native :abort (throw/try/catch) -> [:result T E] bridges
+        ab-ok (er/try-div-abort-to-result 84 2)
+        ab-div0 (er/try-div-abort-to-result 84 0)
+        ab-neg (er/try-div-abort-to-result -10 2)
+        rg-ok (er/try-range-abort-to-result 50 0 100)
+        rg-lo (er/try-range-abort-to-result -1 0 100)
+        rg-hi (er/try-range-abort-to-result 101 0 100)
+        rg-bad (er/try-range-abort-to-result 50 100 0)
+
+        ;; Structured diagnostic envelopes (positive + fail-closed negative fixtures)
+        env-ok (er/make-diagnostic-envelope :cap/denied :error "path outside prefix"
+                                            (document-edn-read "{:path \"../etc/passwd\"}"))
+        env-bad-sev (er/make-diagnostic-envelope :cap/denied :debug "nope" (document-map))
+        env-bad-msg (er/make-diagnostic-envelope :cap/denied :error "" (document-map))
+        env-bad-ctx (er/make-diagnostic-envelope :cap/denied :error "bad ctx" (document-vector))
+        env-big-ctx (er/make-diagnostic-envelope
+                      :cap/denied :error "too many context keys"
+                      (document-edn-read "{:a1 1 :a2 2 :a3 3 :a4 4 :a5 5 :a6 6 :a7 7 :a8 8 :a9 9 :a10 10 :a11 11 :a12 12 :a13 13 :a14 14 :a15 15 :a16 16 :a17 17}"))
+
+        val-good (er/validate-diagnostic-envelope (er/unwrap-or-doc env-ok (document-null)))
+        val-bad-schema (er/validate-diagnostic-envelope
+                         (document-edn-read "{:schema :wrong/v0 :ok false :code :e :severity :error :message \"x\" :context {}}"))
+        val-missing-code (er/validate-diagnostic-envelope
+                           (document-edn-read "{:schema :kotoba.diagnostic/v1 :ok false :severity :error :message \"x\" :context {}}"))
+        val-ok-noval (er/validate-diagnostic-envelope
+                       (document-edn-read "{:schema :kotoba.diagnostic/v1 :ok true}"))
+
+        rt-ok-env (er/result-i64-to-envelope (er/ok-i64 42) "stdlib")
+        rt-ok-back (er/envelope-to-result-i64 rt-ok-env)
+        rt-err-env (er/result-i64-to-envelope (er/err-i64 :err/div-by-zero) "stdlib")
+        rt-err-back (er/envelope-to-result-i64 rt-err-env)]
+    (+
+      ;; 1. Basic constructors & unwrap-or
+      (check (er/is-ok-i64? r-ok))
+      (check (not (er/is-err-i64? r-ok)))
+      (check (er/is-err-i64? r-err))
+      (check (= 20 (er/unwrap-or-i64 r-ok -1)))
+      (check (= -1 (er/unwrap-or-i64 r-err -1)))
+      (check (= :err/initial (er/unwrap-err-or-i64 r-err :none)))
+
+      ;; 2. map-ok, and-then, short-circuiting, map-err, or-else
+      (check (er/is-ok-i64? m-ok))
+      (check (= 64 (er/unwrap-or-i64 m-ok 0)))
+      ;; Short-circuit preserves :err/initial even when downstream op is :op/unknown
+      (check (er/is-err-i64? m-short))
+      (check (= :err/initial (er/unwrap-err-or-i64 m-short :none)))
+      (check (er/is-err-i64? m-bad-op))
+      (check (= :err/unknown-op (er/unwrap-err-or-i64 m-bad-op :none)))
+
+      (check (er/is-ok-i64? chain-ok))
+      (check (= 20 (er/unwrap-or-i64 chain-ok 0)))
+      (check (= :err/div-by-zero (er/unwrap-err-or-i64 chain-div0 :none)))
+      (check (= :err/div-by-zero (er/unwrap-err-or-i64 chain-short :none)))
+      (check (= :err/negative-value (er/unwrap-err-or-i64 chain-neg :none)))
+      (check (= :err/limit-exceeded (er/unwrap-err-or-i64 chain-lim :none)))
+      (check (= :err/unknown-step (er/unwrap-err-or-i64 chain-bad-step :none)))
+
+      (check (= :math/zero-divisor (er/unwrap-err-or-i64 remapped :none)))
+      (check (= 77 (er/unwrap-or-i64 recovered 0)))
+      (check (= 12 (er/unwrap-or-i64 unrecovered 0)))
+
+      ;; 3. Document result combinators
+      (check (er/is-ok-doc? d-ok))
+      (check (er/is-ok-doc? d-req-ok))
+      (check (document-equal? (document-i64 2) (er/unwrap-or-doc d-req-ok (document-null))))
+      (check (er/is-err-doc? d-req-miss))
+      (check (= :err/missing-key (er/unwrap-err-or-doc d-req-miss :none)))
+      (check (er/is-err-doc? d-bad-kind))
+      (check (= :err/expected-map (er/unwrap-err-or-doc d-bad-kind :none)))
+
+      ;; 4. Bounded collection traversal
+      (check (result-ok?-of [:result :vector-i64 :keyword] col-ok))
+      (check (= 4 (vector-count (result-value-of [:result :vector-i64 :keyword] col-ok (vector-i64)))))
+      (check (= :err/out-of-range (result-error-of [:result :vector-i64 :keyword] col-oor :none)))
+      (check (= :err/bound-exceeded (result-error-of [:result :vector-i64 :keyword] col-ovf :none)))
+      (check (= :err/invalid-range (result-error-of [:result :vector-i64 :keyword] col-badrng :none)))
+
+      ;; 5. Native :abort (throw/try/catch) -> [:result T E] bridges
+      (check (er/is-ok-i64? ab-ok))
+      (check (= 42 (er/unwrap-or-i64 ab-ok 0)))
+      (check (= :abort/div-by-zero (er/unwrap-err-or-i64 ab-div0 :none)))
+      (check (= :abort/negative-dividend (er/unwrap-err-or-i64 ab-neg :none)))
+
+      (check (result-ok?-of [:result :i64 :string] rg-ok))
+      (check (= 50 (result-value-of [:result :i64 :string] rg-ok 0)))
+      (check (= "abort:below-lower-bound" (result-error-of [:result :i64 :string] rg-lo "")))
+      (check (= "abort:above-upper-bound" (result-error-of [:result :i64 :string] rg-hi "")))
+      (check (= "abort:invalid-bounds" (result-error-of [:result :i64 :string] rg-bad "")))
+
+      ;; 6. Structured diagnostic envelopes (positive + fail-closed negatives)
+      (check (er/valid-severity? :error))
+      (check (not (er/valid-severity? :debug)))
+      (check (er/is-ok-doc? env-ok))
+      (check (document-equal? (kw :kotoba.diagnostic/v1) (at (er/unwrap-or-doc env-ok (document-null)) :schema)))
+      (check (= :diag/invalid-severity (er/unwrap-err-or-doc env-bad-sev :none)))
+      (check (= :diag/empty-message (er/unwrap-err-or-doc env-bad-msg :none)))
+      (check (= :diag/invalid-context (er/unwrap-err-or-doc env-bad-ctx :none)))
+      (check (= :diag/context-bound-exceeded (er/unwrap-err-or-doc env-big-ctx :none)))
+
+      (check (er/is-ok-doc? val-good))
+      (check (= :diag/invalid-schema (er/unwrap-err-or-doc val-bad-schema :none)))
+      (check (= :diag/missing-code (er/unwrap-err-or-doc val-missing-code :none)))
+      (check (= :diag/missing-value (er/unwrap-err-or-doc val-ok-noval :none)))
+
+      ;; 7. Result <-> Diagnostic Envelope round-trip
+      (check (er/is-ok-i64? rt-ok-back))
+      (check (= 42 (er/unwrap-or-i64 rt-ok-back 0)))
+      (check (er/is-err-i64? rt-err-back))
+      (check (= :err/div-by-zero (er/unwrap-err-or-i64 rt-err-back :none))))))

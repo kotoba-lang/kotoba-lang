@@ -1,22 +1,106 @@
 ;; Standalone Amu-compiled native CLI entrypoint for yataverse.kotobase.bridge/v1
-;; (KOTOBA-984, ADR-0050 §4 #1).
+;; (KOTOBA-984, AWAI-535, ADR-0050 §4 #1).
 ;;
-;; Least-privilege capabilities: [:cli/args :io/write] only (zero FS, zero network).
-;; Invocation:
-;;   snapshot-v2-bridge-cli <hex-encoded-framed-dag-cbor-request>
-;; Writes the hex-encoded framed DAG-CBOR response (uint32 LE len || DAG-CBOR) to stdout
-;; and exits with code 0.
+;; Least-privilege capabilities: [:cli/args :io/write :fs/app-data :fs/app-data-bytes].
+;; Note: pinned Amu 82e89490 `amu-command` profile wires FS2 capability-scoped binary
+;; file I/O (openat on FD 3 with O_NOFOLLOW_ANY|O_RESOLVE_BENEATH, up to 8 MiB) while
+;; wire 41 (:io/read) is not wired; therefore `--file` provides the argv-limit-free
+;; raw binary framed IPC transport.
+;;
+;; Invocations:
+;;   1. Single-arg hex mode (backward compatible):
+;;        snapshot-v2-bridge-cli <hex-encoded-framed-dag-cbor-request>
+;;      Writes hex-encoded framed DAG-CBOR response (uint32 LE len || DAG-CBOR) to stdout.
+;;
+;;   2. Large-payload binary file-backed IPC mode (zero OS argv limits):
+;;        snapshot-v2-bridge-cli --file <req-rel-path> <res-rel-path> [repeat-count]
+;;      With a directory capability grant open on FD 3, reads raw binary frame
+;;      (uint32 LE len || canonical DAG-CBOR) from <req-rel-path>, dispatches through
+;;      kotoba.lang.snapshot-v2-bridge/dispatch-bridge-frame, and writes the raw binary
+;;      response frame to <res-rel-path>. Optional positive integer [repeat-count]
+;;      executes dispatch N times in-process and writes the final response frame.
 ;;
 ;; Compile with pinned Amu CLI:
 ;;   amu-cli.macho compile native/src/kotoba/lang/snapshot_v2_bridge_cli.kotoba \
 ;;     --source-lock <lock.ksl> --runtime-profile amu-command -o snapshot-v2-bridge-cli
 (ns kotoba.lang.snapshot-v2-bridge-cli
   (:export [main])
-  (:capabilities [:cli/args :io/write])
+  (:capabilities [:cli/args :io/write :fs/app-data :fs/app-data-bytes])
   (:require [kotoba.lang.snapshot-v2-bridge :as bridge]))
 
+(defn- vec-cat [a :vector-i64 b :vector-i64] :vector-i64
+  (let [na (vector-count a) nb (vector-count b)
+        v1 (loop [i 0 out (vector-alloc (+ na nb))]
+             (if (= i na) out (recur (+ i 1) (vector-assoc! out i (vector-at a i)))))]
+    (loop [i 0 out v1]
+      (if (= i nb) out (recur (+ i 1) (vector-assoc! out (+ na i) (vector-at b i)))))))
+
+(defn- vec-slice [v :vector-i64 start :i64 len :i64] :vector-i64
+  (loop [i 0 out (vector-alloc len)]
+    (if (= i len) out (recur (+ i 1) (vector-assoc! out i (vector-at v (+ start i)))))))
+
+(defn- parse-pos-int [s :string default-val :i64] :i64
+  (let [n (string-byte-length s)]
+    (if (= n 0)
+      default-val
+      (loop [i 0 acc 0]
+        (if (= i n)
+          (if (> acc 0) acc default-val)
+          (let [c (string-code-point-at s i)]
+            (if (and (>= c 48) (<= c 57))
+              (recur (+ i 1) (+ (* acc 10) (- c 48)))
+              default-val)))))))
+
+(defn- fs2-header-vec [form :i64 path :string] :vector-i64
+  (let [pb (vector-i64-from-bytes (string-to-utf8 path))]
+    (vec-cat (vec-cat [0 70 83 50 0 form] pb) [0])))
+
+(defn- fs2-read-bytes [path :string] :vector-i64
+  (let [req (fs2-header-vec 65 path)
+        ans (vector-i64-from-bytes
+              (typed-cap-call :fs/app-data :string :bytes (string-from-utf8 (bytes-from-vector-i64 req))))
+        n (vector-count ans)]
+    (if (and (>= n 5) (= (vector-at ans 0) 0) (= (vector-at ans 1) 70)
+             (= (vector-at ans 2) 83) (= (vector-at ans 3) 50) (= (vector-at ans 4) 0))
+      (vec-slice ans 5 (- n 5))
+      (vector-alloc 0))))
+
+(defn- fs2-write-bytes [path :string data :vector-i64] :i64
+  (let [total (vector-count data)
+        chunk-size 262144]
+    (if (= total 0)
+      (let [hdr (fs2-header-vec 66 path)
+            ignored (typed-cap-call :fs/app-data-bytes :bytes :bytes (bytes-from-vector-i64 hdr))]
+        0)
+      (loop [off 0]
+        (if (>= off total)
+          total
+          (let [rem-bytes (- total off)
+                len (if (< rem-bytes chunk-size) rem-bytes chunk-size)
+                form (if (= off 0) 66 67)
+                piece (vec-cat (fs2-header-vec form path) (vec-slice data off len))
+                ignored (typed-cap-call :fs/app-data-bytes :bytes :bytes (bytes-from-vector-i64 piece))]
+            (recur (+ off len))))))))
+
+(defn- dispatch-repeat [req-frame :vector-i64 iters :i64] :vector-i64
+  (loop [i 1 resp (bridge/dispatch-bridge-frame req-frame)]
+    (if (>= i iters)
+      resp
+      (recur (+ i 1) (bridge/dispatch-bridge-frame req-frame)))))
+
 (defn main [] :i64
-  (let [req-hex (typed-cap-call :cli/args :string :string "0")
-        resp-hex (bridge/dispatch-bridge-frame-hex req-hex)
-        ignored (typed-cap-call :io/write :string :string resp-hex)]
-    0))
+  (let [argc (parse-pos-int (typed-cap-call :cli/args :string :string "") 0)
+        a0 (if (>= argc 1) (typed-cap-call :cli/args :string :string "0") "")]
+    (if (string=? a0 "--file")
+      (if (< argc 3)
+        1
+        (let [req-path (typed-cap-call :cli/args :string :string "1")
+              res-path (typed-cap-call :cli/args :string :string "2")
+              iters (if (>= argc 4) (parse-pos-int (typed-cap-call :cli/args :string :string "3") 1) 1)
+              req-frame (fs2-read-bytes req-path)
+              resp-frame (dispatch-repeat req-frame iters)
+              wrote (fs2-write-bytes res-path resp-frame)]
+          (if (> wrote 0) 0 1)))
+      (let [resp-hex (bridge/dispatch-bridge-frame-hex a0)
+            ignored (typed-cap-call :io/write :string :string resp-hex)]
+        0))))

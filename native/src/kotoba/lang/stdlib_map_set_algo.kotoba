@@ -1,0 +1,374 @@
+;; Native Amu-selfhost Kotoba Standard Library: Bounded Map, Set & Algorithm Combinators
+;; (KOTOBA-1045 / KOTOBA-987 / KOTOBA-988 / KOTOBA-989).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, zero KBB/JVM/C fallback.
+;;
+;; Enforces Amu bounded-container invariants (<= 32 entries/elements per document
+;; container) and strict canonical key-shape admission fail-closed via [:result T E].
+(ns kotoba.lang.stdlib-map-set-algo
+  (:export [max-bounded-entries
+            valid-map-key? map-validate-keys
+            map-merge map-merge-with-op map-keys-sorted map-select-keys
+            set-from-vec set-to-sorted-vec
+            set-union set-intersection set-difference set-subset?
+            doc-vec-dedup-sorted vec-i64-dedup-sorted
+            reduce-i64-bounded reduce-doc-i64-set reduce-doc-set-union]))
+
+;; ── Constants & Document Accessors ──────────────────────────────────────────
+
+(defn max-bounded-entries [] :i64 32)
+
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- entry-key [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 0) (document-null)))
+
+(defn- entry-val [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 1) (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- ok-doc [v :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] v))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- ok-i64 [v :i64] [:result :i64 :keyword]
+  (result-ok-of [:result :i64 :keyword] v))
+
+(defn- err-i64 [e :keyword] [:result :i64 :keyword]
+  (result-err-of [:result :i64 :keyword] e))
+
+;; ── Canonical Key-Shape Validation ──────────────────────────────────────────
+
+;; Admits scalar canonical map keys only: :keyword, non-empty :string, or :i64.
+;; Rejects composite or null key shapes (:null, :vector, :map, :set, :list, "").
+(defn valid-map-key? [k :document] :bool
+  (let [kd (document-kind k)]
+    (if (or (= kd :keyword) (= kd :i64))
+      true
+      (if (= kd :string)
+        (> (string-byte-length (str-of k)) 0)
+        false))))
+
+(defn map-validate-keys [m :document] [:result :document :keyword]
+  (if (not (kind? m :map))
+    (err-doc :stdlib/expected-map)
+    (let [n (document-count m)]
+      (if (> n 32)
+        (err-doc :stdlib/bound-exceeded)
+        (loop [i 0]
+          (if (>= i n)
+            (ok-doc m)
+            (let [k (entry-key (entry-at m i))]
+              (if (valid-map-key? k)
+                (recur (+ i 1))
+                (err-doc :stdlib/invalid-key-shape)))))))))
+
+;; ── Bounded Map Combinators ─────────────────────────────────────────────────
+
+;; Right-biased map merge with strict key-shape and <= 32 capacity enforcement.
+(defn map-merge [a :document b :document] [:result :document :keyword]
+  (result-match-of [:result :document :keyword] (map-validate-keys a)
+    va (result-match-of [:result :document :keyword] (map-validate-keys b)
+         vb (let [nb (document-count vb)]
+              (loop [i 0 acc va cnt (document-count va)]
+                (if (>= i nb)
+                  (ok-doc acc)
+                  (let [e (entry-at vb i)
+                        k (entry-key e)
+                        v (entry-val e)
+                        exists (document-contains acc k)
+                        next-cnt (if exists cnt (+ cnt 1))]
+                    (if (> next-cnt 32)
+                      (err-doc :stdlib/bound-exceeded)
+                      (recur (+ i 1) (document-assoc acc k v) next-cnt))))))
+         eb (err-doc eb))
+    ea (err-doc ea)))
+
+(defn- valid-merge-op? [op :keyword] :bool
+  (or (= op :op/add) (= op :op/max) (= op :op/min) (= op :op/first) (= op :op/last)))
+
+(defn- combine-map-values [op :keyword prev :document next-v :document] [:result :document :keyword]
+  (if (= op :op/first)
+    (ok-doc prev)
+    (if (= op :op/last)
+      (ok-doc next-v)
+      (if (or (not (kind? prev :i64)) (not (kind? next-v :i64)))
+        (err-doc :stdlib/expected-i64)
+        (let [x (i64-of prev)
+              y (i64-of next-v)]
+          (if (= op :op/add)
+            (ok-doc (document-i64 (+ x y)))
+            (if (= op :op/max)
+              (ok-doc (document-i64 (if (> x y) x y)))
+              (ok-doc (document-i64 (if (< x y) x y))))))))))
+
+;; Deterministic bounded merge-with over two maps using a named combiner op:
+;; :op/add, :op/max, :op/min, :op/first, :op/last.
+(defn map-merge-with-op [op :keyword a :document b :document] [:result :document :keyword]
+  (if (not (valid-merge-op? op))
+    (err-doc :stdlib/invalid-combiner)
+    (result-match-of [:result :document :keyword] (map-validate-keys a)
+      va (result-match-of [:result :document :keyword] (map-validate-keys b)
+           vb (let [nb (document-count vb)]
+                (loop [i 0 acc va cnt (document-count va)]
+                  (if (>= i nb)
+                    (ok-doc acc)
+                    (let [e (entry-at vb i)
+                          k (entry-key e)
+                          v (entry-val e)]
+                      (if (document-contains acc k)
+                        (let [prev (option-value-of [:option :document] (document-get acc k) (document-null))]
+                          (result-match-of [:result :document :keyword] (combine-map-values op prev v)
+                            merged (recur (+ i 1) (document-assoc acc k merged) cnt)
+                            ec (err-doc ec)))
+                        (if (>= cnt 32)
+                          (err-doc :stdlib/bound-exceeded)
+                          (recur (+ i 1) (document-assoc acc k v) (+ cnt 1))))))))
+           eb (err-doc eb))
+      ea (err-doc ea))))
+
+(defn map-keys-sorted [m :document] [:result :document :keyword]
+  (result-match-of [:result :document :keyword] (map-validate-keys m)
+    vm (let [n (document-count vm)]
+         (loop [i 0 out (document-vector)]
+           (if (>= i n)
+             (ok-doc (document-vector-sort out))
+             (recur (+ i 1) (document-vector-conj out (entry-key (entry-at vm i)))))))
+    em (err-doc em)))
+
+(defn map-select-keys [m :document ks :document] [:result :document :keyword]
+  (if (not (kind? ks :vector))
+    (err-doc :stdlib/expected-vector)
+    (result-match-of [:result :document :keyword] (map-validate-keys m)
+      vm (let [nk (document-count ks)]
+           (if (> nk 32)
+             (err-doc :stdlib/bound-exceeded)
+             (loop [i 0 out (document-map)]
+               (if (>= i nk)
+                 (ok-doc out)
+                 (let [k (nth-doc ks i)]
+                   (if (not (valid-map-key? k))
+                     (err-doc :stdlib/invalid-key-shape)
+                     (if (document-contains vm k)
+                       (let [v (option-value-of [:option :document] (document-get vm k) (document-null))]
+                         (recur (+ i 1) (document-assoc out k v)))
+                       (recur (+ i 1) out))))))))
+      em (err-doc em))))
+
+;; ── Set & Deterministic Dedup/Sort Combinators ──────────────────────────────
+
+(defn- doc-vec-contains? [v :document target :document] :bool
+  (let [n (document-count v)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (if (document-equal? (nth-doc v i) target)
+          true
+          (recur (+ i 1)))))))
+
+;; Extract members of a :document set as a :document vector (matches
+;; native/src/kotoba/lang/incidence.kotoba at amu 82e89490).
+(defn- set-members-vec [s :document] :document
+  (let [t (document-edn-print s)]
+    (document-edn-read
+      (string-concat "[" (string-concat (string-substring t 2 (- (string-byte-length t) 1)) "]")))))
+
+(defn- items-edn-text [v :document] :string
+  (let [n (document-count v)]
+    (loop [i 0 acc ""]
+      (if (>= i n)
+        acc
+        (let [item-txt (document-edn-print (nth-doc v i))
+              nxt (if (= i 0) item-txt (string-concat (string-concat acc " ") item-txt))]
+          (recur (+ i 1) nxt))))))
+
+;; Construct a canonical sorted :document set from a deduplicated :document vector.
+(defn- sorted-unique-vec-to-set [v :document] :document
+  (document-edn-read
+    (string-concat (string-concat "#{" (items-edn-text (document-vector-sort v))) "}")))
+
+(defn doc-vec-dedup-sorted [v :document] [:result :document :keyword]
+  (if (not (kind? v :vector))
+    (err-doc :stdlib/expected-vector)
+    (let [n (document-count v)]
+      (if (> n 32)
+        (err-doc :stdlib/bound-exceeded)
+        (loop [i 0 uniq (document-vector)]
+          (if (>= i n)
+            (ok-doc (document-vector-sort uniq))
+            (let [el (nth-doc v i)]
+              (if (doc-vec-contains? uniq el)
+                (recur (+ i 1) uniq)
+                (recur (+ i 1) (document-vector-conj uniq el))))))))))
+
+(defn set-from-vec [v :document] [:result :document :keyword]
+  (result-match-of [:result :document :keyword] (doc-vec-dedup-sorted v)
+    sv (ok-doc (sorted-unique-vec-to-set sv))
+    e (err-doc e)))
+
+(defn set-to-sorted-vec [s :document] [:result :document :keyword]
+  (if (not (kind? s :set))
+    (err-doc :stdlib/expected-set)
+    (if (> (document-count s) 32)
+      (err-doc :stdlib/bound-exceeded)
+      (ok-doc (document-vector-sort (set-members-vec s))))))
+
+(defn set-union [a :document b :document] [:result :document :keyword]
+  (if (or (not (kind? a :set)) (not (kind? b :set)))
+    (err-doc :stdlib/expected-set)
+    (let [va (set-members-vec a)
+          vb (set-members-vec b)
+          na (document-count va)
+          nb (document-count vb)]
+      (if (> na 32)
+        (err-doc :stdlib/bound-exceeded)
+        (loop [i 0 acc va cnt na]
+          (if (>= i nb)
+            (ok-doc (sorted-unique-vec-to-set acc))
+            (let [el (nth-doc vb i)]
+              (if (document-set-contains? a el)
+                (recur (+ i 1) acc cnt)
+                (if (>= cnt 32)
+                  (err-doc :stdlib/bound-exceeded)
+                  (recur (+ i 1) (document-vector-conj acc el) (+ cnt 1)))))))))))
+
+(defn set-intersection [a :document b :document] [:result :document :keyword]
+  (if (or (not (kind? a :set)) (not (kind? b :set)))
+    (err-doc :stdlib/expected-set)
+    (let [va (set-members-vec a)
+          na (document-count va)]
+      (loop [i 0 out (document-vector)]
+        (if (>= i na)
+          (ok-doc (sorted-unique-vec-to-set out))
+          (let [el (nth-doc va i)]
+            (if (document-set-contains? b el)
+              (recur (+ i 1) (document-vector-conj out el))
+              (recur (+ i 1) out))))))))
+
+(defn set-difference [a :document b :document] [:result :document :keyword]
+  (if (or (not (kind? a :set)) (not (kind? b :set)))
+    (err-doc :stdlib/expected-set)
+    (let [va (set-members-vec a)
+          na (document-count va)]
+      (loop [i 0 out (document-vector)]
+        (if (>= i na)
+          (ok-doc (sorted-unique-vec-to-set out))
+          (let [el (nth-doc va i)]
+            (if (document-set-contains? b el)
+              (recur (+ i 1) out)
+              (recur (+ i 1) (document-vector-conj out el)))))))))
+
+(defn set-subset? [a :document b :document] [:result :bool :keyword]
+  (if (or (not (kind? a :set)) (not (kind? b :set)))
+    (result-err-of [:result :bool :keyword] :stdlib/expected-set)
+    (let [va (set-members-vec a)
+          na (document-count va)]
+      (loop [i 0]
+        (if (>= i na)
+          (result-ok-of [:result :bool :keyword] true)
+          (if (document-set-contains? b (nth-doc va i))
+            (recur (+ i 1))
+            (result-ok-of [:result :bool :keyword] false)))))))
+
+;; ── Deterministic Dedup/Sort on :vector-i64 ─────────────────────────────────
+
+(defn- insert-sorted-unique-i64 [sorted :vector-i64 x :i64] :vector-i64
+  (let [n (vector-count sorted)]
+    (loop [i 0 inserted false out (vector-i64)]
+      (if (>= i n)
+        (if inserted out (vector-conj out x))
+        (let [cur (vector-at sorted i)]
+          (if (= x cur)
+            (recur (+ i 1) true (vector-conj out cur))
+            (if (and (not inserted) (< x cur))
+              (recur (+ i 1) true (vector-conj (vector-conj out x) cur))
+              (recur (+ i 1) inserted (vector-conj out cur)))))))))
+
+(defn vec-i64-dedup-sorted [v :vector-i64] [:result :vector-i64 :keyword]
+  (let [n (vector-count v)]
+    (if (> n 32)
+      (result-err-of [:result :vector-i64 :keyword] :stdlib/bound-exceeded)
+      (loop [i 0 acc (vector-i64)]
+        (if (>= i n)
+          (result-ok-of [:result :vector-i64 :keyword] acc)
+          (recur (+ i 1) (insert-sorted-unique-i64 acc (vector-at v i))))))))
+
+;; ── Bounded Reduce Combinators over Typed Collections ───────────────────────
+
+(defn- valid-fold-op? [op :keyword] :bool
+  (or (= op :fold/add) (= op :fold/mul) (= op :fold/min) (= op :fold/max) (= op :fold/count)))
+
+(defn- apply-fold-i64 [op :keyword acc :i64 x :i64] :i64
+  (if (= op :fold/add)
+    (+ acc x)
+    (if (= op :fold/mul)
+      (* acc x)
+      (if (= op :fold/min)
+        (if (< x acc) x acc)
+        (if (= op :fold/max)
+          (if (> x acc) x acc)
+          (+ acc 1))))))
+
+;; Bounded fold over :vector-i64 (fail-closed if > 32 items or unknown fold op).
+(defn reduce-i64-bounded [op :keyword init :i64 v :vector-i64] [:result :i64 :keyword]
+  (if (not (valid-fold-op? op))
+    (err-i64 :stdlib/invalid-combiner)
+    (let [n (vector-count v)]
+      (if (> n 32)
+        (err-i64 :stdlib/bound-exceeded)
+        (loop [i 0 acc init]
+          (if (>= i n)
+            (ok-i64 acc)
+            (recur (+ i 1) (apply-fold-i64 op acc (vector-at v i)))))))))
+
+;; Bounded fold over a typed :document set of :i64 elements (fail-closed on
+;; non-set, non-i64 member, > 32 elements, or unknown fold op).
+(defn reduce-doc-i64-set [op :keyword init :i64 s :document] [:result :i64 :keyword]
+  (if (not (valid-fold-op? op))
+    (err-i64 :stdlib/invalid-combiner)
+    (if (not (kind? s :set))
+      (err-i64 :stdlib/expected-set)
+      (let [v (document-vector-sort (set-members-vec s))
+            n (document-count v)]
+        (if (> n 32)
+          (err-i64 :stdlib/bound-exceeded)
+          (loop [i 0 acc init]
+            (if (>= i n)
+              (ok-i64 acc)
+              (let [el (nth-doc v i)]
+                (if (not (kind? el :i64))
+                  (err-i64 :stdlib/expected-i64)
+                  (recur (+ i 1) (apply-fold-i64 op acc (i64-of el))))))))))))
+
+;; Bounded fold of set-union over a vector of :document sets (fail-closed on
+;; non-vector, non-set member, or union cardinality > 32).
+(defn reduce-doc-set-union [sets-vec :document] [:result :document :keyword]
+  (if (not (kind? sets-vec :vector))
+    (err-doc :stdlib/expected-vector)
+    (let [n (document-count sets-vec)]
+      (if (> n 32)
+        (err-doc :stdlib/bound-exceeded)
+        (loop [i 0 acc (document-set)]
+          (if (>= i n)
+            (ok-doc acc)
+            (let [cur (nth-doc sets-vec i)]
+              (result-match-of [:result :document :keyword] (set-union acc cur)
+                merged (recur (+ i 1) merged)
+                e (err-doc e)))))))))
