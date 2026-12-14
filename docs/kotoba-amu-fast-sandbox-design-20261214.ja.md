@@ -1,17 +1,19 @@
 # Kotoba / Amu Selfhost Fast Sandbox 設計仕様（`:kotoba.fast-sandbox/v1`）
 
-- **Status:** **提案（`:proposed`）** · 2026-12-14。本設計書は責務・境界・プロトコル・ロードマップの設計提案であり、実装完了・資格化（qualification）・性能保証・本番投入許可のいずれも意味しない。未測定のレイテンシ・スナップショット容量・分岐時間・p95 値はすべて `unknown` と記す。**文書の追加だけを実装移行と数えない。**
-- **Tracking:** Linear [`KOTOBA-1041`](https://linear.app/kotobalabs/issue/KOTOBA-1041)
+- **Status:** **Wave 1 実装・G1–G5 ゲート実測完了（F0–F4 基盤実証済み / Tier 2 & 凍結シード内 Safepoint は `future`）** · 2026-12-14。本設計書は `:kotoba.fast-sandbox/v1` の規範設計と、Track A（[`kotoba-lang#949`](https://github.com/kotoba-lang/kotoba-lang/pull/949)）・Track B（[`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924)）・Track C（[`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78)）の `main` マージ済み一次証跡を統合したものである。直接実測した項目のみを一次レシート・サンプル数 `n`・ハードウェア明記で記録し、未実装項目（Tier 2 AIUEOS 汎用 RW スロット、凍結 `seed/FULL-MANIFEST` 内コンパイラ挿入 `.kotoba.safepoints`）は `future`、ベンダー横断同一ハードウェア p95 比較は `unknown` のまま維持する。
+- **Tracking:** Linear [`KOTOBA-1041`](https://linear.app/kotobalabs/issue/KOTOBA-1041)（配下: `KOTOBA-1042` / `KOTOBA-1043` / `KOTOBA-1044`）
 - **Companion Artifacts:**
+  - 統合実測証跡（F0–F4 / G1–G5）: [`docs/evidence/fast-sandbox-20261214/README.md`](./evidence/fast-sandbox-20261214/README.md) · 機械可読バンドル [`consolidated-receipt.json`](./evidence/fast-sandbox-20261214/consolidated-receipt.json) · [`SHA256SUMS.txt`](./evidence/fast-sandbox-20261214/SHA256SUMS.txt)
   - 比較リサーチ: [`docs/fast-sandbox-research-20261214.ja.md`](./fast-sandbox-research-20261214.ja.md)（OpenSandbox vs Cloudflare Sandbox の 10 軸分析・5 層分離モデル・Firecracker 生 RAM ダンプの 4 つの構造的弱点）
   - 正規 S-form オントロジー（`kotoba/oac/v1`）: [`lang/fast-sandbox-ontology.kotoba`](../lang/fast-sandbox-ontology.kotoba)
-    - **検証済み正規 DAG-CBOR CIDv1:** `bafyreihl6msmi6kz7bguugwkjqiknxwyiaspu7qdbq64apw63dey6jmsf4`（`44,089` bytes、`101` 宣言、コメント・空白不変性 `true`、`bb scripts/check-ontology-as-code-conformance.bb` ベース検証 `:accept`）
+    - **検証済み正規 DAG-CBOR CIDv1:** `bafyreihl6msmi6kz7bguugwkjqiknxwyiaspu7qdbq64apw63dey6jmsf4`（`44,089` bytes、`101` 宣言、SHA-256 `c8cf2adf7dc93ef9975f4cd671f869f709853c0b0b75a873e833caab9ea81603`、コメント・空白不変性 `true`、`bb scripts/check-ontology-as-code-conformance.bb` `19/19 PASS`、`bb scripts/check-fast-sandbox-conformance.bb` `18/18 PASS`）
 
 > **証拠タグ凡例（Mandatory Epistemic Legend）**
 > - `[事実/正本契約]` — `kotoba-lang/kotoba-lang`・`kotoba-lang/amu`・`cloud-itonami/itonami` の実ファイル・契約・PR で確認済みの現状。
-> - `[設計提案/:proposed]` — `:kotoba.fast-sandbox/v1` として新規提案するアーキテクチャ・プロトコル・コンパイラ拡張。未実装・未資格。
+> - `[実測証跡/G1–G5 PASS]` — Wave 1 PR（`kotoba-lang#949`, `amu#1924`, `itonami#78`）で実際にビルド・実行・CI 通過し、[`docs/evidence/fast-sandbox-20261214/consolidated-receipt.json`](./evidence/fast-sandbox-20261214/consolidated-receipt.json) に固定された一次実測値。
+> - `[設計提案/:proposed]` / `future` — 将来フェーズ向け設計提案・未実装拡張（Tier 2 AIUEOS 汎用 RW スロット、凍結 `seed/FULL-MANIFEST` 内コンパイラ挿入 `.kotoba.safepoints` 等）。
 > - `[外部公開仕様/入力比較]` — 比較対象（OpenSandbox / Cloudflare Sandbox）の公開仕様に基づく対比。
-> - `unknown` — 実機測定していない数値・性能。
+> - `unknown` — 同一条件・実機で未測定の数値（例: ベンダー横断同一ハードウェア・同一イメージ p95 ベンチマーク）。
 
 ---
 
@@ -26,10 +28,10 @@
 
 ### 1.2 非主張・スコープ境界（Non-Goals & Hard Boundaries）
 
-- **実行資格の非主張:** [`docs/stack-architecture.md`](./stack-architecture.md) および [`docs/kotoba-lisp-machine-design.ja.md`](./kotoba-lisp-machine-design.ja.md) §7 の姿勢を継承し、本設計書は **実装完了・selfhost 資格化・C-free 実機完了・性能ベンチマーク達成の証拠を 1 つも追加しない**。
+- **資格境界の誠実な分離:** [`docs/stack-architecture.md`](./stack-architecture.md) および [`docs/kotoba-lisp-machine-design.ja.md`](./kotoba-lisp-machine-design.ja.md) §7 の姿勢を継承し、Wave 1 で実測・合格した範囲（Track A `kotoba-lang#949` の Amu ネイティブコア＋OaC 適合性、Track B `amu#1924` の G1 Linux 常駐隔離＋G2 双方向 `KRS1` 異種 ISA 再開、Track C `itonami#78` の G3–G5 OSDK 射影・Warm Pool・実機 `gad` Android 17 `KSB1` 委任）と、未実装の将来作業（Tier 2 AIUEOS 汎用 RW チェックポイントスロット、凍結 `seed/FULL-MANIFEST` 内のコンパイラ挿入 `.kotoba.safepoints`）および未測定比較（ベンダー横断同一ハードウェア p95 ベンチマーク = `unknown`）を厳格に区別する。
 - **`AWAI-60` と Itonami 運用本体の分離:** `AWAI-60`（Kotoba/Amu selfhost ネイティブ kexe 証明）はコンパイラ／ゲスト側の独立マイルストーンであり、Itonami の運用シェル／ランタイム制御と混同しない。
 - **Android OS 専用 VM 原則（`ADR-0011`）:** Awai / Itonami の VM 実行プレーンは [`ADR-0011`](https://github.com/cloud-itonami/itonami/blob/main/docs/adr/ADR-0011-android-os-only-vm-execution-plane.md) に従い **Android OS（Awai OS / Android 17 Cuttlefish, `awai-vm-android`）＋ベアメタル KVM `gad`（`100.82.98.110`）** のみを前提とし、廃止済みの Linux Lima ゲスト VM（`awai-vm-linux` / Xvfb `:99` / noVNC `:18496`）前提は持ち込まない。
-  - `[事実/正本契約]` なお、読み取り専用で確認した [`cloud-itonami/itonami: scripts/awai-vm-sandbox.mts`](https://github.com/cloud-itonami/itonami/blob/main/scripts/awai-vm-sandbox.mts) の現行コメント／既定値には `ADR-0007` 時点の `awai-vm`（Linux `aarch64` Lima/podman）記述が残存している。コードが正本に追従していない現状を隠さず記録し、Tier 1 統合（F4）で `ADR-0011` 準拠へ完全収束させる。
+  - `[実測証跡/G1–G5 PASS]` Track C（[`cloud-itonami/itonami#78`](https://github.com/cloud-itonami/itonami/pull/78)）の G5 実機ゲートで、廃止済み Linux VM 経路の fail-closed 拒否（`retiredLinuxVmRefusedFailClosed: true`）と、`gad` 上 Android 17 Cuttlefish / WebView `157.0.8103.78` への `KSB1` 委任（`hostMountsCount: 0`, `macosWorktreesCreated: 0`, `networkPolicy: egress-off`）を検証済み。
 - **Zero `.sh` / Zero `.mjs`:** 運用・プロビジョニング・検証自動化はすべて型付き TypeScript（`.ts`/`.mts`）・Kotoba（`.kotoba`）・Rust・または既存リポジトリのホスト検証ツールで記述し、`.sh` / `.mjs` スクリプトを新設しない。
 
 ---
@@ -71,9 +73,9 @@ flowchart TB
 
 | Tier / Profile | 対象ワークロード | 隔離境界・ホスト要件 | チェックポイント方式 | 異種 ISA 再開 | 現行ステータス `[事実/正本契約]` |
 |---|---|---|---|---|---|
-| **Tier 0 (`:profile/kotoba-amu-fast-sandbox-v1`, Plane A)** | 検査済み `.kotoba` / `KSL2` プログラム、エージェント micro-turn、OSDK/MCP 呼出し、`wire 11` LLM ターン | Ring 1（Amu ゼロ syscall・独立検証器・`W^X`）+ Ring 2（プロセス外ブローカ・`AF_UNIX`・CDHash/exe ピン）。**KVM 不要** | 構造化 DAG-CBOR `SandboxCheckpoint`（`KRS1`） | **可**（`aarch64 <-> x86_64`） | Darwin `arm64` resident v1 は PR [#1904](https://github.com/kotoba-lang/amu/pull/1904)/[#1907](https://github.com/kotoba-lang/amu/pull/1907)/[#1908](https://github.com/kotoba-lang/amu/pull/1908) で基盤実証。Linux resident / Safepoint / `KRS1` は未実装 |
-| **Tier 1 (`:profile/awai-vm-foreign-sandbox-v1`, Plane B)** | WebView 157・ブラウザ自動操作・Android アプリ・未検証サードパーティバイナリ・Python/JS 外部ツール | Ring 3（ベアメタル KVM `gad` `100.82.98.110` 上の **Awai OS Android 17 Cuttlefish** / `crosvm` + Vulkan GPU、[`ADR-0011`](https://github.com/cloud-itonami/itonami/blob/main/docs/adr/ADR-0011-android-os-only-vm-execution-plane.md)）。`mounts: []`, `hostMountsCount = 0`, `macosWorktreesCreated = 0`, `--network=none` 既定 | セッション外出し状態（Kotoba FS / Yataverse CAS）+ VM 側スナップショット補助（`AWAI-297`） | 不可（VM イメージは ISA 固有。永続データは CAS で可搬） | `gad` 上の Awai OS Cuttlefish + ループバックライブビューア `:18497` は稼働中（[`ADR-0011`](https://github.com/cloud-itonami/itonami/blob/main/docs/adr/ADR-0011-android-os-only-vm-execution-plane.md)）。Tier 0 からの `KSB1` 委任ブリッジは未実装 |
-| **Tier 2 (`:profile/aiueos-baremetal-sandbox-v1`)** | ベアメタル C-free Enclave 計算（高保証カーネル連携・再起動跨ぎスロット実行） | Ring 3（AIUEOS Ring 0 / CPL3 `ValueRuntime`、[`aiueos-user-v2-goal-abi.md`](https://github.com/kotoba-lang/amu/blob/main/docs/aiueos-user-v2-goal-abi.md)） | 境界付き RW チェックポイント領域（`0x221000` 拡張）+ 512 KiB `AIUP` スロット永続化 | 構造化出力を CAS 経由で Tier 0 へ引継ぎ可 | `x86_64-aiueos-user-v2`（固定 digest・64B Goal 入力・`kernel-load-u32`）まで確認済み。汎用チェックポイント領域は未実装 |
+| **Tier 0 (`:profile/kotoba-amu-fast-sandbox-v1`, Plane A)** | 検査済み `.kotoba` / `KSL2` プログラム、エージェント micro-turn、OSDK/MCP 呼出し、`wire 11` LLM ターン | Ring 1（Amu ゼロ syscall・独立検証器・`W^X`）+ Ring 2（プロセス外ブローカ・`AF_UNIX`・CDHash/exe ピン）。**KVM 不要** | 構造化 DAG-CBOR `SandboxCheckpoint`（`KRS1`, 実測 `268` B） | **可**（`aarch64 <-> x86_64` 実測 `5/5` 両方向一致） | `[実測証跡/G1–G5 PASS]` Darwin `arm64` resident v1（`amu#1904/#1907/#1908`）に加え、Track A（[`kotoba-lang#949`](https://github.com/kotoba-lang/kotoba-lang/pull/949), `fast_sandbox.kotoba` `138` assertions）および Track B（[`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924), G1 Linux `x86_64` 常駐隔離 PASS + G2 双方向 `KRS1` 異種 ISA 再開 PASS）が `main` 統合済み。凍結 `seed/FULL-MANIFEST` 内コンパイラ挿入 `.kotoba.safepoints` は `future` |
+| **Tier 1 (`:profile/awai-vm-foreign-sandbox-v1`, Plane B)** | WebView 157・ブラウザ自動操作・Android アプリ・未検証サードパーティバイナリ・Python/JS 外部ツール | Ring 3（ベアメタル KVM `gad` `100.82.98.110` 上の **Awai OS Android 17 Cuttlefish** / `crosvm` + Vulkan GPU、[`ADR-0011`](https://github.com/cloud-itonami/itonami/blob/main/docs/adr/ADR-0011-android-os-only-vm-execution-plane.md)）。`mounts: []`, `hostMountsCount = 0`, `macosWorktreesCreated = 0`, `--network=none` 既定 | セッション外出し状態（Kotoba FS / Yataverse CAS）+ VM 側スナップショット補助（`AWAI-297`） | 不可（VM イメージは ISA 固有。永続データは CAS で可搬） | `[実測証跡/G1–G5 PASS]` `gad` 上の Awai OS Android 17 Cuttlefish（SDK `37`, WebView `157.0.8103.78`）に対する `KSB1` 実機委任（`254.169 ms`, `475` B artifact, OSDK `VALIDATE_ONLY -> VALIDATE_AND_EXECUTE`）が Track C（[`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78)）G5 で PASS |
+| **Tier 2 (`:profile/aiueos-baremetal-sandbox-v1`)** | ベアメタル C-free Enclave 計算（高保証カーネル連携・再起動跨ぎスロット実行） | Ring 3（AIUEOS Ring 0 / CPL3 `ValueRuntime`、[`aiueos-user-v2-goal-abi.md`](https://github.com/kotoba-lang/amu/blob/main/docs/aiueos-user-v2-goal-abi.md)） | 境界付き RW チェックポイント領域（`0x221000` 拡張）+ 512 KiB `AIUP` スロット永続化 | 構造化出力を CAS 経由で Tier 0 へ引継ぎ可 | `[事実/正本契約]` `x86_64-aiueos-user-v2`（固定 digest・64B Goal 入力・`kernel-load-u32`）まで確認済み。汎用 RW チェックポイント領域・512 KiB `AIUP` スロット統合は **`future`** |
 
 ---
 
@@ -106,9 +108,9 @@ flowchart TB
 
 | リング | 実装機構 | 検証済み現状 `[事実/正本契約]` vs 提案拡張 `[設計提案/:proposed]` |
 |---|---|---|
-| **Ring 1: プロセス内（In-Process Verified Machine Code）** | Amu セルフホスト生成のゼロ syscall 機械語、独立ターゲット検証器、境界検査付き固定領域読取（`kernel-load-u32` / `KOTOBA-999` 系）、`W^X`（`RW -> RX` ページ切替）、有界 `fuel` / `cells` / `bytes` / `frames`（[`lang/limits.edn`](../lang/limits.edn)） | `[事実/正本契約]` Amu コンパイラ・verifier・燃料モデル・境界読取は稼働中。<br>`[設計提案/:proposed]` 協調的 Safepoint 検査と `.kotoba.safepoints` メタデータ検証を Ring 1 に追加 |
-| **Ring 2: プロセス外ブローカ（Out-of-Process Resident Broker）** | プライベート無名 `AF_UNIX` ストリームペアと **FDs 0–4 のみ** の最小記述子セット。**Darwin:** `LOCAL_PEERTOKEN` + 2 回の `csops_audittoken`（PID + pidversion 一致、`CS_VALID` 必須、埋め込み 40 桁 hex CDHash ピン一致、[`darwin-resident-provider-transport.md`](https://github.com/kotoba-lang/amu/blob/main/docs/darwin-resident-provider-transport.md)）。**Linux:** `SO_PEERCRED` + `/proc/pid/exe` SHA-256 + `seccomp-bpf` + Landlock + cgroups v2。**Green-Cross (`ADR-2608130100`):** 既定 `egress-off`、明示レビュー済み FQDN/method 許可表のみ。**Credential Cards (`ADR-0093`):** ホスト所有バッファ上でのみ資格情報を注入しゲストアリーナへ一切渡さない | `[事実/正本契約]` Darwin `arm64` resident broker（FDs 0–4、`LOCAL_PEERTOKEN` + `csops_audittoken` + CDHash ピン、`KPT1` / `KLG1` / `KRC1` / `KRO1` / `FS35` / `KRR1`）は PR [#1904](https://github.com/kotoba-lang/amu/pull/1904)/[#1907](https://github.com/kotoba-lang/amu/pull/1907)/[#1908](https://github.com/kotoba-lang/amu/pull/1908) で実装済み。<br>`[設計提案/:proposed]` Linux `x86_64`/`aarch64` 同等ブローカと `KRS1`/`KHT1`/`KMC1`/`KSB1` チャネルを拡張 |
-| **Ring 3: ハードウェア / ハイパーバイザ隔離（Hardware Enclave）** | **Tier 1:** ベアメタル KVM `gad`（`100.82.98.110`）上の **Awai OS（Android 17 Cuttlefish / `crosvm` + Vulkan）**、`mounts: []`、`--network=none` 既定。<br>**Tier 2:** AIUEOS Ring 0 / CPL3（`x86_64-aiueos-user-v2`、RX `0x220000` / RW `0x221000`） | `[事実/正本契約]` `gad` KVM + Awai OS Cuttlefish および AIUEOS CPL3 `user-v2` は独立経路として確認済み。<br>`[設計提案/:proposed]` Tier 0 からの有界委任（`KSB1`）と統一レシート連結を設計 |
+| **Ring 1: プロセス内（In-Process Verified Machine Code）** | Amu セルフホスト生成のゼロ syscall 機械語、独立ターゲット検証器、境界検査付き固定領域読取（`kernel-load-u32` / `KOTOBA-999` 系）、`W^X`（`RW -> RX` ページ切替）、有界 `fuel` / `cells` / `bytes` / `frames`（[`lang/limits.edn`](../lang/limits.edn)） | `[実測証跡/G1–G5 PASS]` Amu コンパイラ・verifier・燃料モデルに加え、Track B（[`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924)）の追加ランタイム（`seed/runtime/fast-sandbox-wire.kotoba` + `seed/tests/fast-sandbox-resident.kotoba`）で F2 `KRS1` Safepoint (`safepoint_id: 5`, `268` B) を両 ISA で実証。<br>`[future]` 凍結 `seed/FULL-MANIFEST` 内コンパイラ挿入 `.kotoba.safepoints` メタデータ検証は将来フェーズ |
+| **Ring 2: プロセス外ブローカ（Out-of-Process Resident Broker）** | プライベート無名 `AF_UNIX` ストリームペアと **FDs 0–4 のみ** の最小記述子セット。**Darwin:** `LOCAL_PEERTOKEN` + 2 回の `csops_audittoken`（PID + pidversion 一致、`CS_VALID` 必須、埋め込み 40 桁 hex CDHash ピン一致、[`darwin-resident-provider-transport.md`](https://github.com/kotoba-lang/amu/blob/main/docs/darwin-resident-provider-transport.md)）。**Linux:** `SO_PEERCRED` + `/proc/pid/exe` SHA-256 + `seccomp-bpf` + Landlock + cgroups v2。**Green-Cross (`ADR-2608130100`):** 既定 `egress-off`、明示レビュー済み FQDN/method 許可表のみ。**Credential Cards (`ADR-0093`):** ホスト所有バッファ上でのみ資格情報を注入しゲストアリーナへ一切渡さない | `[実測証跡/G1–G5 PASS]` Darwin `arm64` resident（`amu#1904/#1907/#1908`）に加え、Track B（[`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924), G1 PASS）で `gad` `x86_64-linux` 常駐隔離（`SO_PEERCRED`, `/proc/pid/exe` SHA-256, `open_fds: [0,1,2,3]`, `NoNewPrivs: 1`, `Seccomp: 2`, `4/4` 負例拒否）および Track C（[`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78), G3 PASS）で `100/100` 失効・生 Handle・秘密 fail-closed を実証 |
+| **Ring 3: ハードウェア / ハイパーバイザ隔離（Hardware Enclave）** | **Tier 1:** ベアメタル KVM `gad`（`100.82.98.110`）上の **Awai OS（Android 17 Cuttlefish / `crosvm` + Vulkan）**、`mounts: []`、`--network=none` 既定。<br>**Tier 2:** AIUEOS Ring 0 / CPL3（`x86_64-aiueos-user-v2`、RX `0x220000` / RW `0x221000`） | `[実測証跡/G1–G5 PASS]` Track C（[`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78), G5 PASS）で Tier 0 から `gad` Android 17 Cuttlefish への有界 `KSB1` 委任と統一レシート連結を実機検証済み。<br>`[future]` Tier 2 AIUEOS 汎用 RW チェックポイントスロット統合は将来フェーズ |
 
 ---
 
@@ -217,14 +219,14 @@ AI Agent が複数案を並列試行する（例: パッチ候補 A/B/C の投�
 | `FS35`（FD 3） | `[事実/正本契約]` 現行（Darwin `arm64` resident） | セッション限定 `0700` ディレクトリ（リンク非追跡）への状態永続化および `KRR1` 回復ペイロード読取 |
 | `wire 41`（FD 0） | `[事実/正本契約]` 現行（Darwin `arm64` resident） | `KRI1` / `KRR1` 長さ付きフレームの常駐入力チャネル |
 | `KEXE_LEASE_TRANSPORT=i64-v2` | `[事実/正本契約]` 現行（[`docs/native-lease-transport.md`](./native-lease-transport.md)） | 同期単項 `i64` リーストランスポート（FD 3 要求 / FD 4 応答、最大 4,096 呼出・5 秒・96B フレーム） |
-| **`KRS1`（Checkpoint / Pause / Resume）** | `[設計提案/:proposed]` | 協調的 Safepoint 通知、型付き継続フレーム送出、異種 ISA 復元フレーム投入、`:cid/sandbox-checkpoint` 発行 |
-| **`KHT1`（Green-Cross HTTP Broker）** | `[設計提案/:proposed]` | 既定 `egress-off` のもとで審査済み FQDN/HTTP メソッドのみを許可し、ホスト側で Credential Card（`ADR-0093`）ヘッダを注入する HTTP 仲介 |
-| **`KMC1`（MCP / OSDK Tool Broker）** | `[設計提案/:proposed]` | ゲストから型付き MCP ツール呼出しおよび Palantir OSDK Query/Action（`VALIDATE_ONLY -> VALIDATE_AND_EXECUTE`）を要求するブローカ |
-| **`KSB1`（Bounded Child Sandbox Delegation）** | `[設計提案/:proposed]` | Tier 0 から縮小権限の Tier 0 子フォークまたは Tier 1（Awai OS Cuttlefish on `gad`）タスクへ有界委任するプロトコル |
+| **`KRS1`（Checkpoint / Pause / Resume）** | `[実測証跡/G1–G5 PASS]` Track B（[`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924), G2 PASS） | 協調的 Safepoint (`safepoint_id: 5`)、型付き継続フレーム送出（`268` B）、異種 ISA 復元フレーム投入（`gad x86_64-linux <-> 21mbp aarch64-macos`, `5/5` 両方向一致・`18/18` 負例拒否） |
+| **`KHT1`（Green-Cross HTTP Broker）** | `[設計提案/:proposed]` / 制御プレーン整合 | 既定 `egress-off` のもとで審査済み FQDN/HTTP メソッドのみを許可し、ホスト側で Credential Card（`ADR-0093`）ヘッダを注入する HTTP 仲介 |
+| **`KMC1`（MCP / OSDK Tool Broker）** | `[実測証跡/G1–G5 PASS]` Track C（[`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78)） | ゲストから型付き MCP ツール呼出しおよび Palantir OSDK Query/Action（`VALIDATE_ONLY -> VALIDATE_AND_EXECUTE`, `78 ObjectTypes / 59 LinkTypes / 107 ActionTypes` 整合）を要求するブローカ |
+| **`KSB1`（Bounded Child Sandbox Delegation）** | `[実測証跡/G1–G5 PASS]` Track C（[`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78), G5 PASS） | Tier 0 から縮小権限の Tier 0 子フォークまたは Tier 1（`gad` 上 Awai OS Android 17 Cuttlefish / WebView `157.0.8103.78`, `254.169 ms`）タスクへ有界委任するプロトコル |
 
-### 5.3 Amu コンパイラ・シードへの具体的拡張点 `[設計提案/:proposed]`
+### 5.3 Amu コンパイラ・シードへの具体的拡張点（Wave 1 追加実証 vs 凍結シード `future`）
 
-検証済みの [`kotoba-lang/amu/seed/`](https://github.com/kotoba-lang/amu/tree/main/seed) 構成に対し、必要な最小限の変更点をファイル単位で固定する:
+Track B（[`kotoba-lang/amu#1924`](https://github.com/kotoba-lang/amu/pull/1924)）では、既存の凍結済み `seed/FULL-MANIFEST`（`F1=F2` ピン）および Darwin 常駐ピンを無変更に保ちつつ、追加ランタイム `seed/runtime/fast-sandbox-wire.kotoba`・`seed/tests/fast-sandbox-resident.kotoba`・`scripts/seed/check-fast-sandbox-cross-isa.py` で F1 Linux 常駐隔離（G1）および F2 双方向 `KRS1` 異種 ISA 再開（G2）を実証した `[実測証跡/G1–G5 PASS]`。凍結シード内のコンパイラ自動挿入 `.kotoba.safepoints` 統合は引き続き `future` として以下に保持する:
 
 | Amu シードファイル（存在確認済み） | 拡張内容 `[設計提案/:proposed]` | 設計制約・不変条件 |
 |---|---|---|
@@ -242,7 +244,7 @@ OpenSandbox の `Pool` 概念を Kotoba の無権限原則と結合し、**ゼ�
 ### 6.1 ゼロ権限ウォームスロット（`Cap = ∅`）
 
 1. **事前ウォーミング（Pre-Warm）:** プール内の常駐プロセスは、検証済み `W^X` バイナリと空の単調 `Handle` 表（`high-water-mark = 0`）を持った状態で待機するが、**起動時点の権限は厳密に空集合（`Cap = ∅`、オープン済み `FS35` セッションなし、`KLG1`/`KRC1` 未装着）** である。
-2. **高速専門化（Specialize）:** `CreateSandbox` / `ResumeSession` / `ForkSession` 到着時、ブローカが空きスロットを選択し、(a) 5 方向交差済み `AdmissionCID` の束縛、(b) セッション専用 `0700` `FS35` ディレクトリの FD 3 装着、(c) `SandboxCheckpointCID` の再水和（該当時）を直列実行する。専門化レイテンシの実測値は現時点で `unknown`（ゲート G2 で測定）。
+2. **高速専門化（Specialize）:** `CreateSandbox` / `ResumeSession` / `ForkSession` 到着時、ブローカが空きスロットを選択し、(a) 5 方向交差済み `AdmissionCID` の束縛、(b) セッション専用 `0700` `FS35` ディレクトリの FD 3 装着、(c) `SandboxCheckpointCID` の再水和（該当時）を直列実行する。`[実測証跡/G1–G5 PASS]` Track C（[`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78), G4）における `FastSandboxPool` 制御プレーン実測は `createLatency` `p50 0.0339 ms` / `p95 0.0408 ms`（`n=25`）、`pauseLatency` `p50 0.0387 ms` / `p95 0.0448 ms`（`n=25`）、`forkLatency` `p50 0.0447 ms` / `p95 0.0586 ms`（`n=50`）、`revocationCheckLatency` `p50 0.0743 ms` / `p95 0.1464 ms`（`n=25`, G3）。また Track B（[`amu#1924`](https://github.com/kotoba-lang/amu/pull/1924), G1–G2）の Amu 実プロセス実測は `gad` Linux 常駐ウォームターン `p50 0.872 ms` / `p95 1.265 ms`（`n=10`）、Linux コールド起動 `p50 1.403 ms` / `p95 2.154 ms`（`n=5`）、Darwin `21mbp` コールド起動 `p50 2.97 ms` / `p95 112.425 ms`（`n=5`, 初回 codesign `139.762 ms`・2 回目以降 `2.687–3.077 ms`）。
 3. **世代上限・TTL 回収（Deterministic Eviction）:** Amu 常駐の世代上限（192 レコードまたは 5 分総時間 `[事実/正本契約]`）に達したプロセス、またはホスト拒否（`KRB1` kind 4）を経験したプロセスは再利用せず即座に終了・回収し、フレッシュな 128-bit 生成 ID で補充する。
 
 ### 6.2 TOC+Dijkstra 容量ゲートと異種 ISA 決定論的フォールバック
@@ -258,12 +260,15 @@ OpenSandbox の `Pool` 概念を Kotoba の無権限原則と結合し、**ゼ�
 
 [`lang/fast-sandbox-ontology.kotoba`](../lang/fast-sandbox-ontology.kotoba) は [`docs/lang/ontology-as-code.md`](./lang/ontology-as-code.md)（`kotoba/oac/v1`）および [`lang/pure-form.ipldsch`](../lang/pure-form.ipldsch) に 100% 準拠する純粋 Kotoba S 式オントロジーである。
 
-- **検証済み正規 DAG-CBOR 証跡（2026-12-14 実測 `[事実/正本契約]`）:**
+- **検証済み正規 DAG-CBOR 証跡（2026-12-14 実測 `[事実/正本契約]`・`[実測証跡/G1–G5 PASS]`）:**
   - モジュール名: `kotoba.fast-sandbox.ontology`
+  - ソース SHA-256: `c8cf2adf7dc93ef9975f4cd671f869f709853c0b0b75a873e833caab9ea81603`
   - **DAG-CBOR CIDv1:** `bafyreihl6msmi6kz7bguugwkjqiknxwyiaspu7qdbq64apw63dey6jmsf4`
   - 正規 DAG-CBOR バイト長: `44,089` bytes
   - 宣言数: `101`（互いに素な型付き CID 5 種、Class 11 種、Property 58 種、Relation 11 種、Action 8 種、Fail-Closed Invariant 7 種、OSDK `.mts` Projection 1 種）
   - コメント・空白不変性: `true`
+  - 適合性ゲート: `bb scripts/check-ontology-as-code-conformance.bb check` `19/19 PASS`、`bb scripts/check-fast-sandbox-conformance.bb check` `18/18 PASS`（Track A [`kotoba-lang#949`](https://github.com/kotoba-lang/kotoba-lang/pull/949), 正例 `2`・負例 `9` フィクスチャ）、`scripts/native_check.py` `6/6` Amu suites `ok/0`（`fast_sandbox_test.kotoba` `138` assertions）
+  - OSDK `.mts` 射影整合（Track C [`itonami#78`](https://github.com/cloud-itonami/itonami/pull/78)）: `driftDetected: false`、生成出力 SHA-256 `318ba8d4c763524cde81434b0473f003c9ac80ee6b6f3eef176eb323af98edd1`、Itonami 全 OSDK 整合 `78 ObjectTypes / 59 LinkTypes / 107 ActionTypes`（TS + Rust）、`tsc --noEmit` 0 errors
   - 既存 `lang/ontology-as-code.kotoba` および `payload-v2` DefCID への破壊的変更: **ゼロ**
 
 ### 7.2 8 つの OSDK ObjectType 入力と Kotoba S-Form クラス対応表
@@ -296,32 +301,48 @@ OpenSandbox の `Pool` 概念を Kotoba の無権限原則と結合し、**ゼ�
 
 ## §8. 段階的実装ロードマップ（F0–F4）と反証可能ゲート（G1–G5）
 
-### 8.1 段階的ロードマップ（F0–F4） `[設計提案/:proposed]`
+### 8.1 段階的ロードマップ（F0–F4）実績と残余 `future` スコープ
 
-| フェーズ | スコープ・主要成果物 | 主担当リポジトリ | 前提・現状 |
+統合一次レシート: [`docs/evidence/fast-sandbox-20261214/README.md`](./evidence/fast-sandbox-20261214/README.md) · [`consolidated-receipt.json`](./evidence/fast-sandbox-20261214/consolidated-receipt.json)
+
+| フェーズ | スコープ・主要成果物 | 主担当リポジトリ / PR / Merge SHA | ステータス（2026-12-14） |
 |---|---|---|---|
-| **F0（現在地・確認済みベースライン）** | Darwin `arm64` resident v1（Amu PR [#1904](https://github.com/kotoba-lang/amu/pull/1904)/[#1907](https://github.com/kotoba-lang/amu/pull/1907)/[#1908](https://github.com/kotoba-lang/amu/pull/1908)）、AIUEOS `user-v2` CPL3、Awai OS Cuttlefish on `gad`（`ADR-0011`）、本設計書＆`lang/fast-sandbox-ontology.kotoba`（`KOTOBA-1041`） | `kotoba-lang/kotoba-lang`, `kotoba-lang/amu`, `cloud-itonami/itonami` | `[事実/正本契約]` 既存ベースライン＋本設計 PR で F0 完了 |
-| **F1（Linux 常駐パリティ + `KSL2` `pj-c4`）** | `seed/macos-cli-resident*.kotoba` の Linux `x86_64`/`aarch64` パリティ（`SO_PEERCRED` + `/proc/pid/exe` SHA-256 + `seccomp-bpf`/Landlock）、`seed/60-proj.kotoba`（`pj-c4`）への `KSL2` capability 要件統合 | `kotoba-lang/amu` | 未着手（F0 完了後に着手） |
-| **F2（Amu Safepoint + `KRS1` 異種 ISA 再開）** | `seed/30-lower.kotoba` の fuel 相乗り Safepoint、`seed/41-a64gen.kotoba` / `seed/70-x86_64-linux.kotoba` の `.kotoba.safepoints` 出力と独立検証器チェック、`KRS1` Pause/Resume 実装（`x86_64 <-> aarch64`） | `kotoba-lang/amu`, `kotoba-lang/kototama` | 未着手（F1 が前提） |
-| **F3（`FastSandboxPool` + O(1) CoW Fork + `KHT1`/`KMC1`）** | ゼロ権限ウォームプール、O(1) CoW `ForkSession`（隔離子 `FS35`/`KRR1` 名前空間）、Green-Cross `KHT1` HTTP ブローカ、`KMC1` MCP/OSDK ブローカ、TOC+Dijkstra RAM ガード統合 | `kotoba-lang/amu`, `cloud-itonami/itonami` | 未着手（F2 が前提） |
-| **F4（Tier 1 Awai OS Cuttlefish/`gad` ブリッジ + Tier 2 AIUEOS CPL3）** | Tier 0 からの `KSB1` 有界委任による `gad` 上 Awai OS Android 17 Cuttlefish / WebView 157 連携（`awai-vm-sandbox.mts` の `ADR-0011` 完全収束）、AIUEOS CPL3 RW チェックポイント領域＋512 KiB `AIUP` 再起動継続、OSDK `.mts` 自動射影パイプライン | `cloud-itonami/itonami`, `kotoba-lang/amu`, `network-awai/*` | 未着手（F3 が前提） |
+| **F0（設計＆OaC ベースライン）** | Darwin `arm64` resident v1（`amu#1904/#1907/#1908`）、AIUEOS `user-v2` CPL3、Awai OS Cuttlefish on `gad`（`ADR-0011`）、本設計書＆`lang/fast-sandbox-ontology.kotoba`（`KOTOBA-1041`） | `kotoba-lang/kotoba-lang` [#946](https://github.com/kotoba-lang/kotoba-lang/pull/946) (`59d2a76f73aa6b656300e7e5b80a0c44c05ca209`) | **PASS**（CI `4/4` green） |
+| **Track A（Amu Native Core & OaC Conformance）** | `native/src/kotoba/lang/fast_sandbox.kotoba`、`native/test/kotoba/lang/fast_sandbox_test.kotoba`（`138` assertions）、`scripts/check-fast-sandbox-conformance.bb`、`11` フィクスチャ（正例 `2`・負例 `9`）（`KOTOBA-1042`） | `kotoba-lang/kotoba-lang` [#949](https://github.com/kotoba-lang/kotoba-lang/pull/949) (`bab40e59b4c716cfe35fe4448f061bf054d317d4`) | **PASS**（Amu `6/6 ok/0`, OaC `19/19`, FS `18/18`, CI `4/4`） |
+| **F1（Linux 常駐パリティ・G1）** | `gad` `x86_64-linux` 静的 ELF 常駐ランタイム・`SO_PEERCRED` + `/proc/pid/exe` SHA-256 + `NoNewPrivs=1` + `Seccomp=2` + FDs `[0,1,2,3]` + `4/4` 負例拒否（`KOTOBA-1043`） | `kotoba-lang/amu` [#1924](https://github.com/kotoba-lang/amu/pull/1924) (`6eb6ccc07709f8d3c95a6bfcecba23ba7c9c4890`) | **PASS**（G1 PASS · `selfhost-native` `26/26` & `mac-selfhost-aiueos` 通過） |
+| **F2（`KRS1` Safepoint & 異種 ISA 再開・G2）** | 追加ランタイム（`seed/runtime/fast-sandbox-wire.kotoba` + `seed/tests/fast-sandbox-resident.kotoba`）による双方向 `KRS1` Pause/Resume（`gad x86_64-linux <-> 21mbp aarch64-macos`, `268` B, `5/5` 両方向一致, `18/18` 負例拒否）（`KOTOBA-1043`） | `kotoba-lang/amu` [#1924](https://github.com/kotoba-lang/amu/pull/1924) (`6eb6ccc07709f8d3c95a6bfcecba23ba7c9c4890`) | **PASS**（Wave 1 追加ランタイムで G2 PASS。凍結 `seed/FULL-MANIFEST` 内コンパイラ挿入 `.kotoba.safepoints` は **`future`**） |
+| **F3（`FastSandboxPool` + O(1) CoW Fork + OSDK 射影・G3–G4）** | OaC -> OSDK `.mts` 射影（0 drift, `78 ObjectTypes / 59 LinkTypes / 107 ActionTypes` TS+Rust）、ゼロ権限ウォームプール、O(1) CoW `ForkSession`（衝突 `0`・漏洩 `0`）、失効/生 Handle/秘密 `100/100` fail-closed、Splash RAM ガード `gad` 退避（`KOTOBA-1044`） | `cloud-itonami/itonami` [#78](https://github.com/cloud-itonami/itonami/pull/78) (`e06773d777c588e551c5ef66e50968fe05ddb2d4`) | **PASS**（G3/G4 PASS · Vitest `146/146` files / `862/862` tests · `ci:osdk-gate` `9/9`） |
+| **F4（Tier 1 Awai OS Cuttlefish/`gad` `KSB1` ブリッジ・G5 + Tier 2 AIUEOS）** | Tier 0 -> `KSB1` -> 実機 `gad` Awai OS Android 17 Cuttlefish / WebView `157.0.8103.78`（`mounts: []`, `egress-off`, `254.169 ms`, OSDK `VALIDATE_ONLY -> VALIDATE_AND_EXECUTE`, `retiredLinuxVmRefusedFailClosed: true`）（`KOTOBA-1044`） | `cloud-itonami/itonami` [#78](https://github.com/cloud-itonami/itonami/pull/78) (`e06773d777c588e551c5ef66e50968fe05ddb2d4`) | **Tier 1 G5 PASS** · **Tier 2 AIUEOS 汎用 RW チェックポイントスロットは `future`** |
 
-### 8.2 反証可能資格化ゲート（Falsifiable Gates G1–G5）
+### 8.2 反証可能資格化ゲート（Falsifiable Gates G1–G5）実測結果
 
-すべてのゲートは「実際にコンパイル・署名・実行したネイティブ成果物と負例（拒否経路）とレシート」で合否を判定する（[`docs/adr/ADR-native-execution-domains.md`](./adr/ADR-native-execution-domains.md)）。全レイテンシ・容量は測定完了まで **`unknown`** を維持する。
+すべてのゲートは実際にコンパイル・署名・実行したネイティブ成果物・負例拒否・因果レシートで判定済み（詳細 JSON/SHA-256: [`docs/evidence/fast-sandbox-20261214/README.md`](./evidence/fast-sandbox-20261214/README.md)）。
 
-| ゲート | 検証内容（正例＋必須負例） | 合格条件 | 現時点の計測値 |
+| ゲート | 判定 | 検証内容・一次証跡 | 実測値（サンプル数 `n`・ハードウェア明記） |
 |---|---|---|---|
-| **G1: Linux Resident & Peer-Identity Parity（F1）** | `gad`（`x86_64-linux`）上で `KSL2` マルチモジュール常駐を実行し、`SO_PEERCRED` + `/proc/pid/exe` SHA-256 + `seccomp-bpf` + FDs 0–4 を検証。負例: 改ざんバイナリ・権限外 FD 継承・未許可 syscall が即座に fail-closed 拒否 | 正例全通過 + 負例全拒否 + 因果レシート一致 | `unknown`（未実装） |
-| **G2: Cross-ISA Resume & Zero-Duplicate `KRR1` Replay（F2）** | `x86_64-linux`（`gad`）で途中実行 -> `KRS1` Pause -> `SandboxCheckpointCID` を Yataverse CAS 経由で `aarch64-darwin`（Mac mini）へ移送 -> Resume -> 完了（および逆方向）。負例: `KLR1` 確定済みターンに対する外部プロバイダ呼出回数が **厳密に 0 回**、`:unknown` ターンは自動再実行せず fail-closed | 両方向で同一の最終 `ValueCID`、プロバイダ重複呼出 0 件、fuel 残量厳密一致 | Pause/Resume ms: `unknown` |
-| **G3: Fail-Closed Capability Revocation on Resume & Fork（F2–F3）** | 有効な `CredentialCardGrant` で Pause した後、`RevokeGrant` を実行して `ResumeSession` および `ForkSession` を試行。あわせてチェックポイント DAG へ生 Handle 番号やダミー秘密を混入させた改ざんブロックを投入 | 失効済みグラントでの Resume/Fork は 100% 拒否（`EffectReceipt` 記録）、改ざんチェックポイントは L0/L1 で拒否 | `unknown`（未実装） |
-| **G4: O(1) CoW Fork Isolation & Warm Pool Stability（F3）** | 1 つの `SandboxCheckpointCID` から複数子セッションを並列 Fork。兄弟ブランチが同一の論理ステップを実行しても `FS35`/`KRR1` ターン名前空間が衝突しないこと、192 世代上限到達時にリークなくプロセス回収されること、Splash RAM ガード（`>= 1.0 GiB`）超過時に `gad` へ安全退避することを確認 | 兄弟間状態汚染 0 件、世代リーク 0 件、メモリ圧迫時の決定論的退避確認 | Fork ms / 追加バイト数: `unknown` |
-| **G5: Dual-Plane Boundary & OSDK Round-Trip（F4）** | Tier 0 から `KSB1` で Tier 1（`gad` 上の Awai OS Android 17 Cuttlefish / WebView 157、`mounts: []`, `--network=none`）へブラウザタスクを委任し、結果 `SandboxArtifact`（`ValueCID`）を回収。`lang/fast-sandbox-ontology.kotoba` から射影した OSDK `.mts` が `tsc --strict` 0 エラーかつ `VALIDATE_ONLY -> VALIDATE_AND_EXECUTE` 整合を通過 | `hostMountsCount === 0`, `macosWorktreesCreated === 0`, `egress-off` 強制、OSDK `tsc --strict` 0 エラー | E2E ms: `unknown` |
+| **G1: Linux Resident & Peer-Identity Parity（F1, `amu#1924`）** | **PASS** | `gad` (`x86_64-linux`, `/dev/shm/amu-fs-2675654`) 静的 ELF `553,472` B (`e5905dc5...`, compile `526.922 ms`)。`SO_PEERCRED` (`pid 2675688, uid 0, gid 0`), `/proc/pid/exe` SHA-256 一致, `open_fds: [0,1,2,3]`, `NoNewPrivs: 1`, `Seccomp: 2`, `Seccomp_filters: 1`, `pong: "PONG\|isa=1"`, `selftest: "selftest:ok"`, `fs35_escape_refused: "escape:refused"`。負例 **`4/4` 拒否**（改ざんバイナリ `237349d9...`・余剰 FD `7`・`amu-sandbox-probe` `exit=120` `SIGSYS`/BPF `-31`・失効グラント／未知ターン `provider_calls: 0`）。`gad` ルート書込 `0` B | `cold_start_x86_64_linux` (`n=5`): `p50 1.403 ms` / `p95 2.154 ms` (`min 1.177`, `max 2.296`)<br>`warm_turn_x86_64_linux_resident` (`n=10`): `p50 0.872 ms` / `p95 1.265 ms` (`min 0.841`, `max 1.584`)<br>`cold_start_aarch64_macos` (`21mbp`, `n=5`): `p50 2.97 ms` / `p95 112.425 ms`（初回 codesign `139.762 ms`, ウォーム `2.687–3.077 ms`） |
+| **G2: Cross-ISA Resume & Zero-Duplicate `KRR1` Replay（F2, `amu#1924`）** | **PASS** | `gad` (`x86_64-linux`) ↔ `21mbp` (`macOS-26.4-arm64`, Mach-O `149,568` B `b631d0f2...`, `codesign_strict_verified: true`, compile `255.222 ms`) 両方向 **`5/5` 反復**。`safepoint_id: 5`, ビット完全一致 `value_cid: b384339e...`, `acc: 2681791612323806`, `remaining_fuel: 400`, `journal_head: a71fd6ef...`, `provider_calls_on_resume: 0`。負例 **`18/18` 拒否**（両 ISA 各 `9/9`: 失効・予算水増し・生 Handle・秘密漏洩・不正ダイジェスト・切り詰め・未知ターン） | Checkpoint payload: **`268` B**<br>`krs1_pause_x86_64_linux` (`n=5`): `p50 3.316 ms` / `p95 3.466 ms`<br>`krs1_pause_aarch64_macos` (`n=5`): `p50 3.909 ms` / `p95 4.639 ms`<br>`resume linux->macos` exec (`n=5`): `p50 3.35 ms` / `p95 6.699 ms`（SSH 込 E2E `p50 14.57` / `p95 19.178`）<br>`resume macos->linux` exec (`n=5`): `p50 1.565 ms` / `p95 2.42 ms`（SSH 込 E2E `p50 14.982` / `p95 15.376`） |
+| **G3: Fail-Closed Capability Revocation on Resume & Fork（F2–F3, `itonami#78`）** | **PASS** | 失効後 Resume `25/25`、失効後 Fork `25/25`、生 Handle 改ざん `25/25`、秘密混入 `25/25` の **`100/100` fail-closed 拒否**、`receiptCount: 200` | `revocationCheckLatency` (`n=25`): `min 0.0563` / `p50 0.0743` / `p95 0.1464` / `max 0.4864` ms |
+| **G4: O(1) CoW Fork Isolation & Warm Pool Stability（F3, `itonami#78`）** | **PASS** | `namespaceCollisions: 0`, `siblingLeakCount: 0`, `generationCeilingRecycled: true`, `splashRamFailoverToGad: true`, `reclaimedSlotsTotal: 26` | `createLatency` (`n=25`): `p50 0.0339` / `p95 0.0408` ms<br>`pauseLatency` (`n=25`): `p50 0.0387` / `p95 0.0448` ms<br>`forkLatency` (`n=50`): `p50 0.0447` / `p95 0.0586` ms（`max 0.0728`） |
+| **G5: Dual-Plane Boundary & OSDK Round-Trip（F4, `itonami#78`）** | **PASS** | `gad` (`100.82.98.110`) 実機 Awai OS Android `17` (SDK `37`, `x86_64`, `com.android.webview` `157.0.8103.78`, `shmAvailGiB: 38.08`) へ `KSB1` 委任。`hostMountsCount: 0`, `macosWorktreesCreated: 0`, `networkPolicy: egress-off`, `revokedResumeRefusedFailClosed: true`, `retiredLinuxVmRefusedFailClosed: true`, OSDK 射影 `0` drift / `tsc --noEmit` `0` errors / `VALIDATE_ONLY -> VALIDATE_AND_EXECUTE` committed / `ci:osdk-gate` `9/9` (94.0s, Rust `osdk_bridge` `11/11`) | `ksb1RoundTripMs`: **`254.169` ms**（`n=1`, `gad` 実機 Android 17 Cuttlefish）, `artifact`: `475` B (`sha256:8debff4c...`) |
+
+### 8.3 残余課題・外部既知問題（Honest Remaining Gaps）
+
+1. **Tier 2 AIUEOS 汎用 RW チェックポイントスロット（`future`）:** `x86_64-aiueos-user-v2` の `0x221000` 汎用 RW 拡張と 512 KiB `AIUP` 再起動継続スロットは未実装のまま将来フェーズに残す。
+2. **凍結 `seed/FULL-MANIFEST` 内のコンパイラ挿入 `.kotoba.safepoints`（`future`）:** Track B（`amu#1924`）は凍結済み `F1=F2` ピンおよび Darwin 常駐ピンを変更せず、追加ランタイム（`seed/runtime/fast-sandbox-wire.kotoba` + `seed/tests/fast-sandbox-resident.kotoba`）で F2 `KRS1` Safepoint を実証した。`seed/30-lower.kotoba` 等へのコンパイラ自動挿入統合は次期ブートストラップ更新時の `future` 項目とする。
+3. **ベンダー横断同一ハードウェア・同一イメージ p95 ベンチマーク（`unknown`）:** OpenSandbox / Cloudflare Sandbox / Kotoba を同一ハードウェア・同一ワークロードで直接対比した p95 実測は未実施のため `unknown` を維持する。
+4. **外部 `kotoba-lang/org-babashka-nbb` のスペース含むパス不具合（範囲外）:** `src/nbb/impl/deps.cljs:35-38,46` および `lib/nbb_deps.js:5:165` の未クォート `cproc/execSync` により、`Extreme SSD` のようにスペースを含むパス配下でローカル `kbb`/`nbb` が失敗する既知問題が存在する（Amu ネイティブゲートおよび Babashka `bb` 検証経路には影響しない）。
 
 ---
 
 ## §9. 参照・契約リンク（全パス検証済み）
 
+- 統合実測証跡バンドル（F0–F4 / G1–G5）: [`docs/evidence/fast-sandbox-20261214/README.md`](./evidence/fast-sandbox-20261214/README.md) / [`consolidated-receipt.json`](./evidence/fast-sandbox-20261214/consolidated-receipt.json) / [`SHA256SUMS.txt`](./evidence/fast-sandbox-20261214/SHA256SUMS.txt)
+- Wave 1 完了 PR:
+  - F0: [`kotoba-lang/kotoba-lang#946`](https://github.com/kotoba-lang/kotoba-lang/pull/946) (`59d2a76f73aa6b656300e7e5b80a0c44c05ca209`)
+  - Track A (`KOTOBA-1042`): [`kotoba-lang/kotoba-lang#949`](https://github.com/kotoba-lang/kotoba-lang/pull/949) (`bab40e59b4c716cfe35fe4448f061bf054d317d4`)
+  - Track B (`KOTOBA-1043`): [`kotoba-lang/amu#1924`](https://github.com/kotoba-lang/amu/pull/1924) (`6eb6ccc07709f8d3c95a6bfcecba23ba7c9c4890`)
+  - Track C (`KOTOBA-1044`): [`cloud-itonami/itonami#78`](https://github.com/cloud-itonami/itonami/pull/78) (`e06773d777c588e551c5ef66e50968fe05ddb2d4`)
 - 比較リサーチ（本設計の対文書）: [`docs/fast-sandbox-research-20261214.ja.md`](./fast-sandbox-research-20261214.ja.md)
 - 正規 S-form オントロジー: [`lang/fast-sandbox-ontology.kotoba`](../lang/fast-sandbox-ontology.kotoba)（DAG-CBOR CIDv1: `bafyreihl6msmi6kz7bguugwkjqiknxwyiaspu7qdbq64apw63dey6jmsf4`）
 - Kotoba 側正本:
