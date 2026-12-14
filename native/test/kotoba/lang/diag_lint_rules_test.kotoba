@@ -1,0 +1,151 @@
+;; Native Amu-selfhost conformance test suite for kotoba.lang.diag-lint-rules
+;; (KOTOBA-1045 / KOTOBA-988 / ADR-2608130100 / ADR-0093).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.diag-lint-rules-test
+  (:require [kotoba.lang.diag-lint-rules :as dlr]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- repeat-open-close [depth :i64] :string
+  (loop [i 0 pre "" suf ""]
+    (if (>= i depth)
+      (string-concat pre (string-concat "0" suf))
+      (recur (+ i 1) (string-concat pre "(") (string-concat suf ")")))))
+
+(defn main [] :i64
+  (let [reg (dlr/canonical-registry)
+        valid-diag (dlr/make-lsp-diagnostic "KTB-L003" 4 2 4 18 "Undeclared :net/http capability" "Declare (:capabilities [:net/http])")
+        bad-code-diag (dlr/make-lsp-diagnostic "KTB-L999" 0 0 0 1 "msg" "hint")
+        bad-range-diag (dlr/make-lsp-diagnostic "KTB-L001" 5 0 2 0 "msg" "hint")
+        empty-msg-diag (dlr/make-lsp-diagnostic "KTB-L001" 0 0 0 1 "" "hint")
+
+        ;; Delimiter & nesting tests (including string/comment safety and >32 nesting fail-closed)
+        bal-ok (dlr/check-balanced-delimiters "; ignore (\n#| ignore [ #| nested { |# |#\n(defn f [x :i64] :i64 (+ x 1))")
+        bal-unclosed (dlr/check-balanced-delimiters "(defn f [x :i64] :i64 (+ x 1)")
+        bal-mismatch (dlr/check-balanced-delimiters "(defn f [x :i64) :i64 x)")
+        bal-extra (dlr/check-balanced-delimiters "(+ 1 2))")
+        bal-str (dlr/check-balanced-delimiters "(def s \"unclosed)")
+        bal-bc (dlr/check-balanced-delimiters "#| unclosed block")
+        bal-deep (dlr/check-balanced-delimiters (repeat-open-close 34))
+
+        ;; Capability denylist & undeclared effect checks
+        cap-decl-ok (dlr/check-capability-use (document-edn-read "[:io/write]") false :io/write)
+        cap-dom-ok (dlr/check-capability-use (document-edn-read "[:fs]") false :fs/read)
+        cap-param-ok (dlr/check-capability-use (document-edn-read "[]") true :net/http)
+        cap-undecl (dlr/check-capability-use (document-edn-read "[:fs/read]") false :fs/write)
+        cap-amb-used (dlr/check-capability-use (document-edn-read "[:fs/read]") true :ambient/all)
+        cap-wild-decl (dlr/check-capability-use (document-edn-read "[:cap/wildcard]") false :fs/read)
+        cap-invalid (dlr/check-capability-use (document-null) false :fs/read)
+
+        ;; Secret & legacy/script marker checks
+        sec-bad (dlr/check-secret-marker (string-concat "key=" (string-concat "-----BEGIN " "PRIVATE KEY-----")))
+        sec-ok (dlr/check-secret-marker "credential-handle:net/credential-card")
+        pol-sh (dlr/check-legacy-or-script-marker (string-concat "#!/" "bin/sh"))
+        pol-mjs (dlr/check-legacy-or-script-marker (string-concat "tools/old" ".mjs"))
+        pol-ok (dlr/check-legacy-or-script-marker "tools/kotoba-fmt-lint.mts")
+
+        ;; Canonical 12-fixture conformance batch
+        batch (dlr/evaluate-lint-batch (dlr/canonical-lint-fixtures))]
+    (+
+      ;; 1. Registry & severity mapping parity
+      (check (= 8 (document-count reg)))
+      (check (= 32 (dlr/max-nesting-depth)))
+      (check (dlr/known-diagnostic-code? "KTB-L001"))
+      (check (dlr/known-diagnostic-code? "KTB-L008"))
+      (check (not (dlr/known-diagnostic-code? "KTB-L009")))
+      (check (not (dlr/known-diagnostic-code? "")))
+      (check (dlr/valid-severity? :error))
+      (check (dlr/valid-severity? :warn))
+      (check (dlr/valid-severity? :info))
+      (check (not (dlr/valid-severity? :fatal)))
+      (check (= :error (dlr/diagnostic-severity "KTB-L001")))
+      (check (= :error (dlr/diagnostic-severity "KTB-L003")))
+      (check (= :error (dlr/diagnostic-severity "KTB-L004")))
+      (check (= :info (dlr/diagnostic-severity "KTB-L005")))
+      (check (= :warn (dlr/diagnostic-severity "KTB-L006")))
+      (check (= :error (dlr/diagnostic-severity "KTB-L007")))
+      (check (= :warn (dlr/diagnostic-severity "KTB-L008")))
+      (check (= :unknown (dlr/diagnostic-severity "KTB-L999")))
+      (check (= 1 (dlr/lsp-severity-code :error)))
+      (check (= 2 (dlr/lsp-severity-code :warn)))
+      (check (= 3 (dlr/lsp-severity-code :info)))
+      (check (= 0 (dlr/lsp-severity-code :unknown)))
+      (check (= :capability (dlr/diagnostic-category "KTB-L003")))
+      (check (= :security (dlr/diagnostic-category "KTB-L004")))
+      (check (= :format (dlr/diagnostic-category "KTB-L005")))
+
+      ;; 2. LSP diagnostic envelope construction & fail-closed validation
+      (check (bool-of (at valid-diag :ok)))
+      (check (= :ok (dlr/validate-lsp-diagnostic valid-diag)))
+      (check (not (bool-of (at bad-code-diag :ok))))
+      (check (= :diag/unknown-code (kw-of (at bad-code-diag :reason))))
+      (check (not (bool-of (at bad-range-diag :ok))))
+      (check (= :diag/invalid-range (kw-of (at bad-range-diag :reason))))
+      (check (not (bool-of (at empty-msg-diag :ok))))
+      (check (= :diag/empty-message-or-hint (kw-of (at empty-msg-diag :reason))))
+      (check (= :diag/expected-map (dlr/validate-lsp-diagnostic (document-null))))
+
+      ;; 3. Balanced-delimiter & nesting-depth checks
+      (check (= :allow (kw-of (at bal-ok :verdict))))
+      (check (= 2 (i64-of (at bal-ok :max-depth))))
+      (check (= :deny (kw-of (at bal-unclosed :verdict))))
+      (check (= "KTB-L001" (str-of (at bal-unclosed :code))))
+      (check (= :ktb/unclosed-delimiter (kw-of (at bal-unclosed :reason))))
+      (check (= :deny (kw-of (at bal-mismatch :verdict))))
+      (check (= :ktb/mismatched-delimiter (kw-of (at bal-mismatch :reason))))
+      (check (= :deny (kw-of (at bal-extra :verdict))))
+      (check (= :ktb/unexpected-closing-delimiter (kw-of (at bal-extra :reason))))
+      (check (= :deny (kw-of (at bal-str :verdict))))
+      (check (= :ktb/unclosed-string (kw-of (at bal-str :reason))))
+      (check (= :deny (kw-of (at bal-bc :verdict))))
+      (check (= :ktb/unclosed-block-comment (kw-of (at bal-bc :reason))))
+      (check (= :deny (kw-of (at bal-deep :verdict))))
+      (check (= "KTB-L008" (str-of (at bal-deep :code))))
+      (check (= 34 (i64-of (at bal-deep :max-depth))))
+
+      ;; 4. Capability denylist & undeclared effect verification
+      (check (dlr/denied-capability? :ambient/fs))
+      (check (dlr/denied-capability? :cap/wildcard))
+      (check (not (dlr/denied-capability? :fs/read)))
+      (check (dlr/effect-capability? :net/http))
+      (check (not (dlr/effect-capability? :pure/math)))
+      (check (= :allow (kw-of (at cap-decl-ok :verdict))))
+      (check (= :allow (kw-of (at cap-dom-ok :verdict))))
+      (check (= :allow (kw-of (at cap-param-ok :verdict))))
+      (check (= :deny (kw-of (at cap-undecl :verdict))))
+      (check (= "KTB-L003" (str-of (at cap-undecl :code))))
+      (check (= :cap/undeclared-effect (kw-of (at cap-undecl :reason))))
+      (check (= :deny (kw-of (at cap-amb-used :verdict))))
+      (check (= :cap/ambient-or-wildcard-forbidden (kw-of (at cap-amb-used :reason))))
+      (check (= :deny (kw-of (at cap-wild-decl :verdict))))
+      (check (= :cap/ambient-or-wildcard-forbidden (kw-of (at cap-wild-decl :reason))))
+      (check (= :deny (kw-of (at cap-invalid :verdict))))
+      (check (= :cap/invalid-declaration (kw-of (at cap-invalid :reason))))
+
+      ;; 5. ADR-0093 secret & legacy/script marker checks
+      (check (= :deny (kw-of (at sec-bad :verdict))))
+      (check (= "KTB-L004" (str-of (at sec-bad :code))))
+      (check (= :allow (kw-of (at sec-ok :verdict))))
+      (check (= :deny (kw-of (at pol-sh :verdict))))
+      (check (= "KTB-L007" (str-of (at pol-sh :code))))
+      (check (= :deny (kw-of (at pol-mjs :verdict))))
+      (check (= "KTB-L007" (str-of (at pol-mjs :code))))
+      (check (= :allow (kw-of (at pol-ok :verdict))))
+
+      ;; 6. Canonical 12-case conformance fixture batch
+      (check (= 12 (i64-of (at batch :total))))
+      (check (= 4 (i64-of (at batch :allowed))))
+      (check (= 8 (i64-of (at batch :denied))))
+      (check (= 12 (i64-of (at batch :matched))))
+      (check (bool-of (at batch :all-matched))))))
