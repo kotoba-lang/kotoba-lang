@@ -1,6 +1,6 @@
 # Kotoba / Amu / AIUEOS Stack Maturity OSDK モデル (`kotoba.stack-maturity-osdk/v1`)
 
-- **追跡 Linear Issue**: `KOTOBA-1045`, `KOTOBA-987`, `KOTOBA-988`, `KOTOBA-989`, `KOTOBA-990`, `KOTOBA-991`, `KOTOBA-1036`, `KOTOBA-296`
+- **追跡 Linear Issue**: `KOTOBA-1045`, `KOTOBA-1046`, `KOTOBA-987`, `KOTOBA-988`, `KOTOBA-989`, `KOTOBA-990`, `KOTOBA-991`, `KOTOBA-1036`, `KOTOBA-296`
 - **Handan TOC Scope**: `codex:KOTOBA-1045`
 - **実装形式**: 純粋 `.mts`（ゼロ `.sh`・ゼロ `.mjs`・ゼロ外部依存、Node 22/26 ネイティブ TypeScript 実行対応）
 
@@ -23,30 +23,31 @@
 
 > ※ **KOTOBA-296 混同防止不変条件（Fail-Closed）**: `strictHardwareVerified === false` の場合、`hardwareGateScore > 0`・`hardwareValidationSignoff > 0`・`hardwareDrivers > 15` はすべて即座にエラー（`KOTOBA_296_HARDWARE_CONFLATION`）として拒否される。
 
-## 3. Wave 1–3 統合 Before / After 実測値（`node docs/stack-maturity-osdk/compute.mts`）
+## 3. 3 段階推移実測値（`#954` 初期値 -> `#963` Wave 1–3 Pre-MQ -> **Wave 4 Post-MQ**）
 
-`#954` 再校正初期値と、4 リポジトリ横断の Wave 1–3 マージ済み証拠を統合した現在値（2026-12-15 時点）の比較を示す。**`kotoba-lang/kotoba#1414`（MQ 位置 3）・`#1415`（MQ 位置 4）はライブ確認時点で `OPEN / MERGEABLE in kotoba MQ` のため、`main` マージ済みとして計上していない**（ゼロ水増し・KOTOBA-296 厳守）。
+`node docs/stack-maturity-osdk/compute.mts` により決定論的に算出した 3 段階推移を示す。すべての計上は 4 リポジトリ（`kotoba-lang`, `amu`, `aiueos`, `kotoba`）の **`main` マージ済みコミットのみ** に基づく（ゼロ水増し・KOTOBA-296 厳守）。
 
-| 領域 | 対象 | Before (`#954` 初期値) Eng Geo / Full Geo | After (Wave 1–3 統合) Eng Geo (Arith) | After (Wave 1–3 統合) Full Geo (Arith) | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
-|---|---|---:|---:|---:|---|---|---|---|
-| `language` | **Kotoba** | `52.48` / `37.52` | **`62.36`** (`64.63`) `#10/10` | **`43.07`** (`53.70`) `#10/10` | `L2 / TRL 5` | `none` | `62.36 -> 93.24` (`effort=62`, `reached=true`) | `43.07 -> 92.59` (`effort=162`, `ownerGates=true`) |
-| `compiler` | **Amu** | `49.66` / `30.36` | **`63.92`** (`65.88`) `#10/10` | **`37.16`** (`54.50`) `#10/10` | `L2 / TRL 4` | `hardwareValidationSignoff` | `63.92 -> 92.37` (`effort=84`, `reached=true`) | `37.16 -> 92.30` (`effort=164`, `ownerGates=true`) |
-| `os` | **AIUEOS** | `25.99` / `16.68` | **`37.96`** (`42.63`) `#9/10` | **`22.58`** (`34.90`) `#9/10` | `L1 / TRL 3` | `hardwareGateScore` | `37.96 -> 52.54` (`effort=34`, `reached=false`) | `22.58 -> 92.20` (`effort=190`, `ownerGates=true`) |
+| 領域 | 対象 | `#954` 初期値 Eng / Full Geo | `#963` Wave 1–3 Pre-MQ Eng / Full Geo | **Wave 4 Post-MQ Eng Geo (Arith)** | **Wave 4 Post-MQ Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
+|---|---|---:|---:|---:|---:|---|---|---|---|
+| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | **`65.23`** (`67.13`) `#10/10` | **`44.64`** (`55.70`) `#10/10` | `L2 / TRL 5` | `none` | `65.23 -> 93.24` (`effort=56`, `reached=true`) | `44.64 -> 92.59` (`effort=156`, `ownerGates=true`) |
+| `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | **`65.42`** (`67.63`) `#10/10` | **`37.85`** (`55.90`) `#10/10` | `L2 / TRL 4` | `hardwareValidationSignoff` | `65.42 -> 92.74` (`effort=78`, `reached=true`) | `37.85 -> 92.59` (`effort=158`, `ownerGates=true`) |
+| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | **`44.20`** (`49.63`) `#9/10` | **`25.51`** (`40.50`) `#9/10` | `L1 / TRL 3` | `hardwareGateScore` | `44.20 -> 55.34` (`effort=26`, `reached=false`) | `25.51 -> 92.20` (`effort=176`, `ownerGates=true`) |
 
-### 反映済み Wave 1–3 マージ証拠（未マージ MQ は明確に分離）
+### 反映済み Wave 1–4 `main` マージ証拠（`#1411–#1418`, `amu#1929`, `kotoba-lang#967`）
 
-- **Kotoba (`kotoba-lang/kotoba-lang`)**:
-  - マージ済み: `#954` (`0c9edd8b`), `#955` (`dffdea61`), `#957` (`ad51ca24`: `tools/kotoba-pkg-registry.mts` `9/9`・CIDv1 整合・負例 13 件・`pkg_lock_verifier.kotoba`), `#958` (`64c2a7aa`: `KotobaseSnapshotBridge`・BLAKE3+Zstd CARv2 `0x0401`), `#959` (`eb2e2215`: `tools/kotoba-fmt-lint.mts` `15/15`・17 `.kotoba` 冪等・`diag_lint_rules.kotoba`・`18/18` ネイティブスイート通過)。
-  - 未マージ（未計上）: `kotoba-lang/kotoba#1415`（常駐増分 LSP `0.249 ms`・Amu 優先 CLI ブリッジ `12/12`）は `OPEN / MERGEABLE in kotoba MQ`（位置 4）のため、`diagnosticsToolingLsp` は `48` に留める。
-- **Amu (`kotoba-lang/amu`)**:
-  - マージ済み: `#1925` (`b8926980`: `aarch64-aiueos-kernel-v1` `ET_REL` + SMP バリア), `#1926` (`eb4c7e91`: AC1–AC4/AC7 修正・`F1 == F2`・ELF64 `.symtab`/DWARF v4 `.debug_line`・`definition-cache-build` `2.11x`・ADR-0410 `20261215`・`14/14`), `#1927` (`f336d1ef`: Lean 4.21.0 3 パッケージ証明 `0 sorry`/`0` カスタム公理・Release-CLI Embench `7/7` バイト一致 `1.158x`/`1.215x` ※M104 ではなくリリース CLI サブセット), `#1928` (`178c0059`: `tools/elf64-et-dyn-emitter.mts` `15/15`・`EM_AARCH64`/`EM_X86_64` `ET_DYN` `.so`・W^X/RELRO/NX・ゼロ `DT_TEXTREL`)。
+- **Kotoba (`kotoba-lang/kotoba-lang`, `kotoba-lang/kotoba`)**:
+  - Wave 1–3 (`#963`): `kotoba-lang#954` (`0c9edd8b`), `#955` (`dffdea61`), `#957` (`ad51ca24`: `tools/kotoba-pkg-registry.mts` `9/9`・CIDv1 整合・負例 13 件・`pkg_lock_verifier.kotoba`), `#958` (`64c2a7aa`: `KotobaseSnapshotBridge`・BLAKE3+Zstd CARv2 `0x0401`), `#959` (`eb2e2215`: `tools/kotoba-fmt-lint.mts` `15/15`・17 `.kotoba` 冪等・`diag_lint_rules.kotoba`・`18/18` ネイティブスイート通過)。
+  - **Wave 4 Post-MQ 新規反映**: `kotoba-lang/kotoba#1415` (`6521008b`, `2026-12-14T22:40:02Z`: 常駐増分 stdio LSP `tools/kotoba-lsp-server.mts` 中央値 `0.249 ms`・KBB/JVM フォールバック `0` + ネイティブ Amu 優先 CLI ブリッジ `tools/kotoba-native-cli.mts` `12/12` 通過) -> `diagnosticsToolingLsp: 48 -> 64`。より深いマクロ/型ホバー・リファクタリングおよび IDE マーケットプレイスは未完、`stdlibCoreLibraries: 44` 他すべての次元・D6/外部 SLO は据え置き。
+- **Amu (`kotoba-lang/amu`, `kotoba-lang/kotoba`)**:
+  - Wave 1–3 (`#963`): `amu#1925` (`b8926980`: `aarch64-aiueos-kernel-v1` `ET_REL` + SMP バリア), `#1926` (`eb4c7e91`: AC1–AC4/AC7 修正・`F1 == F2`・ELF64 `.symtab`/DWARF v4 `.debug_line`・`definition-cache-build` `2.11x`・ADR-0410 `20261215`・`14/14`), `#1927` (`f336d1ef`: Lean 4.21.0 3 パッケージ証明 `0 sorry`/`0` カスタム公理・Release-CLI Embench `7/7` バイト一致 `1.158x`/`1.215x` ※M104 ではなくリリース CLI サブセット), `#1928` (`178c0059`: `tools/elf64-et-dyn-emitter.mts` `15/15`・`EM_AARCH64`/`EM_X86_64` `ET_DYN` `.so`・W^X/RELRO/NX・ゼロ `DT_TEXTREL`)。
+  - **Wave 4 Post-MQ 新規反映**: `kotoba-lang/kotoba#1418` (`38d703d2`, `2026-12-15T03:02:46Z`: 残存最終 8 件のレガシー `:kotoba-compiler/v1` 来歴オブジェクトを完全廃止し **`110/110`（100% Amu セルフホスト来歴）** 達成) + `kotoba-lang/amu#1929` (`3c9eaa2f`: `aiueos-object` プライベートヘルパ引数上限 8 拡張・`f32-min/max`・シフト監査) -> `selfhostBootstrapRepro: 88 -> 94`; `kotoba-lang/kotoba#1417` (`2ccf113d`, `2026-12-15T02:37:23Z`: Amu コンパイル済み純 Kotoba ELF64 `ET_REL` 4 オブジェクトの実 `KERNEL.ELF` リンク・4 KiB W^X・`gad` KVM + macOS ライブ `CR0.WP=1`/`EFER.NXE=1` QEMU ブート実証) -> `abiLinkingInterop: 56 -> 60`。`hardwareValidationSignoff: 0`（KOTOBA-296）・`releaseEcosystemSlo: 18` は厳格に据え置き。
 - **AIUEOS (`kotoba-lang/kotoba-lang`, `kotoba-lang/aiueos`, `kotoba-lang/kotoba`)**:
-  - マージ済み: `kotoba-lang#956` (`cb806a61`: `lang/aiueos-aosp-compat-ontology.kotoba` Wave 3 再計算 `strict-compat-bp=52/1000`, `foundation-qemu-bp=263/1000`, `C-free Kotoba ratio=489 bp`), `aiueos#544` (`b1e943b0`: QEMU 11.1.3 `q35` + OVMF + 512e 14-part GPT + QMP 8 PCIe `47/47`), `#545` (`1fbbb12b`: Secure Boot + AVB 2.0 + Green-Cross `ZERO_PRIVATE_KEYS` `54/54`), `#546` (`bbde4036`: 5 ゲート 7735HS P5 準備スイート `61/61`), `#547` (`bae3c442`: Gate F 前実機ギャップ 11/14 解消・76 プロトコル検査 `69/69`・36 サーフェス `28/3/5`), `#548` (`d7aefd4b`: Gate G UI/Shell/WebView ヘッドレス契約 `L7.2`/`L9.1`/`L9.4`・7 ゲート `76/76`・`headlessProtocolContractVerifiedCount=3`, `interactiveCuttlefishGuiVerifiedCount=0`, CID `bafyreifycryt6wfzfm5ek36nwgnzrlkw65mutpojaqp7u4lxhxak2bwbea`), `kotoba#1409` (`fa4cb487`), `kotoba#1410` (`a6fc85e5`: Wave 2C L6–L7 純 Kotoba 互換コア)。
-  - 未マージ（未計上）: `kotoba-lang/kotoba#1414`（7735HS 物理仕様・純 Kotoba `x86_64` ハードウェア `.o` コア 4 種）は `OPEN / MERGEABLE in kotoba MQ`（位置 3）のため、`kernelMemoryIsolation` は `44`、`hardwareDrivers` は KOTOBA-296 上限内の `14` に留める。
+  - Wave 1–3 (`#963`): `kotoba-lang#956` (`cb806a61`: `strict=52/1000`, `qemu=263/1000`, `C-free=489 bp`), `aiueos#544–#548`（7 ゲート 7735HS P5 準備 & ヘッドレス契約 `76/76`・`headlessProtocolContractVerifiedCount=3`, `interactiveCuttlefishGuiVerifiedCount=0`, CID `bafyreifycryt6wfzfm5ek36nwgnzrlkw65mutpojaqp7u4lxhxak2bwbea`）, `kotoba#1409` (`fa4cb487`), `#1410` (`a6fc85e5`)。
+  - **Wave 4 Post-MQ 新規反映**: `kotoba-lang#967` (`63909d71`: Wave 4 OaC 再計算 `:cid/ontology=bafyreibayzeajsmbzrfks7viqjztjio6knrscdskbqflwsr5ckssfvr3wi`, **`strict-compat-bp=69/1000` [+17 bp]**, `remaining-gap-bp=931/1000`, **`foundation-qemu-bp=420/1000` [+157 bp]**, `x86_64=256 bp`/`aarch64=82 bp`, **C-free `Kotoba/(Kotoba+C/asm) = 515 bp > 50%` [`66,502 / 128,894`]**, `os/aiueos/aarch64/` `495 bp` [`1,110` LOC], `physical-p5-verified: false`, `physicalScorePct=0`), `kotoba#1411` (`36cbeeb`: L8–L9 純 Kotoba コア), `#1412` (`28738df2`: L2 MM/sched & L5 Treble VINTF/HAL 純 Kotoba コア), `#1413` (`e75534c7`: Wave 2D `aarch64` カーネルコア `495 bp`), `#1414` (`5d46a079`, `2026-12-14T20:54:20Z`: 7735HS 物理仕様 `physicalScorePct=0` + C-free `x86_64` ハードウェア `.o` コア 4 種 `1,582` LOC), `#1417` (`2ccf113d`: 4 純 Kotoba `.o` の実 `KERNEL.ELF` W^X リンク + `gad` KVM/macOS デュアルホスト QEMU ライブブート), `#1418` (`38d703d2`: `110/110` Amu セルフホスト来歴) -> `kernelMemoryIsolation: 44 -> 58`, `schedIpcSyscallAbi: 34 -> 44`, `securityVerifiedBoot: 56 -> 60`, `runtimeAppCompat: 34 -> 42`, `oracleVerificationCi: 80 -> 84`。**`hardwareDrivers: 14` (`<= 15`), `hardwareGateScore: 0`, `strictHardwareVerified: false`, `externalProductionSlo: 8` は KOTOBA-296 により厳格に据え置き**。
 
 ### 残存 `requiresOwner` ゲート（自律エージェントのみで解除不可）
 
-1. **物理 AMD Ryzen 7 7735HS P5 実機ブート (`KOTOBA-1036` / `KOTOBA-296`)**: `strictHardwareVerified: false`, `hardwareGateScore: 0`, `hardwareValidationSignoff: 0`, `hardwareDrivers: 14 <= 15`。オーナーによる実機 P5 署名レシート受領まで上限維持。
+1. **物理 AMD Ryzen 7 7735HS P5 実機ブート (`KOTOBA-1036` / `KOTOBA-296`)**: `strictHardwareVerified: false`, `hardwareGateScore: 0`, `hardwareValidationSignoff: 0`, `hardwareDrivers: 14 <= 15`, `physicalScorePct=0`。オーナーによる実機 P5 署名レシート受領まで上限維持。
 2. **対話型 Cuttlefish GUI 検証 (`0/3`)**: `aiueos#548` Gate G でヘッドレスプロトコル契約は `3/3` 検証済みだが、対話型 Cuttlefish GUI 検証は `interactiveCuttlefishGuiVerifiedCount=0`。
 3. **D6 外部人間ユーザー検証 (`>= 3` 名)**: `externalUserValidation: 12`（`docs/user-validation.edn` にて独立外部人間 3 名以上による 4 タスク検証が必要、エージェント代理不可）。
 4. **外部本番 SLO / 独立リリース適格化**: `ecosystemProductionSlo: 8`・`releaseEcosystemSlo: 18`（`native-product.json` qualified フラグ `false`）・`externalProductionSlo: 8`。
@@ -65,7 +66,7 @@
 - [`ontology.mts`](ontology.mts): Palantir OSDK ObjectType / LinkType / ActionType スキーマおよび型定義
 - [`maturity-data.mts`](maturity-data.mts): 3 領域 × 8 次元（1,000 bp）・計 30 対象（対象 3 + 比較 27）・TOC/Dijkstra ロードマップ・7735HS 確定仕様
 - [`compute.mts`](compute.mts): デュアルスコア計算・TOC ボトルネック・Dijkstra 最短工数経路・リポジトリ整合性検証（`lang/surface-status.edn`, `native/native.json` stdlib 5 スイート + Wave 3 ツーリング 2 スイート, `tools/kotoba-pkg-registry.mts` & `tools/kotoba-fmt-lint.mts` 実在確認, `lang/aiueos-aosp-compat-ontology.kotoba`, `docs/maturity.md`）
-- [`maturity.test.mts`](maturity.test.mts): 正例・Wave 1–3 証拠整合性・リポジトリ整合性・Fail-Closed 負例テスト（重み != 1000 bp、スコア範囲外、KOTOBA-296 混同 3 種、Dijkstra 非正工数、依存循環）
+- [`maturity.test.mts`](maturity.test.mts): 正例・Wave 1–4 証拠整合性・リポジトリ整合性・Fail-Closed 負例テスト（重み != 1000 bp、スコア範囲外、KOTOBA-296 混同 3 種、Dijkstra 非正工数、依存循環）
 
 ```text
 node docs/stack-maturity-osdk/compute.mts
