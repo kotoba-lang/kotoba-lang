@@ -7,6 +7,7 @@
 - **正本リポジトリ**: `kotoba-lang/kotoba-lang`
 - **Wave 0 ベースライン `:cid/ontology` CIDv1**: `bafyreihz5o3y5wyfsof2sd5c3qyujy7hpy7lev2wawu33qzm2ltt2aac2q`（PR `#950`）/ `bafyreibbaaofb4ajyyl3zf45yicp6vvor6tjzauafmwn7d2sesbaqy4xfu`（PR `#954` 7735HS 確定追記後, 88,773 bytes, 150 declarations）
 - **Wave 3 マージ後 `:cid/ontology` CIDv1**: `bafyreia2fncxfmft6bdysu24gcowynstf333bean2schhel3tyzpyrpce4`（91,724 bytes, strict DAG-CBOR, 150 declarations）
+- **Wave 4 マージ後 `:cid/ontology` CIDv1**: `bafyreibayzeajsmbzrfks7viqjztjio6knrscdskbqflwsr5ckssfvr3wi`（96,462 bytes, strict DAG-CBOR, 150 declarations）
 
 ---
 
@@ -307,3 +308,86 @@
 2. `bb scripts/check-aiueos-aosp-compat-oac.bb check`: **ALL PASS**（`:cid/ontology = bafyreia2fncxfmft6bdysu24gcowynstf333bean2schhel3tyzpyrpce4`, 91,724 B, 150 decls, 全 11 適合性ケース = 正例 3 件 + 8 種の排他的負例拒否コード通過）。
 3. `bb scripts/check-aiueos-aosp-compat-oac.bb compute`: **exit 0**（`layers_exact_match: true`, `surfaces_exact_match: true (36 surfaces)`, 全 9 Amu ネイティブ計算関数一致確認）。
 4. `python3 -I scripts/native_check.py --work "/Volumes/Extreme SSD/261201-development/tmp/wave3-native-check"`: 全 **13/13** Amu セルフホストネイティブスイート（`aiueos_aosp_gap_test` 含む）`check=ok`, `run=0` を確認（実行後一時ディレクトリ削除済み）。
+
+---
+
+## 7. Wave 4 実測 Before (Wave 3) -> After (Wave 4) 差分レポート（2026-12-15）
+
+本セクションは、`kotoba#1410`–`#1415`、`amu#1926`–`#1928`、`aiueos#544`–`#548`、`awai-os#1156`–`#1160` の全 PR が `origin/main` へマージ完了した後に、所有 4 リポジトリの live `origin/main` を直接シャロークローン計測し、`kotoba/oac/v1` 正本オントロジーおよび Amu セルフホストネイティブ計算機（`native/src/kotoba/lang/aiueos_aosp_gap.kotoba`）で再算出した **Before（Wave 3）-> After（Wave 4）** の一次実測差分を記録する。
+
+> **KOTOBA-296 厳守原則**: `origin/main` にマージ済みの検証事実のみを計上する。`strict-compat-bp` の昇格は検証済み L0 ツールチェーン進展（`amu#1926`–`#1928` および `kotoba#1413` による `EM_AARCH64=183` `ET_REL` 実証）のみに限定し、L1–L9 の純粋 Kotoba コア + 単体 `ET_REL` テスト（`kotoba#1410`–`#1414`）および 7 ゲート事前検証（`aiueos#544`–`#548`, `physicalScorePct=0`, `interactiveCuttlefishGuiVerifiedCount=0`, `requiresOwnerPhysicalGate=true`）は `foundation-qemu-bp`・C-Free 純度・ISA パリティにのみ反映し、L1–L9 の `strict-compat-bp` は一切水増ししない。
+
+### 7.1 実測 `origin/main` コミット差分（4 リポジトリ）
+
+| リポジトリ | Before (Wave 3) `main` SHA | After (Wave 4) `main` SHA | マージ済み PR と一次実測サマリー |
+| --- | --- | --- | --- |
+| `network-awai/awai-os` | `23c98b60c1e05e54ff645c154d33f6f0826518a5` | `9d17d150b6cf99f9c2fdd69757b09daded6a4bfe` | **PR `#1156`–`#1160`** マージ済み（`#1160` 7735HS PHI-safe Murakumo Node、`#1159` OTA 負例ロールバック、`#1157` Ed25519 `StoreEntitlementVerifier.java`）。`android/desktop/manifest/pinned-manifest.xml` は **1,264 プロジェクト**不変。 |
+| `kotoba-lang/amu` | `a8cd7b6991211e000dbef98b064e389cc27c8753` | `178c0059bdcab80512d93f805c00c4d205a14a9e` | **PR [`#1926`](https://github.com/kotoba-lang/amu/pull/1926)** (`eb4c7e91`: AC1–AC7 `:document` 深度 `8->32` / `string-byte-at` / `document-set-at`、ELF64 DWARF/symtab、DefCID キャッシュ、ADR-0410 20261215、`F1==F2` 維持)、**PR [`#1927`](https://github.com/kotoba-lang/amu/pull/1927)** (`f336d1ef`: Lean 4 `sir-i64-mul` & `sir-const-fold` 証明 + release-CLI Embench ハーネス/レシート)、**PR [`#1928`](https://github.com/kotoba-lang/amu/pull/1928)** (`178c0059`: `tools/elf64-et-dyn-emitter.mts` + 検証スイート — 実 Amu `EM_X86_64`/`EM_AARCH64` `ET_REL` から W^X・full-RELRO・16 KiB 整列の `ET_DYN`/PIC/PLT/GOT を生成)。`seed/FULL-MANIFEST` は 61 モジュール、`native-product.json` は静的 `ET_EXEC` 維持。 |
+| `kotoba-lang/kotoba` | `fa4cb4874397e3075c6f24f03f460384a098c4ed` | `28738df2568d767e74a86ae9906f91ef8620e13d` | **PR [`#1410`](https://github.com/kotoba-lang/kotoba/pull/1410)** (`a6fc85e5`, L6–L7)、**[`#1411`](https://github.com/kotoba-lang/kotoba/pull/1411)** (`40cc4a8d`, L8–L9)、**[`#1412`](https://github.com/kotoba-lang/kotoba/pull/1412)** (`28738df2`, L2+L5)、**[`#1413`](https://github.com/kotoba-lang/kotoba/pull/1413)** (`e75534c7`, `os/aiueos/aarch64/` 4 `.kotoba` ファイル / **1,110 LOC**)、**[`#1414`](https://github.com/kotoba-lang/kotoba/pull/1414)** (`5d46a079`, `os/aiueos/x86_64_7735hs/` 5 `.kotoba` ファイル / **1,582 LOC**)、**[`#1415`](https://github.com/kotoba-lang/kotoba/pull/1415)** (`6521008b`, 常駐 LSP & Amu-first CLI) が全件マージ済み。`os/aiueos/` 全体 **2,283 ファイル / 257,789 LOC**: **`.kotoba` 373f / 66,502L（+19f / +6,787L）**、**C/asm 429f / 62,392L（増分 0）**、**`.cljk` 101f / 25,031L（増分 0）**。provenance 102/110 Amu ネイティブ（8 件レガシー残存）。 |
+| `kotoba-lang/aiueos` | `6926fd308f8f09a8cb7ddb6e59aa10c717f2a971` | `d7aefd4b9962f8e0eced23059c7152136e7659ec` | **PR [`#544`](https://github.com/kotoba-lang/aiueos/pull/544)** (`b1e943b0`: live QEMU q35/OVMF + 512e 14-part GPT QMP smoke, CID `bafyreidpu7m6...`)、**[`#545`](https://github.com/kotoba-lang/aiueos/pull/545)** (`1fbbb12b`: UEFI Secure Boot + AVB 2.0 + Green-Cross 28/28 checks)、**[`#546`](https://github.com/kotoba-lang/aiueos/pull/546)** (`bbde4036`: 7 ゲート P5 Readiness Suite + 36-surface マトリクス + `docs/7735hs-p5-physical-handoff.md`, 複合 CID `bafyreifycryt6wfzfm5ek36nwgnzrlkw65mutpojaqp7u4lxhxak2bwbea`)、**[`#547`](https://github.com/kotoba-lang/aiueos/pull/547)** (`bae3c442`: Gate F 76/76 事前検証 11/14 ギャップ閉鎖)、**[`#548`](https://github.com/kotoba-lang/aiueos/pull/548)** (`d7aefd4b`: Gate G L7.2/L9.1/L9.4 ヘッドレスプロトコル契約 32 checks, `interactiveCuttlefishGuiVerified=false`, `physicalScorePct=0`)。 |
+
+### 7.2 Before (Wave 3) -> After (Wave 4) コア指標比較テーブル
+
+| 指標 | Before (Wave 3) | After (Wave 4) | 差分 (Delta) | 根拠・KOTOBA-296 注記 |
+| --- | ---: | ---: | ---: | --- |
+| **Canonical `:cid/ontology` (DAG-CBOR)** | `bafyreia2fncxfmft6bdysu24gcowynstf333bean2schhel3tyzpyrpce4` (91,724 B) | `bafyreibayzeajsmbzrfks7viqjztjio6knrscdskbqflwsr5ckssfvr3wi` (**96,462 B**, 150 decls) | +4,738 B | コメント・空白変更に対し CID 不変を確認済み |
+| **厳格互換スコア (`strict-compat-bp`)** | **52 / 1000 bp (5.2%)** | **69 / 1000 bp (6.9%)** | **+17 bp (+1.7 pt)** | **L0 ツールチェーンのみ昇格**（`x86_64` `12->17`, `AArch64` `15->19`, `SMP/MMIO` `10->12`, `ET_DYN` `0->6`）。L1–L9 は厳格 **0 増**（KOTOBA-296 厳守）。 |
+| **残存互換ギャップ (`remaining-gap-bp`)** | **948 / 1000 bp (94.8%)** | **931 / 1000 bp (93.1%)** | **-17 bp** | `1000 - 69`（重み保存則厳守） |
+| **基盤 / QEMU 進捗 (`foundation-qemu-bp`)** | **263 / 1000 bp (26.3%)** | **420 / 1000 bp (42.0%)** | **+157 bp (+15.7 pt)** | L0 `+20`, L1 `+11`, L2 `+25`, L3 `+5`, L4 `+2`, L5 `+19`, L6 `+25`, L7 `+18`, L8 `+19`, L9 `+13`。厳格スコアへは非合算。 |
+| **C-Free 純度 (`Kotoba / (Kotoba+C/asm)`)** | **489 bp** (59,715 / 122,107) | **515 bp** (66,502 / 128,894) | **+26 bp** | **初めて 50% を突破**（`.kotoba` 66,502 LOC > C/asm 62,392 LOC）。CLJK 含む全体は **405 -> 432 bp (+27 bp)**。 |
+| **`os/aiueos/aarch64/` C-Free 純度** | **0 bp** (0 / 1,131) | **495 bp** (1,110 / 2,241) | **+495 bp** | `kotoba#1413` で `os/aiueos/aarch64/` に純粋 `.kotoba` 4 ファイル / 1,110 LOC がマージ。 |
+| **`os/aiueos/x86_64_7735hs/` `.kotoba` LOC** | **0 LOC** (0 files) | **1,582 LOC** (5 files) | **+1,582 LOC** | `kotoba#1414` で 7735HS 向け純粋 `.kotoba` ハードウェアコア 5 ファイルがマージ。 |
+| **Amu Provenance 純度** | **927 bp** (102 / 110) | **927 bp** (102 / 110) | 0 bp | レガシー `:kotoba-compiler/v1` 8 オブジェクト残存 |
+| **ISA パリティ (`x86_64` vs `AArch64`)** | `190 bp` vs `36 bp` (差 `154 bp`) | `256 bp` vs `82 bp` (差 `174 bp`) | x86 `+66` / a64 `+46` (差 `+20`) | `AArch64` が Wave 3 比 **2.28x**（Wave 0 比 **5.47x**）へ伸長。非 `:missing` サーフェス数 `x86_64` 34/36、`AArch64` 21/36。 |
+| **物理リファレンスマシン P5 (7735HS)** | **0% (`physical-p5-verified: false`)** | **0% (`physical-p5-verified: false`)** | 0% | `requires-owner-physical-gate: true`, `devicePassCounted: false`, `physicalScorePct: 0`（KOTOBA-296 厳守） |
+| **TOC #1 制約 (`toc-top1`)** | `l0-amu-x86-64-kernel-codegen` (**948 bp**, 35 下流) | `l0-amu-x86-64-kernel-codegen` (**931 bp**, 35 下流) | **-17 bp** | 依然 #1 制約（`xg-scalar` E7102 & 8 件レガシー残存）。#2 `l0-amu-aarch64-kernel-codegen` は `935 -> 923 bp`（-12 bp）。 |
+
+### 7.3 レイヤー別 Before (Wave 3) -> After (Wave 4) 差分（L0–L9）
+
+| Layer | Weight | Strict (W3 -> W4) | Foundation/QEMU (W3 -> W4) | Remaining Gap (W3 -> W4) | 主な変化要因（マージ済み `main` のみ） |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **L0** | 100 | 37 -> **54** (+17) | 57 -> **77** (+20) | 63 -> **46** (-17) | `amu#1926`–`#1928`（AC1–AC7/DWARF/Lean 4/Embench/`ET_DYN` PIC/PLT/GOT）+ `kotoba#1413` `EM_AARCH64` 実証 |
+| **L1** | 80 | 5 -> **5** (0) | 51 -> **62** (+11) | 75 -> **75** (0) | `kotoba#1413`/`#1414` + `aiueos#544`/`#545`（QEMU OVMF/512e GPT14 + Secure Boot/AVB2/A-B 検証）+ `awai-os#1159` |
+| **L2** | 120 | 5 -> **5** (0) | 50 -> **75** (+25) | 115 -> **115** (0) | `kotoba#1412` (`aosp_kernel_mm_sched`) + `kotoba#1413` (`aarch64/` 1,110L) + `kotoba#1414` (`x86_64_7735hs/` 1,582L) |
+| **L3** | 110 | 0 -> **0** (0) | 19 -> **24** (+5) | 110 -> **110** (0) | `kotoba#1413`（AArch64 EL0 `SVC #0`）+ `kotoba#1414`（`net_r8169_e1000e_tcp`）+ `aiueos#547` Gate F |
+| **L4** | 100 | 3 -> **3** (0) | 33 -> **35** (+2) | 97 -> **97** (0) | `aiueos#545` ADR-0093/ADR-2608130100 Green-Cross 5-way Credential Card 検証（28/28 checks） |
+| **L5** | 110 | 0 -> **0** (0) | 5 -> **24** (+19) | 110 -> **110** (0) | `kotoba#1412` (`aosp_treble_hal_vintf.kotoba` 437L) + `kotoba#1411`/`#1414` + `awai-os#1160` |
+| **L6** | 90 | 0 -> **0** (0) | 0 -> **25** (+25) | 90 -> **90** (0) | `kotoba#1410` (`aosp_bionic_elf_zygote.kotoba` 406L) + `amu#1928` (`ET_DYN` Bionic `linker64` 検証器) |
+| **L7** | 110 | 0 -> **0** (0) | 8 -> **26** (+18) | 110 -> **110** (0) | `kotoba#1410` (`aosp_dex_art_vm` 387L, `aosp_apk_pkg_installer` 247L) + `aiueos#548` Gate G L9.4 + `awai-os#1157` |
+| **L8** | 100 | 0 -> **0** (0) | 16 -> **35** (+19) | 100 -> **100** (0) | `kotoba#1411` (`aosp_system_server_core` 432L, `aosp_surfaceflinger_lineage` 418L) + `aiueos#546`–`#548` |
+| **L9** | 80 | 2 -> **2** (0) | 24 -> **37** (+13) | 78 -> **78** (0) | `kotoba#1411`/`#1415` + `aiueos#544`–`#548`（7 ゲート P5 Readiness Suite & 36-surface マトリクス完結） |
+| **計** | **1,000** | **52 -> 69 (+17)** | **263 -> 420 (+157)** | **948 -> 931 (-17)** | 重み 1,000 bp・Otehon 1,264 プロジェクト保存則完全維持 |
+
+### 7.4 Gap-Kind・TOC Top-5・Dijkstra M1–M5 差分
+
+- **Gap-Kind 変動（Wave 3 -> Wave 4）**: `:missing` **15 -> 9 件（390 -> 225 bp, -165 bp）**、`:abi-divergent` **9 -> 16 件（255 -> 446 bp, +191 bp）**、`:compiler-blocked` **5 -> 4 件（108 -> 65 bp, -43 bp）**、`:c-bound` 4 件（115 bp）、`:qemu-only` 3 件（80 bp）、`:x86-only` 0 件（0 bp）、`:closed` 0 件（0 bp）。
+- **TOC Top-5 変動**:
+  1. `:surface/l0-amu-x86-64-kernel-codegen`: `948 -> 931 bp`（直接 8 + 下流 923, 35 下流）
+  2. `:surface/l0-amu-aarch64-kernel-codegen`: `935 -> 923 bp`（直接 11 + 下流 912, 34 下流）
+  3. `:surface/l1-uefi-pe32-boot`: `885 -> 885 bp`（直接 25 + 下流 860, 31 下流）
+  4. `:surface/l0-amu-smp-mmio-sysreg`: `825 -> 823 bp`（直接 13 + 下流 810, 29 下流）
+  5. `:surface/l2-pmm-vmm-wx-paging`: `810 -> 810 bp`（直接 30 + 下流 780, 28 下流）
+
+| Milestone | 目標 Strict (bp) | クリティカル出口サーフェス | Dijkstra コスト (W3 -> W4) | 累積クロージャ工数 (W3 -> W4) |
+| --- | ---: | --- | ---: | ---: |
+| **M1** | 165 | `:surface/l2-pmm-vmm-wx-paging` | 60 -> **50** (-10) | 92 -> **77** (-15) |
+| **M2** | 360 | `:surface/l4-binder-ipc-driver` | 156 -> **139** (-17) | 310 -> **273** (-37) |
+| **M3** | 575 | `:surface/l4-keystore-keymint-trusty` | 202 -> **183** (-19) | 501 -> **438** (-63) |
+| **M4** | 835 | `:surface/l8-system-server-ams-wms-pms` | 178 -> **145** (-33) | 767 -> **680** (-87) |
+| **M5** | 1,000 | `:surface/l8-lineageos24-sdk-extensions` | 198 -> **162** (-36) | 902 -> **797** (-105) |
+
+### 7.5 残存オープン制約とオーナーゲート（Wave 4 時点）
+
+Wave 3 時点で Merge Queue 待機中だった `kotoba#1410`–`#1413`（および `#1414`/`#1415`）は全件 `origin/main` へマージ完了した。次回以降の厳格互換スコア昇格に向けた主要ブロッカーは以下の通り：
+
+1. **Amu セルフホストコンパイラ内残存制約（Track 1 / `KOTOBA-1047`）**: `seed/` 内でのネイティブ `ET_DYN` 出力統合（`native-product.json` は静的 `ET_EXEC`）、`xg-scalar` E7102 の解除、残存 8 件の `:kotoba-compiler/v1` provenance オブジェクト置換、AArch64 EL1 カーネルイメージリンクおよび SMP atomic CAS/sysreg。
+2. **ライブカーネル C TCB 置換と CTS/VTS 実測（Tracks 2–6）**: `os/aiueos/kernel/` 残存 29,002 C/asm LOC の実カーネル配線置換、および `awai-vm-android`（Cuttlefish on `gad`）での対話 GUI 検証（`interactiveCuttlefishGuiVerifiedCount=0`）・実 AIUEOS セルフホスト CTS/VTS レシート採取。
+3. **オーナーゲート物理実機 P5 認定（`requiresOwner: true` / `KOTOBA-1036` / `KOTOBA-296`）**: オーナー確定 AMD Ryzen 7 7735HS 実機での `docs/7735hs-p5-physical-handoff.md` 実行・第三者リードバック採取（現時点 `physicalScorePct=0`, `physical-p5-verified: false`）。
+
+### 7.6 Wave 4 最終検証コマンド結果
+
+1. `bb scripts/check-ontology-as-code-conformance.bb`: **ALL PASS**（コア OaC 適合性 + spec-markdown ライブドリフト検証通過）。
+2. `bb scripts/check-aiueos-aosp-compat-oac.bb check`: **ALL PASS**（`:cid/ontology = bafyreibayzeajsmbzrfks7viqjztjio6knrscdskbqflwsr5ckssfvr3wi`, 96,462 B, 150 decls, 全 11 適合性ケース通過）。
+3. `bb scripts/check-aiueos-aosp-compat-oac.bb compute`: **exit 0**（`layers_exact_match: true`, `surfaces_exact_match: true (36 surfaces)`, 全 9 Amu ネイティブ計算関数一致確認）。
+4. `python3 -I scripts/native_check.py --work "/Volumes/Extreme SSD/261201-development/tmp/w4-oac/native-work"`: 全 Amu セルフホストネイティブスイート（`aiueos_aosp_gap_test` 含む）`check=ok`, `run=0` を確認（実行後一時ディレクトリ削除済み）。
+5. `node --test docs/stack-maturity-osdk/maturity.test.mts`: 全テスト通過（`52 <= strict (69) <= qemu (420) <= 1000` および KOTOBA-296 `hardwareGateScore === 0` 不変条件を維持）。
