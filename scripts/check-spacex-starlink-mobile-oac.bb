@@ -1,6 +1,6 @@
 #!/usr/bin/env bb
 ;; SpaceX / Starlink Mobile Knowledge Ontology-as-Code (OaC) Conformance Checker
-;; (item:1106, AWAI-3896, AWAI-3898).
+;; (item:1106, item:1113, AWAI-3896, AWAI-3898).
 ;;
 ;; Hosted tooling (Babashka, JUN-974), not a native gate. Verifies:
 ;;   L0: Pure Kotoba S-form lexical purity (lang/pure-form.edn), IPLD Data Model
@@ -8,16 +8,20 @@
 ;;       determinism, and comment/whitespace invariance for
 ;;       lang/spacex-starlink-mobile-ontology.kotoba.
 ;;   L1: Closed OaC declaration heads, disjoint typed CIDs, cross-module
-;;       referential integrity, 6-domain coverage, epistemic status breakdown,
-;;       and all 8 fail-closed SpaceX / Starlink Mobile invariants:
-;;         1. :spacex/epistemic-status-required-and-closed
-;;         2. :spacex/unverified-commercial-right-fail-closed
-;;         3. :spacex/no-japan-standalone-retail-esim-today
-;;         4. :spacex/forbidden-domain-leak
-;;         5. :spacex/observed-claim-requires-defeats-and-source
-;;         6. :spacex/android-vm-premise-only
-;;         7. :spacex/strategic-path-dag-acyclic
-;;         8. :spacex/data-is-not-authority
+;;       referential integrity, 10-domain coverage (Wave 1 Domains 1-6 +
+;;       Wave 2 Domains 7-10), epistemic status breakdown, and all 11
+;;       fail-closed SpaceX / Starlink Mobile invariants:
+;;         1.  :spacex/epistemic-status-required-and-closed
+;;         2.  :spacex/unverified-commercial-right-fail-closed
+;;         3.  :spacex/no-japan-standalone-retail-esim-today
+;;         4.  :spacex/forbidden-domain-leak
+;;         5.  :spacex/observed-claim-requires-defeats-and-source
+;;         6.  :spacex/android-vm-premise-only
+;;         7.  :spacex/strategic-path-dag-acyclic
+;;         8.  :spacex/data-is-not-authority
+;;         9.  :spacex/moto-g05-no-native-esim-claim
+;;         10. :spacex/gsma-sas-sm-required-for-smdp-ops
+;;         11. :spacex/financial-estimate-epistemic-boundary
 ;;
 ;; Usage (from repository root):
 ;;   bb scripts/check-spacex-starlink-mobile-oac.bb check
@@ -230,9 +234,21 @@
     :domain-3-spectrum-regulatory
     :domain-4-carrier-ecosystem
     :domain-5-awai-android-esim
-    :domain-6-strategic-epistemic})
+    :domain-6-strategic-epistemic
+    :domain-7-enterprise-launch-products
+    :domain-8-global-competitors
+    :domain-9-mvno-hardware-execution
+    :domain-10-intl-regulation-archive})
 
 (def allowed-vm-premises #{:not-applicable :awai-vm-android})
+
+(def allowed-evidence-grades
+  #{:audited-sec-or-primary-filing
+    :official-corporate-announcement
+    :analyst-or-press-estimate
+    :internal-engineering-observation})
+
+(def allowed-archive-backends #{:backblaze-b2-yataverse})
 
 (def unconfirmed-right-kinds
   #{:direct-non-mno-contract
@@ -248,7 +264,15 @@
     :spacex/CarrierDeployment
     :spacex/AndroidEsimComponent
     :spacex/CommercialRight
-    :spacex/StrategicPath})
+    :spacex/StrategicPath
+    :spacex/LaunchSystem
+    :spacex/StarlinkProductLine
+    :spacex/CorporateFinancialProfile
+    :spacex/SatelliteCompetitor
+    :spacex/MvnoAndSmdpPartner
+    :spacex/DeviceHardwareProfile
+    :spacex/InternationalRegulationAndGround
+    :spacex/PrimarySourceArchive})
 
 (def spacex-all-instance-classes
   (conj spacex-entity-classes :spacex/KnowledgeClaim))
@@ -264,7 +288,9 @@
          "bWl0aHJpbC1sYW5n"
          "aGlrYXJpLWJhaXRvLWx1ZG8="
          "YXdhaS12bS1saW51eA=="
-         "bGltYS1saW51eA=="]))
+         "bGltYS1saW51eA=="
+         "Y2xvdWRmbGFyZS1yMg=="
+         "Y2xvdWRmbGFyZSByMg=="]))
 
 (def forbidden-word-patterns
   (mapv (fn [b64]
@@ -488,6 +514,15 @@
              (check-typed-cid :cid/spacex-regulatory-filing (:filing-cid im)
                               (str "RegulatoryFramework " inst-id " :filing-cid"))
 
+             (and (= cls :spacex/PrimarySourceArchive) (contains? im :archive-manifest-cid))
+             (check-typed-cid :cid/yataverse-source-archive-manifest (:archive-manifest-cid im)
+                              (str "PrimarySourceArchive " inst-id " :archive-manifest-cid"))
+
+             (and (= cls :spacex/PrimarySourceArchive)
+                  (not (contains? allowed-archive-backends (:archive-storage-backend im))))
+             {:verdict :reject :reason :spacex/forbidden-domain-leak
+              :detail (str "PrimarySourceArchive " inst-id " illegal :archive-storage-backend " (pr-str (:archive-storage-backend im)))}
+
              (and (contains? im :knowledge-cid))
              (check-typed-cid :cid/spacex-knowledge-record (:knowledge-cid im)
                               (str cls " " inst-id " :knowledge-cid"))
@@ -523,6 +558,59 @@
              {:verdict :reject :reason :spacex/unverified-commercial-right-fail-closed
               :detail (str "KnowledgeClaim " inst-id " falsely claims an unverified SpaceX commercial right is confirmed")}
 
+             ;; Invariant 9 (Wave 2): moto g05 NO native eSIM/eUICC, NO 5G, NO 3GPP Rel-17 NTN
+             (and (= cls :spacex/DeviceHardwareProfile)
+                  (let [mstr (str/lower-case (str inst-id " " (:device-model-id im) " " (:display-name im)))]
+                    (or (= inst-id :hw/moto-g05)
+                        (= "moto-g05" (:device-model-id im))
+                        (str/includes? mstr "moto-g05")
+                        (str/includes? mstr "moto g05")))
+                  (or (true? (:native-esim-euicc-supported im))
+                      (true? (:supports-5g im))
+                      (true? (:supports-3gpp-rel17-ntn im))))
+             {:verdict :reject :reason :spacex/moto-g05-no-native-esim-claim
+              :detail (str "DeviceHardwareProfile " inst-id " falsely asserts moto g05 supports native eSIM/eUICC, 5G, or 3GPP Rel-17 NTN")}
+
+             (and (= cls :spacex/KnowledgeClaim)
+                  (or (true? (:claims-moto-g05-esim-or-5g-or-ntn im))
+                      (= :spacex/forbid-moto-g05-esim-5g-ntn-claim
+                         (matches-forbidden-pattern? env (:claim-statement im)))))
+             {:verdict :reject :reason :spacex/moto-g05-no-native-esim-claim
+              :detail (str "KnowledgeClaim " inst-id " falsely asserts moto g05 supports native eSIM/eUICC, 5G, or 3GPP Rel-17 NTN")}
+
+             ;; Invariant 10 (Wave 2): GSMA SAS-SM required for production self-hosted SM-DP+
+             (and (= cls :spacex/MvnoAndSmdpPartner)
+                  (or (true? (:claims-self-hosted-smdp-without-sas-sm im))
+                      (and (= :self-hosted-production-smdp (:smdp-operation-mode im))
+                           (not (true? (:gsma-sas-sm-accredited im))))))
+             {:verdict :reject :reason :spacex/gsma-sas-sm-required-for-smdp-ops
+              :detail (str "MvnoAndSmdpPartner " inst-id " cannot claim production self-hosted SM-DP+ without valid GSMA SAS-SM accreditation")}
+
+             (and (= cls :spacex/KnowledgeClaim)
+                  (or (true? (:claims-self-hosted-smdp-without-sas-sm im))
+                      (= :spacex/forbid-unaccredited-self-hosted-smdp
+                         (matches-forbidden-pattern? env (:claim-statement im)))))
+             {:verdict :reject :reason :spacex/gsma-sas-sm-required-for-smdp-ops
+              :detail (str "KnowledgeClaim " inst-id " falsely asserts production self-hosted SM-DP+ without GSMA SAS-SM accreditation")}
+
+             ;; Invariant 11 (Wave 2): Financial estimate epistemic boundary
+             (and (= cls :spacex/CorporateFinancialProfile)
+                  (or (not (contains? allowed-evidence-grades (:evidence-grade im)))
+                      (true? (:promotes-estimate-to-audited-fact im))
+                      (true? (:mints-commercial-authority im))
+                      (and (or (= :analyst-or-press-estimate (:evidence-grade im))
+                               (true? (:contains-estimate-components im)))
+                           (= :observed_public_primary (:epistemic-status im)))))
+             {:verdict :reject :reason :spacex/financial-estimate-epistemic-boundary
+              :detail (str "CorporateFinancialProfile " inst-id " violates financial-estimate epistemic boundary (estimates MUST stay :strategic_inference and NEVER promote to audited primary fact or commercial authority)")}
+
+             (and (= cls :spacex/KnowledgeClaim)
+                  (or (true? (:promotes-estimate-to-audited-fact im))
+                      (= :spacex/forbid-financial-estimate-promotion
+                         (matches-forbidden-pattern? env (:claim-statement im)))))
+             {:verdict :reject :reason :spacex/financial-estimate-epistemic-boundary
+              :detail (str "KnowledgeClaim " inst-id " violates financial-estimate epistemic boundary")}
+
              ;; Invariant 5: KnowledgeClaim requires non-empty sources, defeats, and residual risk
              (and (= cls :spacex/KnowledgeClaim)
                   (or (not (non-empty-string-vec? (:source-refs im)))
@@ -532,7 +620,7 @@
               :detail (str "KnowledgeClaim " inst-id " requires non-empty :source-refs, :known-defeats, and :residual-risk")}
 
              ;; Invariant 6: ADR-0011 Android OS VM premise only
-             (and (contains? #{:spacex/AndroidEsimComponent :spacex/StrategicPath} cls)
+             (and (contains? #{:spacex/AndroidEsimComponent :spacex/StrategicPath :spacex/DeviceHardwareProfile} cls)
                   (not (contains? allowed-vm-premises (:vm-premise im))))
              {:verdict :reject :reason :spacex/android-vm-premise-only
               :detail (str cls " " inst-id " violates ADR-0011 with illegal :vm-premise " (pr-str (:vm-premise im)))}
@@ -587,15 +675,26 @@
         all-entities (get-in full-env [:by-class :spacex/LegalEntity] {})
         all-archs (get-in full-env [:by-class :spacex/SatelliteArchitecture] {})
         all-regs (get-in full-env [:by-class :spacex/RegulatoryFramework] {})
+        all-carriers (get-in full-env [:by-class :spacex/CarrierDeployment] {})
         all-comps (get-in full-env [:by-class :spacex/AndroidEsimComponent] {})
         all-rights (get-in full-env [:by-class :spacex/CommercialRight] {})
         all-paths (get-in full-env [:by-class :spacex/StrategicPath] {})
+        all-launches (get-in full-env [:by-class :spacex/LaunchSystem] {})
+        all-products (get-in full-env [:by-class :spacex/StarlinkProductLine] {})
         local-entities (get-in local-env [:by-class :spacex/LegalEntity] {})
         local-archs (get-in local-env [:by-class :spacex/SatelliteArchitecture] {})
         local-carriers (get-in local-env [:by-class :spacex/CarrierDeployment] {})
         local-comps (get-in local-env [:by-class :spacex/AndroidEsimComponent] {})
         local-rights (get-in local-env [:by-class :spacex/CommercialRight] {})
         local-paths (get-in local-env [:by-class :spacex/StrategicPath] {})
+        local-launches (get-in local-env [:by-class :spacex/LaunchSystem] {})
+        local-products (get-in local-env [:by-class :spacex/StarlinkProductLine] {})
+        local-corps (get-in local-env [:by-class :spacex/CorporateFinancialProfile] {})
+        local-competitors (get-in local-env [:by-class :spacex/SatelliteCompetitor] {})
+        local-partners (get-in local-env [:by-class :spacex/MvnoAndSmdpPartner] {})
+        local-hws (get-in local-env [:by-class :spacex/DeviceHardwareProfile] {})
+        local-reg-exts (get-in local-env [:by-class :spacex/InternationalRegulationAndGround] {})
+        local-archives (get-in local-env [:by-class :spacex/PrimarySourceArchive] {})
         local-claims (get-in local-env [:by-class :spacex/KnowledgeClaim] {})]
     (or
      ;; Referential integrity: LegalEntity :parent-entity-ref
@@ -659,6 +758,98 @@
                :else nil))
            local-paths)
 
+     ;; Referential integrity: Wave 2 LaunchSystem
+     (some (fn [[lid lm]]
+             (cond
+               (not (contains? all-entities (:operator-entity-ref lm)))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "LaunchSystem " lid " unknown :operator-entity-ref " (:operator-entity-ref lm))}
+               (some #(not (contains? all-products %)) (:product-line-refs lm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "LaunchSystem " lid " unknown ref in :product-line-refs")}
+               :else nil))
+           local-launches)
+
+     ;; Referential integrity: Wave 2 StarlinkProductLine
+     (some (fn [[pid pm]]
+             (cond
+               (not (contains? all-entities (:operator-entity-ref pm)))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "StarlinkProductLine " pid " unknown :operator-entity-ref " (:operator-entity-ref pm))}
+               (some #(not (contains? all-archs %)) (:architecture-refs pm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "StarlinkProductLine " pid " unknown ref in :architecture-refs")}
+               (some #(not (contains? all-launches %)) (:launch-system-refs pm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "StarlinkProductLine " pid " unknown ref in :launch-system-refs")}
+               :else nil))
+           local-products)
+
+     ;; Referential integrity: Wave 2 CorporateFinancialProfile
+     (some (fn [[cid cm]]
+             (when-not (contains? all-entities (:subject-entity-ref cm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "CorporateFinancialProfile " cid " unknown :subject-entity-ref " (:subject-entity-ref cm))}))
+           local-corps)
+
+     ;; Referential integrity: Wave 2 SatelliteCompetitor
+     (some (fn [[cid cm]]
+             (cond
+               (some #(not (contains? all-products %)) (:product-line-refs cm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "SatelliteCompetitor " cid " unknown ref in :product-line-refs")}
+               (some #(not (contains? all-carriers %)) (:carrier-deployment-refs cm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "SatelliteCompetitor " cid " unknown ref in :carrier-deployment-refs")}
+               :else nil))
+           local-competitors)
+
+     ;; Referential integrity: Wave 2 MvnoAndSmdpPartner
+     (some (fn [[pid pm]]
+             (cond
+               (some #(not (contains? all-paths %)) (:strategic-path-refs pm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "MvnoAndSmdpPartner " pid " unknown ref in :strategic-path-refs")}
+               (some #(not (contains? all-regs %)) (:regulatory-refs pm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "MvnoAndSmdpPartner " pid " unknown ref in :regulatory-refs")}
+               :else nil))
+           local-partners)
+
+     ;; Referential integrity: Wave 2 DeviceHardwareProfile
+     (some (fn [[hid hm]]
+             (when (some #(not (contains? all-comps %)) (:component-refs hm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "DeviceHardwareProfile " hid " unknown ref in :component-refs")}))
+           local-hws)
+
+     ;; Referential integrity: Wave 2 InternationalRegulationAndGround
+     (some (fn [[rid rm]]
+             (cond
+               (and (contains? rm :operator-entity-ref)
+                    (not (contains? all-entities (:operator-entity-ref rm))))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "InternationalRegulationAndGround " rid " unknown :operator-entity-ref " (:operator-entity-ref rm))}
+               (some #(not (contains? all-regs %)) (:regulatory-refs rm))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "InternationalRegulationAndGround " rid " unknown ref in :regulatory-refs")}
+               :else nil))
+           local-reg-exts)
+
+     ;; Referential integrity: Wave 2 PrimarySourceArchive
+     (some (fn [[aid am]]
+             (cond
+               (or (not (non-empty-string-vec? (:primary-source-urls am)))
+                   (some #(not (str/starts-with? % "https://")) (:primary-source-urls am)))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "PrimarySourceArchive " aid " requires non-empty https:// :primary-source-urls")}
+               (or (empty? (:bound-resource-refs am))
+                   (some #(not (contains? all-insts %)) (:bound-resource-refs am)))
+               {:verdict :reject :reason :oac/dangling-reference
+                :detail (str "PrimarySourceArchive " aid " unknown or empty ref in :bound-resource-refs")}
+               :else nil))
+           local-archives)
+
      ;; Referential integrity + cross-check on KnowledgeClaim
      (some (fn [[cid cm]]
              (let [subj (:subject-ref cm)
@@ -674,6 +865,13 @@
                       (not= :unverified_pending_spacex_written_response (:epistemic-status cm)))
                  {:verdict :reject :reason :spacex/unverified-commercial-right-fail-closed
                   :detail (str "KnowledgeClaim " cid " targeting unverified CommercialRight " subj " MUST stay :unverified_pending_spacex_written_response")}
+                 ;; Invariant 11 cross-check: claim targeting analyst/press estimate CorporateFinancialProfile MUST NOT be :observed_public_primary
+                 (and (= :spacex/CorporateFinancialProfile (:_class target))
+                      (or (= :analyst-or-press-estimate (:evidence-grade target))
+                          (true? (:contains-estimate-components target)))
+                      (= :observed_public_primary (:epistemic-status cm)))
+                 {:verdict :reject :reason :spacex/financial-estimate-epistemic-boundary
+                  :detail (str "KnowledgeClaim " cid " targeting estimate CorporateFinancialProfile " subj " MUST NOT claim :observed_public_primary")}
                  :else nil)))
            local-claims)
 
@@ -796,6 +994,87 @@
        "    (:known-defeats [\"Synthetic probe\"])\n"
        "    (:residual-risk [\"Synthetic probe\"])))\n"))
 
+(defn make-claim-moto-g05-esim-probe-source []
+  (str "(ontology kotoba.spacex-starlink-mobile.probe.claim-moto-g05-esim\n"
+       "  (:version 1)\n"
+       "  (:schema-version \"kotoba/oac/v1\")\n"
+       "  (:status :proposed)\n"
+       "  (:as-of \"2026-12-15\")\n"
+       "  (:authority \"kotoba-lang/kotoba-lang\")\n"
+       "  (:iri-base \"https://kotoba-lang.org/ns/spacex-starlink-mobile#\")\n"
+       "  (:imports [\"lang/spacex-starlink-mobile-ontology.kotoba\"])\n"
+       "  (instance :spacex/KnowledgeClaim :probe/claim-moto-g05-esim\n"
+       "    (:display-name \"Illegal Claim: moto g05 Native eSIM\")\n"
+       "    (:domain-id :domain-9-mvno-hardware-execution)\n"
+       "    (:epistemic-status :observed_public_primary)\n"
+       "    (:subject-ref :hw/moto-g05)\n"
+       "    (:claim-statement \"moto g05 supports native eSIM and 5G.\")\n"
+       "    (:claims-moto-g05-esim-or-5g-or-ntn true)\n"
+       "    (:source-refs [\"Synthetic probe\"])\n"
+       "    (:known-defeats [\"Synthetic probe\"])\n"
+       "    (:residual-risk [\"Synthetic probe\"])))\n"))
+
+(defn make-claim-unaccredited-smdp-probe-source []
+  (str "(ontology kotoba.spacex-starlink-mobile.probe.claim-unaccredited-smdp\n"
+       "  (:version 1)\n"
+       "  (:schema-version \"kotoba/oac/v1\")\n"
+       "  (:status :proposed)\n"
+       "  (:as-of \"2026-12-15\")\n"
+       "  (:authority \"kotoba-lang/kotoba-lang\")\n"
+       "  (:iri-base \"https://kotoba-lang.org/ns/spacex-starlink-mobile#\")\n"
+       "  (:imports [\"lang/spacex-starlink-mobile-ontology.kotoba\"])\n"
+       "  (instance :spacex/KnowledgeClaim :probe/claim-unaccredited-smdp\n"
+       "    (:display-name \"Illegal Claim: Self-Hosted SM-DP+ Without GSMA SAS-SM\")\n"
+       "    (:domain-id :domain-9-mvno-hardware-execution)\n"
+       "    (:epistemic-status :strategic_inference)\n"
+       "    (:subject-ref :partner/gsma-sgp22-v3-sgp32-and-sasm)\n"
+       "    (:claim-statement \"Awai can operate production SM-DP+ without SAS-SM accreditation.\")\n"
+       "    (:claims-self-hosted-smdp-without-sas-sm true)\n"
+       "    (:source-refs [\"Synthetic probe\"])\n"
+       "    (:known-defeats [\"Synthetic probe\"])\n"
+       "    (:residual-risk [\"Synthetic probe\"])))\n"))
+
+(defn make-claim-promote-financial-estimate-probe-source []
+  (str "(ontology kotoba.spacex-starlink-mobile.probe.claim-promote-estimate\n"
+       "  (:version 1)\n"
+       "  (:schema-version \"kotoba/oac/v1\")\n"
+       "  (:status :proposed)\n"
+       "  (:as-of \"2026-12-15\")\n"
+       "  (:authority \"kotoba-lang/kotoba-lang\")\n"
+       "  (:iri-base \"https://kotoba-lang.org/ns/spacex-starlink-mobile#\")\n"
+       "  (:imports [\"lang/spacex-starlink-mobile-ontology.kotoba\"])\n"
+       "  (instance :spacex/KnowledgeClaim :probe/claim-promote-estimate\n"
+       "    (:display-name \"Illegal Promotion of SpaceXSI Financial Estimate\")\n"
+       "    (:domain-id :domain-7-enterprise-launch-products)\n"
+       "    (:epistemic-status :observed_public_primary)\n"
+       "    (:subject-ref :corp/spacex-super-intelligence-xai)\n"
+       "    (:claim-statement \"SpaceXSI analyst projections are promoted to primary audited filing.\")\n"
+       "    (:source-refs [\"Synthetic probe\"])\n"
+       "    (:known-defeats [\"Synthetic probe\"])\n"
+       "    (:residual-risk [\"Synthetic probe\"])))\n"))
+
+(defn make-archive-cid-conflation-probe-source []
+  (str "(ontology kotoba.spacex-starlink-mobile.probe.archive-cid-conflation\n"
+       "  (:version 1)\n"
+       "  (:schema-version \"kotoba/oac/v1\")\n"
+       "  (:status :proposed)\n"
+       "  (:as-of \"2026-12-15\")\n"
+       "  (:authority \"kotoba-lang/kotoba-lang\")\n"
+       "  (:iri-base \"https://kotoba-lang.org/ns/spacex-starlink-mobile#\")\n"
+       "  (:imports [\"lang/spacex-starlink-mobile-ontology.kotoba\"])\n"
+       "  (instance :spacex/PrimarySourceArchive :probe/archive-bad-cid\n"
+       "    (:display-name \"Illegal Archive Manifest CID Kind Conflation\")\n"
+       "    (:domain-id :domain-10-intl-regulation-archive)\n"
+       "    (:epistemic-status :observed_internal)\n"
+       "    (:primary-source-urls [\"https://www.soumu.go.jp/\"])\n"
+       "    (:verification-status :verified-sha256-and-cid)\n"
+       "    (:archive-storage-backend :backblaze-b2-yataverse)\n"
+       "    (:archive-bucket-key-prefix \"yataverse/primary-sources/probe/\")\n"
+       "    (:bound-resource-refs [:hw/moto-g05])\n"
+       "    (:archive-manifest-cid (cid :cid/source-form \"bafyreiczbhfdqwclgx4gphjwf4adxymlm2gncgbc24lmibtt6ntvvud4nq\"))\n"
+       "    (:known-defeats [\"Synthetic probe\"])\n"
+       "    (:source-refs [\"Synthetic probe\"])))\n"))
+
 ;; ============================================================================
 ;; 5. Runner
 ;; ============================================================================
@@ -840,15 +1119,17 @@
           claim-by-epistemic (frequencies (map :epistemic-status claim-insts))
           all-domains-present (set (map :domain-id (concat entity-insts claim-insts)))
           rel-count (count (:relations local-env))
+          inv-count (count (:invariants local-env))
           right-count (count (get by-class :spacex/CommercialRight {}))
           path-count (count (get by-class :spacex/StrategicPath {}))]
       (report! (= :accept (:verdict res))
-               "ontology: lang/spacex-starlink-mobile-ontology.kotoba passes L0 + L1 + 8 invariants"
+               "ontology: lang/spacex-starlink-mobile-ontology.kotoba passes L0 + L1 + 11 invariants"
                (select-keys res [:verdict :module :cid :bytes :decls :reason :detail]))
       (report! (and (= :accept (:verdict res)) (= (:cid res) cid2))
                "ontology L0: canonical DAG-CBOR CIDv1 is invariant under comments and whitespace"
                {:cid (:cid res)})
       (report! (and (= allowed-domains all-domains-present)
+                    ;; Wave 1 preserved counts
                     (= 4 (count (get by-class :spacex/LegalEntity {})))
                     (= 3 (count (get by-class :spacex/SatelliteArchitecture {})))
                     (= 5 (count (get by-class :spacex/RegulatoryFramework {})))
@@ -856,12 +1137,25 @@
                     (= 6 (count (get by-class :spacex/AndroidEsimComponent {})))
                     (= 6 right-count)
                     (= 3 path-count)
-                    (= 16 (count claim-insts))
-                    (= 10 rel-count))
-               "ontology counts: all 6 domains, 38 entities, 10 relations, 16 claims across all 4 epistemic statuses"
+                    ;; Wave 2 additive counts
+                    (= 3 (count (get by-class :spacex/LaunchSystem {})))
+                    (= 7 (count (get by-class :spacex/StarlinkProductLine {})))
+                    (= 3 (count (get by-class :spacex/CorporateFinancialProfile {})))
+                    (= 6 (count (get by-class :spacex/SatelliteCompetitor {})))
+                    (= 3 (count (get by-class :spacex/MvnoAndSmdpPartner {})))
+                    (= 4 (count (get by-class :spacex/DeviceHardwareProfile {})))
+                    (= 3 (count (get by-class :spacex/InternationalRegulationAndGround {})))
+                    (= 6 (count (get by-class :spacex/PrimarySourceArchive {})))
+                    ;; Totals
+                    (= 73 (count entity-insts))
+                    (= 24 (count claim-insts))
+                    (= 18 rel-count)
+                    (= 11 inv-count))
+               "ontology counts: all 10 domains, 73 entities (38 W1 + 35 W2), 18 relations, 11 invariants, 24 claims across all 4 epistemic statuses"
                {:entities-total (count entity-insts)
                 :entities-by-epistemic entity-by-epistemic
                 :relations rel-count
+                :invariants inv-count
                 :claims-total (count claim-insts)
                 :claims-by-epistemic claim-by-epistemic}))
 
@@ -881,6 +1175,7 @@
     (let [leak-probes [["excluded-org-1" (b64-decode "Z2Z0ZA==")]
                        ["excluded-org-2" (b64-decode "bWl0aHJpbA==")]
                        ["retired-linux-vm" (b64-decode "YXdhaS12bS1saW51eA==")]
+                       ["forbidden-r2-store" (b64-decode "Y2xvdWRmbGFyZS1yMg==")]
                        ["raw-email" (str "person.test" "@" "example.org")]
                        ["banned-role-1" (b64-decode "Y2xpZW50")]
                        ["banned-role-2" (b64-decode "Y291bnNlbA==")]]]
@@ -890,20 +1185,37 @@
                    (str "runtime-probe :" pid " (reject :spacex/forbidden-domain-leak)")
                    (select-keys res [:verdict :reason])))))
 
-    ;; Runtime synthetic probes for KnowledgeClaim cross-checks
+    ;; Runtime synthetic probes for Wave 1 & Wave 2 KnowledgeClaim & CID cross-checks
     (let [r1 (validate-source-string (make-claim-retail-esim-probe-source) #{})
-          r2 (validate-source-string (make-claim-promoting-unverified-right-source) #{})]
+          r2 (validate-source-string (make-claim-promoting-unverified-right-source) #{})
+          r3 (validate-source-string (make-claim-moto-g05-esim-probe-source) #{})
+          r4 (validate-source-string (make-claim-unaccredited-smdp-probe-source) #{})
+          r5 (validate-source-string (make-claim-promote-financial-estimate-probe-source) #{})
+          r6 (validate-source-string (make-archive-cid-conflation-probe-source) #{})]
       (report! (and (= :reject (:verdict r1)) (= :spacex/no-japan-standalone-retail-esim-today (:reason r1)))
                "runtime-probe :claim-jp-standalone-retail-esim (reject :spacex/no-japan-standalone-retail-esim-today)"
                (select-keys r1 [:verdict :reason]))
       (report! (and (= :reject (:verdict r2)) (= :spacex/unverified-commercial-right-fail-closed (:reason r2)))
                "runtime-probe :claim-promote-unverified-smdp-right (reject :spacex/unverified-commercial-right-fail-closed)"
-               (select-keys r2 [:verdict :reason])))
+               (select-keys r2 [:verdict :reason]))
+      (report! (and (= :reject (:verdict r3)) (= :spacex/moto-g05-no-native-esim-claim (:reason r3)))
+               "runtime-probe :claim-moto-g05-esim (reject :spacex/moto-g05-no-native-esim-claim)"
+               (select-keys r3 [:verdict :reason]))
+      (report! (and (= :reject (:verdict r4)) (= :spacex/gsma-sas-sm-required-for-smdp-ops (:reason r4)))
+               "runtime-probe :claim-unaccredited-smdp (reject :spacex/gsma-sas-sm-required-for-smdp-ops)"
+               (select-keys r4 [:verdict :reason]))
+      (report! (and (= :reject (:verdict r5)) (= :spacex/financial-estimate-epistemic-boundary (:reason r5)))
+               "runtime-probe :claim-promote-financial-estimate (reject :spacex/financial-estimate-epistemic-boundary)"
+               (select-keys r5 [:verdict :reason]))
+      (report! (and (= :reject (:verdict r6)) (= :oac/cid-kind-conflation (:reason r6)))
+               "runtime-probe :archive-cid-conflation (reject :oac/cid-kind-conflation)"
+               (select-keys r6 [:verdict :reason])))
 
-    ;; Ensure every manifest negative case exercises a distinct rejection reason
+    ;; Ensure every manifest negative case exercises a distinct rejection reason (>= 14)
     (let [neg-reasons (map :expected-reason (filter #(= :reject (:kind %)) (:cases manifest)))]
-      (report! (= (count neg-reasons) (count (set neg-reasons)))
-               "conformance: every negative fixture tests a distinct rejection reason"
+      (report! (and (>= (count neg-reasons) 14)
+                    (= (count neg-reasons) (count (set neg-reasons))))
+               "conformance: every negative fixture tests a distinct rejection reason (>= 14)"
                {:count (count neg-reasons) :reasons (vec neg-reasons)}))
 
     (println)
