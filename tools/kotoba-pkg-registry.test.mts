@@ -8,8 +8,11 @@ import { fileURLToPath } from "node:url";
 import {
   CODEC_DAG_CBOR,
   CODEC_RAW,
+  KOTOBA_CARV2_SCHEMA,
   KOTOBA_PKG_LOCK_SCHEMA,
   KOTOBA_PKG_RECEIPT_SCHEMA,
+  KOTOBA_SBOM_SCHEMA,
+  KOTOBA_SIGNED_BUNDLE_SCHEMA,
   KSL2_FORMAT_HEADER,
   SupplyChainRefusalError,
   cidv1FromSha256Hex,
@@ -17,17 +20,26 @@ import {
   computeModuleDigest,
   createCanonicalFixture,
   formatKsl2Lines,
+  generateEphemeralEd25519KeyPair,
+  generateSbomLedger,
   isValidCidV1,
+  packCarV2Bundle,
   parseCidV1,
   resolveAndGenerateLockfile,
   runCanonicalNegativeControls,
   runCli,
+  runExtendedCli,
+  runSignedNegativeControls,
   satisfiesConstraint,
   sealPackageManifest,
   sha256Hex,
+  signPackageBundle,
+  unpackCarV2Bundle,
   verifyLockedSupplyChain,
+  verifySignedBundle,
   type Ksl2PackageLockfile,
   type RefusalCode,
+  type SignedPackageBundle,
 } from "./kotoba-pkg-registry.mts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -410,5 +422,140 @@ describe("Kotoba DefCID / KSL2 Package Registry — CLI (--dry-run & --verify)",
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Kotoba DefCID / KSL2 Package Registry — Ed25519 Signing, CARv2 Offline Bundle & SBOM", () => {
+  it("signs and verifies package bundles with real ephemeral Ed25519 keys and passes all 4 signed negative controls", () => {
+    const fx = createCanonicalFixture();
+    const kp = generateEphemeralEd25519KeyPair("ed25519:kotoba-ephemeral-unit");
+    const signed = signPackageBundle(fx, kp.keyId, kp.privateKeyPem);
+    assert.equal(signed.schema, KOTOBA_SIGNED_BUNDLE_SCHEMA);
+    assert.equal(signed.algorithm, "Ed25519");
+    assert.equal(signed.keyId, kp.keyId);
+    assert.equal(isValidCidV1(signed.payloadCid), true);
+
+    const verified = verifySignedBundle(signed, {
+      trustedKeys: { [kp.keyId]: kp.publicKeyPem },
+    });
+    assert.equal(verified.ok, true);
+    assert.equal(verified.keyId, kp.keyId);
+    assert.equal(verified.receipt.ok, true);
+
+    // Negative controls: tampered payload, untrusted keyId, revoked keyId, bad Ed25519 sig
+    const negs = runSignedNegativeControls();
+    assert.equal(negs.length, 4);
+    for (const c of negs) {
+      assert.equal(c.refused, true, `${c.id} must be refused`);
+      assert.equal(c.matched, true, `${c.id}: expected ${c.expectedCode}, got ${c.actualCode}`);
+    }
+
+    // CLI --sign / --verify-sig round-trip with temp files (ephemeral key only, cleaned up in finally)
+    const tmp = mkdtempSync(join(tmpdir(), "kotoba-ed25519-test-"));
+    try {
+      const privPath = join(tmp, "ephemeral.key.pem");
+      const pubPath = join(tmp, "ephemeral.pub.pem");
+      const signedPath = join(tmp, "signed.json");
+      writeFileSync(privPath, kp.privateKeyPem, "utf8");
+      writeFileSync(pubPath, kp.publicKeyPem, "utf8");
+
+      const signRes = runExtendedCli(
+        ["--sign", "--key-id", kp.keyId, "--key-file", privPath, "--out", signedPath],
+        REPO_ROOT,
+      );
+      assert.equal(signRes.exitCode, 0);
+
+      const verOk = runExtendedCli(["--verify-sig", "--input", signedPath, "--pubkey-file", pubPath], REPO_ROOT);
+      assert.equal(verOk.exitCode, 0);
+
+      const verRevoked = runExtendedCli(
+        ["--verify-sig", "--input", signedPath, "--pubkey-file", pubPath, "--revoked", kp.keyId],
+        REPO_ROOT,
+      );
+      assert.equal(verRevoked.exitCode, 1);
+      assert.equal(
+        (verRevoked.output as { refusal?: { code?: string } }).refusal?.code,
+        "REVOKED_SIGNER_KEY",
+      );
+
+      // Self-contained --verify-sig mode
+      const selfVer = runExtendedCli(["--verify-sig"], REPO_ROOT);
+      assert.equal(selfVer.exitCode, 0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("packs and unpacks byte-reproducible CARv2 offline bundles and refuses any tampered byte", () => {
+    const fx = createCanonicalFixture();
+    const pack1 = packCarV2Bundle(fx);
+    const pack2 = packCarV2Bundle(fx);
+    assert.equal(pack1.schema, KOTOBA_CARV2_SCHEMA);
+    assert.equal(pack1.carSha256, pack2.carSha256);
+    assert.equal(pack1.carCid, pack2.carCid);
+    assert.equal(pack1.rootCid, pack2.rootCid);
+    assert.deepEqual(pack1.bytes, pack2.bytes);
+    assert.equal(pack1.blockCount, 4); // 1 root bundle + 3 verified module source blocks
+
+    const unpacked = unpackCarV2Bundle(pack1.bytes);
+    assert.equal(unpacked.ok, true);
+    assert.equal(unpacked.rootCid, pack1.rootCid);
+    assert.equal(unpacked.carSha256, pack1.carSha256);
+    assert.equal(unpacked.blockCount, 4);
+
+    // Pack & unpack a signed bundle inside CARv2
+    const kp = generateEphemeralEd25519KeyPair("ed25519:kotoba-carv2-signer");
+    const signed = signPackageBundle(fx, kp.keyId, kp.privateKeyPem);
+    const signedCar = packCarV2Bundle(signed);
+    const unpackedSigned = unpackCarV2Bundle(signedCar.bytes);
+    assert.equal(unpackedSigned.isSigned, true);
+    const verAfterCar = verifySignedBundle(unpackedSigned.bundle as SignedPackageBundle, {
+      trustedKeys: { [kp.keyId]: kp.publicKeyPem },
+    });
+    assert.equal(verAfterCar.ok, true);
+
+    // Tamper CARv2 pragma -> INVALID_CARV2_HEADER
+    const badHeader = new Uint8Array(pack1.bytes);
+    badHeader[0] = badHeader[0]! ^ 0x01;
+    assertRefusal(() => unpackCarV2Bundle(badHeader), "INVALID_CARV2_HEADER");
+
+    // Tamper final payload byte inside CARv2 -> CARV2_SECTION_TAMPERED
+    const badBody = new Uint8Array(pack1.bytes);
+    badBody[badBody.length - 1] = badBody[badBody.length - 1]! ^ 0xff;
+    assertRefusal(() => unpackCarV2Bundle(badBody), "CARV2_SECTION_TAMPERED");
+
+    // CLI --pack / --unpack round-trip
+    const tmp = mkdtempSync(join(tmpdir(), "kotoba-carv2-cli-"));
+    try {
+      const carPath = join(tmp, "bundle.car");
+      const outJson = join(tmp, "unpacked.json");
+      const cliPack = runExtendedCli(["--pack", "--out", carPath], REPO_ROOT);
+      assert.equal(cliPack.exitCode, 0);
+      const cliUnpack = runExtendedCli(["--unpack", "--input", carPath, "--out", outJson], REPO_ROOT);
+      assert.equal(cliUnpack.exitCode, 0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("emits deterministic CycloneDX/SLSA-aligned capability & provenance SBOM via --audit and --sbom", () => {
+    const fx = createCanonicalFixture();
+    const sbom1 = generateSbomLedger(fx, { repoRoot: REPO_ROOT });
+    const sbom2 = generateSbomLedger(fx, { repoRoot: REPO_ROOT });
+    assert.equal(sbom1.schema, KOTOBA_SBOM_SCHEMA);
+    assert.equal(sbom1.bomFormat, "CycloneDX");
+    assert.equal(sbom1.specVersion, "1.5");
+    assert.equal(sbom1.slsaProvenanceVersion, "https://slsa.dev/provenance/v1");
+    assert.equal(sbom1.components.length, 3);
+    assert.equal(sbom1.slsaSummary.capabilityEscalations, 0);
+    assert.equal(sbom1.slsaSummary.hermeticPinsVerified, true);
+    assert.equal(sbom1.digest.sha256, sbom2.digest.sha256);
+    assert.equal(sbom1.digest.cidv1, sbom2.digest.cidv1);
+
+    const cliAudit = runExtendedCli(["--audit"], REPO_ROOT);
+    const cliSbom = runExtendedCli(["--sbom"], REPO_ROOT);
+    assert.equal(cliAudit.exitCode, 0);
+    assert.equal(cliSbom.exitCode, 0);
+    assert.deepEqual(cliAudit.output, cliSbom.output);
   });
 });

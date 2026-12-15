@@ -7,17 +7,32 @@
 //
 // Usage:
 //   node tools/kotoba-pkg-registry.mts --dry-run
-//   node tools/kotoba-pkg-registry.mts --verify
-//   node tools/kotoba-pkg-registry.mts --verify --input <bundle.json>
+//   node tools/kotoba-pkg-registry.mts --verify [--input <bundle.json>]
+//   node tools/kotoba-pkg-registry.mts --sign [--input <bundle.json>] [--key-id <id>] [--key-file <pem>] [--out <signed.json>]
+//   node tools/kotoba-pkg-registry.mts --verify-sig [--input <signed.json>] [--pubkey-file <pem>] [--revoked <ids>]
+//   node tools/kotoba-pkg-registry.mts --pack [--input <bundle.json>] [--out <bundle.car>]
+//   node tools/kotoba-pkg-registry.mts --unpack --input <bundle.car> [--out <bundle.json>]
+//   node tools/kotoba-pkg-registry.mts --audit | --sbom [--input <bundle.json>]
 //   node --test tools/kotoba-pkg-registry.test.mts
 
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+  type KeyObject,
+} from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const KOTOBA_PKG_LOCK_SCHEMA = "kotoba.ksl2.pkg-lock.v1";
 export const KOTOBA_PKG_RECEIPT_SCHEMA = "kotoba.pkg-registry.receipt.v1";
+export const KOTOBA_SIGNED_BUNDLE_SCHEMA = "kotoba.pkg-bundle.signed.v1";
+export const KOTOBA_CARV2_SCHEMA = "kotoba.carv2.offline-bundle.v1";
+export const KOTOBA_SBOM_SCHEMA = "kotoba.sbom.cyclonedx-slsa.v1";
 export const KSL2_FORMAT_HEADER = "KSL2";
 export const CODEC_RAW = 0x55; // 85
 export const CODEC_DAG_CBOR = 0x71; // 113
@@ -69,7 +84,14 @@ export type RefusalCode =
   | "AMBIENT_CAPABILITY_FORBIDDEN"
   | "WILDCARD_CAPABILITY_FORBIDDEN"
   | "EGRESS_DENIED_BY_DEFAULT"
-  | "CAPABILITY_ESCALATION_DENIED";
+  | "CAPABILITY_ESCALATION_DENIED"
+  | "UNTRUSTED_SIGNER_KEY"
+  | "REVOKED_SIGNER_KEY"
+  | "INVALID_SIGNATURE"
+  | "BUNDLE_PAYLOAD_TAMPERED"
+  | "INVALID_CARV2_HEADER"
+  | "CARV2_SECTION_TAMPERED"
+  | "CARV2_ROOT_CID_MISMATCH";
 
 export class SupplyChainRefusalError extends Error {
   readonly code: RefusalCode;
@@ -1861,7 +1883,9 @@ export function runCli(argv: readonly string[], repoRoot: string): { exitCode: n
   const inputPath = inputIdx >= 0 ? argv[inputIdx + 1] : undefined;
 
   if (!dryRun && !verify) {
-    throw new Error("Usage: node tools/kotoba-pkg-registry.mts (--dry-run | --verify [--input <bundle.json>])");
+    throw new Error(
+      "Usage: node tools/kotoba-pkg-registry.mts (--dry-run | --verify | --sign | --verify-sig | --pack | --unpack | --audit | --sbom)",
+    );
   }
 
   const nativeJsonExists = existsSync(join(repoRoot, "native", "native.json"));
@@ -1949,13 +1973,902 @@ export function runCli(argv: readonly string[], repoRoot: string): { exitCode: n
   }
 }
 
+// ── Ed25519 Package Bundle Signing & Verification ───────────────────────────
+
+export interface PackageBundlePayload {
+  readonly entryPackage: string;
+  readonly amuToolchainVersion: string;
+  readonly rootPolicy: CapabilityPolicy;
+  readonly rootDependencies: readonly DependencyEdge[];
+  readonly registry: readonly PackageManifest[];
+  readonly lockfile: Ksl2PackageLockfile;
+  readonly moduleBytes: Readonly<Record<string, string>>;
+}
+
+export interface SignedPackageBundle {
+  readonly schema: typeof KOTOBA_SIGNED_BUNDLE_SCHEMA;
+  readonly algorithm: "Ed25519";
+  readonly keyId: string;
+  readonly payloadSha256: string;
+  readonly payloadCid: string;
+  readonly signatureBase64Url: string;
+  readonly payload: PackageBundlePayload;
+}
+
+export interface TrustStore {
+  readonly trustedKeys: Readonly<Record<string, string | KeyObject>>;
+  readonly revokedKeyIds?: readonly string[];
+}
+
+export interface EphemeralEd25519KeyPair {
+  readonly keyId: string;
+  readonly publicKeyPem: string;
+  readonly privateKeyPem: string;
+}
+
+export interface SignedBundleVerificationResult {
+  readonly ok: true;
+  readonly keyId: string;
+  readonly algorithm: "Ed25519";
+  readonly payloadSha256: string;
+  readonly payloadCid: string;
+  readonly receipt: VerificationReceipt;
+}
+
+export function generateEphemeralEd25519KeyPair(keyId: string = "ed25519:kotoba-ephemeral"): EphemeralEd25519KeyPair {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519", {
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  return {
+    keyId,
+    publicKeyPem: publicKey,
+    privateKeyPem: privateKey,
+  };
+}
+
+function buildSigningMessage(keyId: string, payloadSha256: string, payloadCid: string): Buffer {
+  return Buffer.from(`${KOTOBA_SIGNED_BUNDLE_SCHEMA}\n${keyId}\n${payloadSha256}\n${payloadCid}`, "utf8");
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  return Buffer.from(bytes)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function fromBase64Url(text: string): Buffer | null {
+  if (typeof text !== "string" || text.length === 0 || !/^[A-Za-z0-9_-]+$/.test(text)) {
+    return null;
+  }
+  const padLen = (4 - (text.length % 4)) % 4;
+  if (padLen === 3) return null;
+  const std = text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat(padLen);
+  return Buffer.from(std, "base64");
+}
+
+export function signPackageBundle(
+  payload: PackageBundlePayload,
+  keyId: string,
+  privateKey: string | KeyObject,
+): SignedPackageBundle {
+  if (!keyId || keyId.trim().length === 0) {
+    throw new SupplyChainRefusalError("UNTRUSTED_SIGNER_KEY", "Signer keyId must be a non-empty string", { keyId });
+  }
+  // Never sign an unverified supply chain closure.
+  verifyLockedSupplyChain(payload);
+  const canonicalPayload = canonicalJson(payload);
+  const payloadSha256 = sha256Hex(canonicalPayload);
+  const payloadCid = cidv1FromSha256Hex(payloadSha256, CODEC_DAG_CBOR);
+  const keyObj = typeof privateKey === "string" ? createPrivateKey(privateKey) : privateKey;
+  const sig = cryptoSign(null, buildSigningMessage(keyId, payloadSha256, payloadCid), keyObj);
+  return {
+    schema: KOTOBA_SIGNED_BUNDLE_SCHEMA,
+    algorithm: "Ed25519",
+    keyId,
+    payloadSha256,
+    payloadCid,
+    signatureBase64Url: toBase64Url(sig),
+    payload,
+  };
+}
+
+export function verifySignedBundle(
+  bundle: SignedPackageBundle,
+  trustStore: TrustStore,
+): SignedBundleVerificationResult {
+  if (!bundle || bundle.schema !== KOTOBA_SIGNED_BUNDLE_SCHEMA || bundle.algorithm !== "Ed25519") {
+    throw new SupplyChainRefusalError(
+      "INVALID_SIGNATURE",
+      "Signed bundle header must declare kotoba.pkg-bundle.signed.v1 and Ed25519",
+      { schema: bundle?.schema, algorithm: bundle?.algorithm },
+    );
+  }
+  const revoked = new Set(trustStore.revokedKeyIds ?? []);
+  if (revoked.has(bundle.keyId)) {
+    throw new SupplyChainRefusalError(
+      "REVOKED_SIGNER_KEY",
+      `Signer key "${bundle.keyId}" has been revoked`,
+      { keyId: bundle.keyId },
+    );
+  }
+  const trustedKey = trustStore.trustedKeys[bundle.keyId];
+  if (!trustedKey) {
+    throw new SupplyChainRefusalError(
+      "UNTRUSTED_SIGNER_KEY",
+      `Signer key "${bundle.keyId}" is not in trustStore.trustedKeys`,
+      { keyId: bundle.keyId },
+    );
+  }
+
+  const canonicalPayload = canonicalJson(bundle.payload);
+  const actualSha256 = sha256Hex(canonicalPayload);
+  const actualCid = cidv1FromSha256Hex(actualSha256, CODEC_DAG_CBOR);
+  if (actualSha256 !== bundle.payloadSha256 || actualCid !== bundle.payloadCid) {
+    throw new SupplyChainRefusalError(
+      "BUNDLE_PAYLOAD_TAMPERED",
+      `Signed bundle payload digest mismatch: declared (${bundle.payloadSha256}) != computed (${actualSha256})`,
+      {
+        keyId: bundle.keyId,
+        declaredSha256: bundle.payloadSha256,
+        computedSha256: actualSha256,
+      },
+    );
+  }
+
+  const sigBuf = fromBase64Url(bundle.signatureBase64Url);
+  if (!sigBuf || sigBuf.length !== 64) {
+    throw new SupplyChainRefusalError(
+      "INVALID_SIGNATURE",
+      `Malformed Ed25519 signature for key "${bundle.keyId}"`,
+      { keyId: bundle.keyId },
+    );
+  }
+  const pubKeyObj = typeof trustedKey === "string" ? createPublicKey(trustedKey) : trustedKey;
+  const msg = buildSigningMessage(bundle.keyId, bundle.payloadSha256, bundle.payloadCid);
+  const valid = cryptoVerify(null, msg, pubKeyObj, sigBuf);
+  if (!valid) {
+    throw new SupplyChainRefusalError(
+      "INVALID_SIGNATURE",
+      `Ed25519 signature verification failed for key "${bundle.keyId}"`,
+      { keyId: bundle.keyId, payloadCid: bundle.payloadCid },
+    );
+  }
+
+  const receipt = verifyLockedSupplyChain(bundle.payload);
+  return {
+    ok: true,
+    keyId: bundle.keyId,
+    algorithm: "Ed25519",
+    payloadSha256: actualSha256,
+    payloadCid: actualCid,
+    receipt,
+  };
+}
+
+export function runSignedNegativeControls(): readonly NegativeControlResult[] {
+  const fx = createCanonicalFixture();
+  const kp = generateEphemeralEd25519KeyPair("ed25519:kotoba-test-ephemeral");
+  const signed = signPackageBundle(fx, kp.keyId, kp.privateKeyPem);
+  const trustStore: TrustStore = { trustedKeys: { [kp.keyId]: kp.publicKeyPem } };
+
+  return [
+    runNegativeControl("neg-sig-tampered-payload-bytes", "BUNDLE_PAYLOAD_TAMPERED", () => {
+      const tampered: SignedPackageBundle = {
+        ...signed,
+        payload: {
+          ...signed.payload,
+          moduleBytes: {
+            ...signed.payload.moduleBytes,
+            "packages/kotoba-json/src/kotoba/json/core.kotoba": ";; tampered\n",
+          },
+        },
+      };
+      verifySignedBundle(tampered, trustStore);
+    }),
+    runNegativeControl("neg-sig-untrusted-keyid", "UNTRUSTED_SIGNER_KEY", () => {
+      verifySignedBundle(signed, { trustedKeys: {} });
+    }),
+    runNegativeControl("neg-sig-revoked-keyid", "REVOKED_SIGNER_KEY", () => {
+      verifySignedBundle(signed, {
+        trustedKeys: { [kp.keyId]: kp.publicKeyPem },
+        revokedKeyIds: [kp.keyId],
+      });
+    }),
+    runNegativeControl("neg-sig-invalid-ed25519", "INVALID_SIGNATURE", () => {
+      const badSigBytes = fromBase64Url(signed.signatureBase64Url)!;
+      badSigBytes[0] = badSigBytes[0]! ^ 0xff;
+      verifySignedBundle({ ...signed, signatureBase64Url: toBase64Url(badSigBytes) }, trustStore);
+    }),
+  ];
+}
+
+// ── Deterministic CARv2-Framed Offline Bundle (--pack / --unpack) ───────────
+
+// Standard IPFS CARv2 pragma: 0x0a || CBOR({"version": 2})
+const CARV2_PRAGMA = Uint8Array.from([0x0a, 0xa1, 0x67, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x02]);
+const CARV2_HEADER_SIZE = 40;
+const CARV2_DATA_OFFSET = CARV2_PRAGMA.length + CARV2_HEADER_SIZE; // 51
+
+function cidV1ToBinary(cid: string): Uint8Array {
+  const parsed = parseCidV1(cid);
+  if (!parsed) {
+    throw new SupplyChainRefusalError("INVALID_CIDV1", `Cannot serialize invalid CIDv1 "${cid}"`, { cid });
+  }
+  const digest = Buffer.from(parsed.sha256Hex, "hex");
+  const prefix = [...encodeVarint(1), ...encodeVarint(parsed.codec), 0x12, 0x20];
+  const out = new Uint8Array(prefix.length + digest.length);
+  out.set(prefix, 0);
+  out.set(digest, prefix.length);
+  return out;
+}
+
+function binaryToCidV1(bytes: Uint8Array): { cid: string; codec: number; sha256Hex: string } | null {
+  const ver = decodeVarint(bytes, 0);
+  if (!ver || ver.value !== 1) return null;
+  const codec = decodeVarint(bytes, ver.next);
+  if (!codec || (codec.value !== CODEC_DAG_CBOR && codec.value !== CODEC_RAW)) return null;
+  const hcode = decodeVarint(bytes, codec.next);
+  if (!hcode || hcode.value !== 0x12) return null;
+  const hlen = decodeVarint(bytes, hcode.next);
+  if (!hlen || hlen.value !== 32) return null;
+  if (bytes.length - hlen.next !== 32) return null;
+  const digestHex = Buffer.from(bytes.subarray(hlen.next)).toString("hex");
+  return {
+    cid: cidv1FromSha256Hex(digestHex, codec.value),
+    codec: codec.value,
+    sha256Hex: digestHex,
+  };
+}
+
+function encodeCborHead(major: number, arg: number): number[] {
+  const m = major << 5;
+  if (arg < 24) return [m | arg];
+  if (arg < 256) return [m | 24, arg];
+  if (arg < 65536) return [m | 25, (arg >>> 8) & 0xff, arg & 0xff];
+  return [m | 26, (arg >>> 24) & 0xff, (arg >>> 16) & 0xff, (arg >>> 8) & 0xff, arg & 0xff];
+}
+
+function encodeCarV1Header(rootCidBytes: Uint8Array): Uint8Array {
+  // Deterministic DAG-CBOR CARv1 header: { "roots": [Tag42(0x00 || rootCidBytes)], "version": 1 }
+  // Keys sorted by length/lexicographical DAG-CBOR order: "roots" (len 5) < "version" (len 7)
+  const rootsKey = Buffer.from("roots", "utf8");
+  const versionKey = Buffer.from("version", "utf8");
+  const tag42Payload = new Uint8Array(1 + rootCidBytes.length);
+  tag42Payload[0] = 0x00;
+  tag42Payload.set(rootCidBytes, 1);
+
+  const cborParts: number[] = [
+    ...encodeCborHead(5, 2), // map(2)
+    ...encodeCborHead(3, rootsKey.length),
+    ...rootsKey,
+    ...encodeCborHead(4, 1), // array(1)
+    ...encodeCborHead(6, 42), // tag(42)
+    ...encodeCborHead(2, tag42Payload.length),
+    ...tag42Payload,
+    ...encodeCborHead(3, versionKey.length),
+    ...versionKey,
+    ...encodeCborHead(0, 1), // 1
+  ];
+  const headerLen = encodeVarint(cborParts.length);
+  const out = new Uint8Array(headerLen.length + cborParts.length);
+  out.set(headerLen, 0);
+  out.set(cborParts, headerLen.length);
+  return out;
+}
+
+function decodeCarV1Header(carV1: Uint8Array): { rootCid: string; nextOffset: number } {
+  const lenDec = decodeVarint(carV1, 0);
+  if (!lenDec || lenDec.value <= 0 || lenDec.next + lenDec.value > carV1.length) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 header length varint is truncated or invalid");
+  }
+  const hdr = carV1.subarray(lenDec.next, lenDec.next + lenDec.value);
+  // Expect exact deterministic CARv1 CBOR structure produced by encodeCarV1Header
+  if (hdr.length < 22 || hdr[0] !== 0xa2) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 header CBOR map is malformed");
+  }
+  // Find tag 42 (0xd8 0x2a) followed by byte string (0x58 <len> 0x00 <cidBytes>)
+  let pos = 1;
+  // "roots" (0x65 + 5 bytes)
+  if (hdr[pos] !== 0x65 || Buffer.from(hdr.subarray(pos + 1, pos + 6)).toString("utf8") !== "roots") {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 header missing canonical roots key");
+  }
+  pos += 6;
+  // array(1) = 0x81, tag(42) = 0xd8 0x2a
+  if (hdr[pos] !== 0x81 || hdr[pos + 1] !== 0xd8 || hdr[pos + 2] !== 0x2a) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 header roots must contain a single Tag42 CID link");
+  }
+  pos += 3;
+  // byte string header (major 2)
+  const bHead = hdr[pos]!;
+  if ((bHead >>> 5) !== 2) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 Tag42 payload must be a CBOR byte string");
+  }
+  const ai = bHead & 31;
+  let cidWrapLen = 0;
+  if (ai < 24) {
+    cidWrapLen = ai;
+    pos += 1;
+  } else if (ai === 24 && pos + 1 < hdr.length) {
+    cidWrapLen = hdr[pos + 1]!;
+    pos += 2;
+  } else {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 Tag42 CID length encoding unsupported");
+  }
+  if (cidWrapLen < 2 || pos + cidWrapLen > hdr.length || hdr[pos] !== 0x00) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 Tag42 CID must start with 0x00 multibase prefix");
+  }
+  const cidBytes = hdr.subarray(pos + 1, pos + cidWrapLen);
+  pos += cidWrapLen;
+  // "version" (0x67 + 7 bytes) + 1 (0x01)
+  if (
+    pos + 9 !== hdr.length ||
+    hdr[pos] !== 0x67 ||
+    Buffer.from(hdr.subarray(pos + 1, pos + 8)).toString("utf8") !== "version" ||
+    hdr[pos + 8] !== 0x01
+  ) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv1 header missing canonical version=1 field");
+  }
+  const parsed = binaryToCidV1(cidBytes);
+  if (!parsed) {
+    throw new SupplyChainRefusalError("CARV2_ROOT_CID_MISMATCH", "CARv1 header root CID bytes are invalid");
+  }
+  return { rootCid: parsed.cid, nextOffset: lenDec.next + lenDec.value };
+}
+
+export interface CarV2PackResult {
+  readonly schema: typeof KOTOBA_CARV2_SCHEMA;
+  readonly bytes: Uint8Array;
+  readonly rootCid: string;
+  readonly carSha256: string;
+  readonly carCid: string;
+  readonly blockCount: number;
+  readonly byteLength: number;
+}
+
+export interface CarV2UnpackResult {
+  readonly schema: typeof KOTOBA_CARV2_SCHEMA;
+  readonly ok: true;
+  readonly rootCid: string;
+  readonly carSha256: string;
+  readonly carCid: string;
+  readonly blockCount: number;
+  readonly byteLength: number;
+  readonly isSigned: boolean;
+  readonly bundle: PackageBundlePayload | SignedPackageBundle;
+  readonly blocks: readonly { readonly cid: string; readonly sha256: string; readonly byteLength: number }[];
+}
+
+function isSignedBundleObject(x: PackageBundlePayload | SignedPackageBundle): x is SignedPackageBundle {
+  return (x as SignedPackageBundle).schema === KOTOBA_SIGNED_BUNDLE_SCHEMA;
+}
+
+export function packCarV2Bundle(bundle: PackageBundlePayload | SignedPackageBundle): CarV2PackResult {
+  const payload = isSignedBundleObject(bundle) ? bundle.payload : bundle;
+  verifyLockedSupplyChain(payload);
+
+  const rootBytes = Buffer.from(canonicalJson(bundle), "utf8");
+  const rootSha256 = sha256Hex(rootBytes);
+  const rootCid = cidv1FromSha256Hex(rootSha256, CODEC_DAG_CBOR);
+  const rootCidBytes = cidV1ToBinary(rootCid);
+
+  // Deduplicate & sort module blocks deterministically by CID
+  const blockMap = new Map<string, { cidBytes: Uint8Array; data: Uint8Array }>();
+  blockMap.set(rootCid, { cidBytes: rootCidBytes, data: rootBytes });
+
+  for (const modPath of Object.keys(payload.moduleBytes).sort()) {
+    const modSrc = payload.moduleBytes[modPath]!;
+    const modBytes = Buffer.from(modSrc, "utf8");
+    const modSha = sha256Hex(modBytes);
+    const modCid = cidv1FromSha256Hex(modSha, CODEC_DAG_CBOR);
+    if (!blockMap.has(modCid)) {
+      blockMap.set(modCid, { cidBytes: cidV1ToBinary(modCid), data: modBytes });
+    }
+  }
+
+  const orderedCids = [rootCid, ...[...blockMap.keys()].filter((c) => c !== rootCid).sort()];
+  const carV1Header = encodeCarV1Header(rootCidBytes);
+  const sections: Uint8Array[] = [carV1Header];
+  for (const cid of orderedCids) {
+    const blk = blockMap.get(cid)!;
+    const secLen = Uint8Array.from(encodeVarint(blk.cidBytes.length + blk.data.length));
+    sections.push(secLen, blk.cidBytes, blk.data);
+  }
+  const dataSize = sections.reduce((acc, s) => acc + s.length, 0);
+
+  const headerBuf = Buffer.alloc(CARV2_HEADER_SIZE);
+  // characteristics = 16 zero bytes at offset 0..15
+  headerBuf.writeBigUInt64LE(BigInt(CARV2_DATA_OFFSET), 16);
+  headerBuf.writeBigUInt64LE(BigInt(dataSize), 24);
+  headerBuf.writeBigUInt64LE(0n, 32); // indexOffset = 0 (no index)
+
+  const totalBytes = new Uint8Array(CARV2_DATA_OFFSET + dataSize);
+  totalBytes.set(CARV2_PRAGMA, 0);
+  totalBytes.set(headerBuf, CARV2_PRAGMA.length);
+  let cursor = CARV2_DATA_OFFSET;
+  for (const s of sections) {
+    totalBytes.set(s, cursor);
+    cursor += s.length;
+  }
+
+  const carSha256 = sha256Hex(totalBytes);
+  const carCid = cidv1FromSha256Hex(carSha256, CODEC_RAW);
+  return {
+    schema: KOTOBA_CARV2_SCHEMA,
+    bytes: totalBytes,
+    rootCid,
+    carSha256,
+    carCid,
+    blockCount: orderedCids.length,
+    byteLength: totalBytes.length,
+  };
+}
+
+export function unpackCarV2Bundle(carBytes: Uint8Array): CarV2UnpackResult {
+  if (carBytes.length < CARV2_DATA_OFFSET) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv2 archive is shorter than 51-byte pragma+header");
+  }
+  for (let i = 0; i < CARV2_PRAGMA.length; i++) {
+    if (carBytes[i] !== CARV2_PRAGMA[i]) {
+      throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv2 pragma magic bytes mismatch");
+    }
+  }
+  const hdrView = Buffer.from(carBytes.buffer, carBytes.byteOffset + CARV2_PRAGMA.length, CARV2_HEADER_SIZE);
+  const dataOffset = Number(hdrView.readBigUInt64LE(16));
+  const dataSize = Number(hdrView.readBigUInt64LE(24));
+  const indexOffset = Number(hdrView.readBigUInt64LE(32));
+  if (
+    dataOffset !== CARV2_DATA_OFFSET ||
+    dataSize <= 0 ||
+    dataOffset + dataSize !== carBytes.length ||
+    indexOffset !== 0
+  ) {
+    throw new SupplyChainRefusalError(
+      "INVALID_CARV2_HEADER",
+      `CARv2 header framing mismatch (dataOffset=${dataOffset}, dataSize=${dataSize}, total=${carBytes.length})`,
+      { dataOffset, dataSize, indexOffset, totalBytes: carBytes.length },
+    );
+  }
+
+  const carV1 = carBytes.subarray(dataOffset, dataOffset + dataSize);
+  const { rootCid, nextOffset } = decodeCarV1Header(carV1);
+
+  const blocks: { cid: string; sha256: string; byteLength: number }[] = [];
+  const blockDataByCid = new Map<string, Uint8Array>();
+  let pos = nextOffset;
+
+  while (pos < carV1.length) {
+    const secLenDec = decodeVarint(carV1, pos);
+    if (!secLenDec || secLenDec.value < 36 || secLenDec.next + secLenDec.value > carV1.length) {
+      throw new SupplyChainRefusalError("CARV2_SECTION_TAMPERED", "CARv2 block section length is truncated or corrupt", {
+        offset: pos,
+      });
+    }
+    const section = carV1.subarray(secLenDec.next, secLenDec.next + secLenDec.value);
+    // Parse CIDv1 prefix (ver=1, codec, 0x12, 0x20, 32-byte digest)
+    const ver = decodeVarint(section, 0);
+    const codec = ver ? decodeVarint(section, ver.next) : null;
+    const hcode = codec ? decodeVarint(section, codec.next) : null;
+    const hlen = hcode ? decodeVarint(section, hcode.next) : null;
+    if (!ver || ver.value !== 1 || !codec || !hcode || hcode.value !== 0x12 || !hlen || hlen.value !== 32) {
+      throw new SupplyChainRefusalError("CARV2_SECTION_TAMPERED", "CARv2 block has invalid CIDv1 header");
+    }
+    const cidEnd = hlen.next + 32;
+    if (cidEnd > section.length) {
+      throw new SupplyChainRefusalError("CARV2_SECTION_TAMPERED", "CARv2 block CID digest is truncated");
+    }
+    const cidBytes = section.subarray(0, cidEnd);
+    const parsedCid = binaryToCidV1(cidBytes);
+    if (!parsedCid) {
+      throw new SupplyChainRefusalError("CARV2_SECTION_TAMPERED", "CARv2 block CIDv1 bytes are malformed");
+    }
+    const blockData = section.subarray(cidEnd);
+    const actualSha = sha256Hex(blockData);
+    if (actualSha !== parsedCid.sha256Hex) {
+      throw new SupplyChainRefusalError(
+        "CARV2_SECTION_TAMPERED",
+        `CARv2 block tamper detected for ${parsedCid.cid}: expected sha256 ${parsedCid.sha256Hex}, got ${actualSha}`,
+        { cid: parsedCid.cid, expectedSha256: parsedCid.sha256Hex, actualSha256: actualSha },
+      );
+    }
+    blockDataByCid.set(parsedCid.cid, blockData);
+    blocks.push({ cid: parsedCid.cid, sha256: actualSha, byteLength: blockData.length });
+    pos = secLenDec.next + secLenDec.value;
+  }
+
+  const rootBlock = blockDataByCid.get(rootCid);
+  if (!rootBlock) {
+    throw new SupplyChainRefusalError(
+      "CARV2_ROOT_CID_MISMATCH",
+      `CARv2 root block "${rootCid}" is missing from archive`,
+      { rootCid },
+    );
+  }
+
+  let parsedBundle: PackageBundlePayload | SignedPackageBundle;
+  try {
+    parsedBundle = JSON.parse(Buffer.from(rootBlock).toString("utf8")) as PackageBundlePayload | SignedPackageBundle;
+  } catch {
+    throw new SupplyChainRefusalError("CARV2_SECTION_TAMPERED", "CARv2 root block is not valid UTF-8 JSON");
+  }
+
+  const payload = isSignedBundleObject(parsedBundle) ? parsedBundle.payload : parsedBundle;
+  verifyLockedSupplyChain(payload);
+
+  // Confirm every module declared in the bundle is present as a content-verified block in the CARv2 archive
+  for (const entry of payload.lockfile.entries) {
+    for (const mod of entry.modules) {
+      const modBlk = blockDataByCid.get(mod.defCid);
+      if (!modBlk) {
+        throw new SupplyChainRefusalError(
+          "CARV2_SECTION_TAMPERED",
+          `CARv2 archive missing verified module block ${mod.moduleName} (${mod.defCid})`,
+          { moduleName: mod.moduleName, defCid: mod.defCid },
+        );
+      }
+      if (sha256Hex(modBlk) !== mod.sha256) {
+        throw new SupplyChainRefusalError(
+          "MODULE_BYTES_TAMPERED",
+          `CARv2 module block ${mod.moduleName} SHA-256 mismatch`,
+          { moduleName: mod.moduleName },
+        );
+      }
+    }
+  }
+
+  const carSha256 = sha256Hex(carBytes);
+  const carCid = cidv1FromSha256Hex(carSha256, CODEC_RAW);
+  return {
+    schema: KOTOBA_CARV2_SCHEMA,
+    ok: true,
+    rootCid,
+    carSha256,
+    carCid,
+    blockCount: blocks.length,
+    byteLength: carBytes.length,
+    isSigned: isSignedBundleObject(parsedBundle),
+    bundle: parsedBundle,
+    blocks,
+  };
+}
+
+// ── CycloneDX / SLSA-Aligned Capability & Provenance SBOM (--audit / --sbom)
+
+export interface SbomComponentEntry {
+  readonly type: "library";
+  readonly name: string;
+  readonly version: string;
+  readonly purl: string;
+  readonly epoch: number;
+  readonly ref: string;
+  readonly repoRid: string;
+  readonly defCid: string;
+  readonly manifestCid: string;
+  readonly minAmuVersion: string;
+  readonly requestedCapabilities: readonly string[];
+  readonly effectiveCapabilities: readonly string[];
+  readonly hashes: readonly { readonly alg: "SHA-256"; readonly content: string }[];
+  readonly modules: readonly ModuleEntry[];
+}
+
+export interface SbomProvenanceLedger {
+  readonly schema: typeof KOTOBA_SBOM_SCHEMA;
+  readonly bomFormat: "CycloneDX";
+  readonly specVersion: "1.5";
+  readonly slsaProvenanceVersion: "https://slsa.dev/provenance/v1";
+  readonly ok: true;
+  readonly metadata: {
+    readonly entryPackage: string;
+    readonly amuToolchainVersion: string;
+    readonly lockSha256: string;
+    readonly lockCid: string;
+    readonly policyContract: "ADR-2608130100";
+    readonly egressEnabled: boolean;
+    readonly ambientAuthorityAllowed: false;
+    readonly signedByKeyId?: string;
+    readonly carSha256?: string;
+    readonly carCid?: string;
+    readonly nativeRepoAudit?: VerificationReceipt["nativeRepoAudit"];
+  };
+  readonly components: readonly SbomComponentEntry[];
+  readonly dependencies: readonly { readonly ref: string; readonly dependsOn: readonly string[] }[];
+  readonly slsaSummary: {
+    readonly builderId: "kotoba-lang/amu-selfhost";
+    readonly buildType: "https://kotoba-lang.org/slsa/ksl2-lock/v1";
+    readonly hermeticPinsVerified: boolean;
+    readonly reproducibleBundle: true;
+    readonly capabilityEscalations: number;
+  };
+  readonly digest: ReceiptDigest;
+}
+
+export function generateSbomLedger(
+  input: PackageBundlePayload,
+  opts?: {
+    readonly repoRoot?: string;
+    readonly signedByKeyId?: string;
+    readonly carSha256?: string;
+    readonly carCid?: string;
+  },
+): SbomProvenanceLedger {
+  const receipt = verifyLockedSupplyChain(input);
+  const nativeRepoAudit =
+    opts?.repoRoot && existsSync(join(opts.repoRoot, "native", "native.json"))
+      ? auditNativeJsonPins(opts.repoRoot)
+      : undefined;
+
+  const components: SbomComponentEntry[] = [...input.lockfile.entries]
+    .sort((a, b) => (a.packageName < b.packageName ? -1 : a.packageName > b.packageName ? 1 : 0))
+    .map((entry) => {
+      const parsedDef = parseCidV1(entry.defCid);
+      return {
+        type: "library" as const,
+        name: entry.packageName,
+        version: entry.version,
+        purl: `pkg:kotoba/${entry.packageName}@${entry.version}`,
+        epoch: entry.epoch,
+        ref: entry.ref,
+        repoRid: entry.repoRid,
+        defCid: entry.defCid,
+        manifestCid: entry.manifestCid,
+        minAmuVersion: entry.minAmuVersion,
+        requestedCapabilities: entry.requestedCapabilities,
+        effectiveCapabilities: entry.effectiveCapabilities,
+        hashes: parsedDef ? [{ alg: "SHA-256" as const, content: parsedDef.sha256Hex }] : [],
+        modules: entry.modules,
+      };
+    });
+
+  const manifestByKey = new Map<string, PackageManifest>();
+  for (const m of input.registry) {
+    manifestByKey.set(`${m.packageName}@${m.version}`, m);
+  }
+  const dependencies: { ref: string; dependsOn: string[] }[] = [
+    {
+      ref: `pkg:kotoba/${input.entryPackage}`,
+      dependsOn: [...input.rootDependencies]
+        .map((d) => {
+          const entry = input.lockfile.entries.find((e) => e.packageName === d.packageName);
+          return entry ? `pkg:kotoba/${entry.packageName}@${entry.version}` : `pkg:kotoba/${d.packageName}`;
+        })
+        .sort(),
+    },
+    ...components.map((c) => {
+      const m = manifestByKey.get(`${c.name}@${c.version}`);
+      const deps = (m?.dependencies ?? [])
+        .map((d) => {
+          const target = input.lockfile.entries.find((e) => e.packageName === d.packageName);
+          return target ? `pkg:kotoba/${target.packageName}@${target.version}` : `pkg:kotoba/${d.packageName}`;
+        })
+        .sort();
+      return { ref: c.purl, dependsOn: deps };
+    }),
+  ];
+
+  const body = {
+    schema: KOTOBA_SBOM_SCHEMA,
+    bomFormat: "CycloneDX" as const,
+    specVersion: "1.5" as const,
+    slsaProvenanceVersion: "https://slsa.dev/provenance/v1" as const,
+    ok: true as const,
+    metadata: {
+      entryPackage: input.entryPackage,
+      amuToolchainVersion: input.amuToolchainVersion,
+      lockSha256: input.lockfile.lockSha256,
+      lockCid: input.lockfile.lockCid,
+      policyContract: "ADR-2608130100" as const,
+      egressEnabled: input.rootPolicy.egressEnabled,
+      ambientAuthorityAllowed: false as const,
+      ...(opts?.signedByKeyId ? { signedByKeyId: opts.signedByKeyId } : {}),
+      ...(opts?.carSha256 ? { carSha256: opts.carSha256 } : {}),
+      ...(opts?.carCid ? { carCid: opts.carCid } : {}),
+      ...(nativeRepoAudit ? { nativeRepoAudit } : {}),
+    },
+    components,
+    dependencies,
+    slsaSummary: {
+      builderId: "kotoba-lang/amu-selfhost" as const,
+      buildType: "https://kotoba-lang.org/slsa/ksl2-lock/v1" as const,
+      hermeticPinsVerified: nativeRepoAudit ? nativeRepoAudit.allPinsValidSha256 : true,
+      reproducibleBundle: true as const,
+      capabilityEscalations: receipt.capabilityAudit.escalationsDetected,
+    },
+  };
+
+  const digest = computeDigestEnvelope(body, CODEC_DAG_CBOR);
+  return { ...body, digest };
+}
+
+// ── Extended CLI Dispatcher (--sign, --verify-sig, --pack, --unpack, --audit/--sbom)
+
+export interface ExtendedCliResult {
+  readonly exitCode: number;
+  readonly output: unknown;
+}
+
+function getFlagValue(argv: readonly string[], flag: string): string | undefined {
+  const idx = argv.indexOf(flag);
+  return idx >= 0 ? argv[idx + 1] : undefined;
+}
+
+export function runExtendedCli(argv: readonly string[], repoRoot: string): ExtendedCliResult {
+  if (argv.includes("--dry-run") || argv.includes("--verify")) {
+    const res = runCli(argv, repoRoot);
+    return { exitCode: res.exitCode, output: res.receipt };
+  }
+
+  const inputPath = getFlagValue(argv, "--input");
+  const outPath = getFlagValue(argv, "--out");
+
+  try {
+    if (argv.includes("--sign")) {
+      const payload: PackageBundlePayload = inputPath
+        ? (JSON.parse(readFileSync(resolve(inputPath), "utf8")) as PackageBundlePayload)
+        : createCanonicalFixture();
+      const keyFile = getFlagValue(argv, "--key-file");
+      const keyId = getFlagValue(argv, "--key-id") ?? "ed25519:kotoba-ephemeral";
+      let privateKeyPem: string;
+      let publicKeyPem: string | undefined;
+      if (keyFile) {
+        privateKeyPem = readFileSync(resolve(keyFile), "utf8");
+      } else {
+        const ephem = generateEphemeralEd25519KeyPair(keyId);
+        privateKeyPem = ephem.privateKeyPem;
+        publicKeyPem = ephem.publicKeyPem;
+      }
+      const signed = signPackageBundle(payload, keyId, privateKeyPem);
+      if (outPath) {
+        writeFileSync(resolve(outPath), JSON.stringify(signed, null, 2) + "\n", "utf8");
+      }
+      return {
+        exitCode: 0,
+        output: {
+          schema: KOTOBA_SIGNED_BUNDLE_SCHEMA,
+          mode: "sign",
+          ok: true,
+          keyId: signed.keyId,
+          payloadSha256: signed.payloadSha256,
+          payloadCid: signed.payloadCid,
+          signatureBase64Url: signed.signatureBase64Url,
+          ...(publicKeyPem ? { ephemeralPublicKeyPem: publicKeyPem } : {}),
+          ...(outPath ? { outPath } : { signedBundle: signed }),
+        },
+      };
+    }
+
+    if (argv.includes("--verify-sig")) {
+      if (inputPath) {
+        const signed = JSON.parse(readFileSync(resolve(inputPath), "utf8")) as SignedPackageBundle;
+        const pubKeyFile = getFlagValue(argv, "--pubkey-file");
+        const revokedRaw = getFlagValue(argv, "--revoked");
+        const revokedKeyIds = revokedRaw ? revokedRaw.split(",").filter((s) => s.length > 0) : [];
+        const trustedKeys: Record<string, string> = {};
+        if (pubKeyFile) {
+          trustedKeys[signed.keyId] = readFileSync(resolve(pubKeyFile), "utf8");
+        }
+        const verified = verifySignedBundle(signed, { trustedKeys, revokedKeyIds });
+        return { exitCode: 0, output: { mode: "verify-sig", ...verified } };
+      }
+      // Self-contained signed positive + 4 negative controls using an ephemeral in-memory key pair
+      const fx = createCanonicalFixture();
+      const ephem = generateEphemeralEd25519KeyPair("ed25519:kotoba-selfcheck");
+      const signed = signPackageBundle(fx, ephem.keyId, ephem.privateKeyPem);
+      const verified = verifySignedBundle(signed, { trustedKeys: { [ephem.keyId]: ephem.publicKeyPem } });
+      const negControls = runSignedNegativeControls();
+      const allOk = negControls.every((c) => c.matched);
+      return {
+        exitCode: allOk ? 0 : 1,
+        output: {
+          schema: KOTOBA_SIGNED_BUNDLE_SCHEMA,
+          mode: "verify-sig",
+          ok: allOk,
+          keyId: verified.keyId,
+          payloadSha256: verified.payloadSha256,
+          payloadCid: verified.payloadCid,
+          negativeControls: negControls,
+        },
+      };
+    }
+
+    if (argv.includes("--pack")) {
+      const bundle: PackageBundlePayload | SignedPackageBundle = inputPath
+        ? (JSON.parse(readFileSync(resolve(inputPath), "utf8")) as PackageBundlePayload | SignedPackageBundle)
+        : createCanonicalFixture();
+      const packed = packCarV2Bundle(bundle);
+      if (outPath) {
+        writeFileSync(resolve(outPath), packed.bytes);
+      }
+      return {
+        exitCode: 0,
+        output: {
+          schema: packed.schema,
+          mode: "pack",
+          ok: true,
+          rootCid: packed.rootCid,
+          carSha256: packed.carSha256,
+          carCid: packed.carCid,
+          blockCount: packed.blockCount,
+          byteLength: packed.byteLength,
+          ...(outPath ? { outPath } : {}),
+        },
+      };
+    }
+
+    if (argv.includes("--unpack")) {
+      if (!inputPath) {
+        throw new Error("--unpack requires --input <bundle.car>");
+      }
+      const carBytes = new Uint8Array(readFileSync(resolve(inputPath)));
+      const unpacked = unpackCarV2Bundle(carBytes);
+      if (outPath) {
+        writeFileSync(resolve(outPath), JSON.stringify(unpacked.bundle, null, 2) + "\n", "utf8");
+      }
+      return {
+        exitCode: 0,
+        output: {
+          schema: unpacked.schema,
+          mode: "unpack",
+          ok: unpacked.ok,
+          rootCid: unpacked.rootCid,
+          carSha256: unpacked.carSha256,
+          carCid: unpacked.carCid,
+          blockCount: unpacked.blockCount,
+          byteLength: unpacked.byteLength,
+          isSigned: unpacked.isSigned,
+          blocks: unpacked.blocks,
+          ...(outPath ? { outPath } : {}),
+        },
+      };
+    }
+
+    if (argv.includes("--audit") || argv.includes("--sbom")) {
+      const raw: PackageBundlePayload | SignedPackageBundle = inputPath
+        ? (JSON.parse(readFileSync(resolve(inputPath), "utf8")) as PackageBundlePayload | SignedPackageBundle)
+        : createCanonicalFixture();
+      const payload = isSignedBundleObject(raw) ? raw.payload : raw;
+      const packed = packCarV2Bundle(raw);
+      const sbom = generateSbomLedger(payload, {
+        repoRoot,
+        signedByKeyId: isSignedBundleObject(raw) ? raw.keyId : undefined,
+        carSha256: packed.carSha256,
+        carCid: packed.carCid,
+      });
+      if (outPath) {
+        writeFileSync(resolve(outPath), JSON.stringify(sbom, null, 2) + "\n", "utf8");
+      }
+      return { exitCode: 0, output: sbom };
+    }
+  } catch (err) {
+    if (err instanceof SupplyChainRefusalError) {
+      return {
+        exitCode: 1,
+        output: {
+          ok: false,
+          refusal: {
+            code: err.code,
+            message: err.message,
+            details: err.details,
+          },
+        },
+      };
+    }
+    throw err;
+  }
+
+  throw new Error(
+    "Usage: node tools/kotoba-pkg-registry.mts (--dry-run | --verify | --sign | --verify-sig | --pack | --unpack | --audit | --sbom)",
+  );
+}
+
 const isDirectRun =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isDirectRun) {
   const here = dirname(fileURLToPath(import.meta.url));
   const repoRoot = resolve(here, "..");
-  const { exitCode, receipt } = runCli(process.argv.slice(2), repoRoot);
-  process.stdout.write(JSON.stringify(receipt, null, 2) + "\n");
+  const { exitCode, output } = runExtendedCli(process.argv.slice(2), repoRoot);
+  process.stdout.write(JSON.stringify(output, null, 2) + "\n");
   process.exitCode = exitCode;
 }

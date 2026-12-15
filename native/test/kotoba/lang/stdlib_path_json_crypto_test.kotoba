@@ -1,0 +1,122 @@
+;; Native Amu-selfhost test suite for kotoba.lang.stdlib-path-json-crypto
+;; (KOTOBA-1045 / KOTOBA-989 / ADR-2608130100).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.stdlib-path-json-crypto-test
+  (:require [kotoba.lang.stdlib-path-json-crypto :as pjc]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+
+(defn- ok-str-is? [r [:result :string :keyword] expected :string] :bool
+  (and (result-ok?-of [:result :string :keyword] r)
+       (= expected (result-value-of [:result :string :keyword] r ""))))
+
+(defn- err-str-is? [r [:result :string :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :string :keyword] r))
+       (= code (result-error-of [:result :string :keyword] r :none))))
+
+(defn- err-doc-is? [r [:result :document :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :document :keyword] r))
+       (= code (result-error-of [:result :document :keyword] r :none))))
+
+(defn- repeat-byte [b :i64 n :i64] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (if (>= i n)
+      out
+      (recur (+ i 1) (vector-conj out b)))))
+
+(defn- bytes-hex-of [v :vector-i64] :string
+  (let [n (vector-count v)]
+    (loop [i 0 out (vector-i64)]
+      (if (>= i n)
+        (string-from-utf8 (bytes-from-vector-i64 out))
+        (let [b (vector-at v i)
+              hi (u64-shift-right b 4)
+              lo (bit-and b 15)
+              ch (if (< hi 10) (+ 48 hi) (+ 87 hi))
+              cl (if (< lo 10) (+ 48 lo) (+ 87 lo))]
+          (recur (+ i 1) (vector-conj (vector-conj out ch) cl)))))))
+
+(defn- test-paths [] :i64
+  (let [nul-path (string-from-utf8 (bytes-from-vector-i64 (vector-i64 97 0 98)))]
+    (+ (check (ok-str-is? (pjc/path-normalize-relative "workspace//src/./a/../main.kotoba")
+                          "workspace/src/main.kotoba"))
+       (check (ok-str-is? (pjc/path-sandbox-join "workspace/src/" "./sub//mod.kotoba")
+                          "workspace/src/sub/mod.kotoba"))
+       (check (pjc/path-within-sandbox? "workspace/src" "workspace/src/mod.kotoba"))
+       ;; Prefix confusion: "workspace/src2/mod" must NEVER be within "workspace/src"
+       (check (not (pjc/path-within-sandbox? "workspace/src" "workspace/src2/mod.kotoba")))
+       ;; Escape, absolute, NUL, backslash refusals
+       (check (err-str-is? (pjc/path-normalize-relative "a/../../secret") :path/traversal-escape))
+       (check (err-str-is? (pjc/path-sandbox-join "workspace/src" "../etc/passwd") :path/traversal-escape))
+       (check (err-str-is? (pjc/path-normalize-relative "/etc/passwd") :path/absolute-forbidden))
+       (check (err-str-is? (pjc/path-normalize-relative "a\\b") :path/backslash-forbidden))
+       (check (err-str-is? (pjc/path-normalize-relative nul-path) :path/null-byte))
+       (check (err-str-is? (pjc/path-normalize-relative "./.") :path/empty-after-normalize)))))
+
+(defn- test-json-edn [] :i64
+  (let [jdoc (document-edn-read "{\"z\" [1 true false nil] \"a\" \"hi\\n\\\"q\\\"\"}")
+        edoc (document-edn-read "{:b #{3 1 2} :a \"ok\"}")
+        bad-json-kw (document-edn-read "{\"a\" :kw}")
+        bad-json-key (document-edn-read "{:a 1}")]
+    (+ (check (ok-str-is? (pjc/json-serialize-canonical jdoc)
+                          "{\"a\":\"hi\\n\\\"q\\\"\",\"z\":[1,true,false,null]}"))
+       (check (err-str-is? (pjc/json-serialize-canonical bad-json-kw) :json/unsupported-type))
+       (check (err-str-is? (pjc/json-serialize-canonical bad-json-key) :json/non-string-key))
+       (check (ok-str-is? (pjc/edn-serialize-canonical edoc)
+                          "{:a \"ok\" :b #{1 2 3}}"))
+       (check (result-ok?-of [:result :document :keyword] (pjc/edn-validate-bounded edoc))))))
+
+(defn- test-crypto [] :i64
+  ;; RFC 4231 HMAC-SHA256 Test Cases 1, 2, 6
+  (let [k1 (repeat-byte 11 20)
+        m1 (vector-i64-from-bytes (string-to-utf8 "Hi There"))
+        k2 (vector-i64-from-bytes (string-to-utf8 "Jefe"))
+        m2 (vector-i64-from-bytes (string-to-utf8 "what do ya want for nothing?"))
+        k6 (repeat-byte 170 131)
+        m6 (vector-i64-from-bytes (string-to-utf8 "Test Using Larger Than Block-Size Key - Hash Key First"))
+        ;; RFC 5869 HKDF-SHA256 Test Case 1
+        ikm (repeat-byte 11 22)
+        salt (vector-i64 0 1 2 3 4 5 6 7 8 9 10 11 12)
+        info (vector-i64 240 241 242 243 244 245 246 247 248 249)
+        prk-res (pjc/hkdf-sha256-extract salt ikm)
+        prk (result-value-of [:result :vector-i64 :keyword] prk-res (vector-i64))
+        okm-res (pjc/hkdf-sha256-expand prk info 42)
+        okm (result-value-of [:result :vector-i64 :keyword] okm-res (vector-i64))
+        ;; Authenticated envelope seal & verify
+        master-key (repeat-byte 66 32)
+        wrong-key (repeat-byte 67 32)
+        env-res (pjc/seal-auth-envelope master-key "kid-2026-01" "canonical-payload" "nonce-001")
+        env (result-value-of [:result :document :keyword] env-res (document-null))
+        tampered-env (document-assoc env (kw :payload) (document-string "tampered-payload"))
+        verified (pjc/verify-auth-envelope master-key "kid-2026-01" env)]
+    (+ (check (ok-str-is? (pjc/hmac-sha256-hex k1 m1)
+                          "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"))
+       (check (ok-str-is? (pjc/hmac-sha256-hex k2 m2)
+                          "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"))
+       (check (ok-str-is? (pjc/hmac-sha256-hex k6 m6)
+                          "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"))
+       ;; RFC 5869 exact PRK & OKM
+       (check (result-ok?-of [:result :vector-i64 :keyword] prk-res))
+       (check (= "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5" (bytes-hex-of prk)))
+       (check (result-ok?-of [:result :vector-i64 :keyword] okm-res))
+       (check (= "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+                 (bytes-hex-of okm)))
+       ;; Constant-time comparison
+       (check (pjc/constant-time-eq-bytes? (vector-i64 1 2 3) (vector-i64 1 2 3)))
+       (check (not (pjc/constant-time-eq-bytes? (vector-i64 1 2 3) (vector-i64 1 2 4))))
+       (check (not (pjc/constant-time-eq-bytes? (vector-i64 1 2) (vector-i64 1 2 3))))
+       (check (pjc/constant-time-eq-hex? "abcd" "abcd"))
+       (check (not (pjc/constant-time-eq-hex? "abcd" "abce")))
+       ;; Authenticated envelope positive & fail-closed negative cases
+       (check (result-ok?-of [:result :document :keyword] env-res))
+       (check (result-ok?-of [:result :document :keyword] verified))
+       (check (document-equal? (document-string "canonical-payload")
+                               (result-value-of [:result :document :keyword] verified (document-null))))
+       (check (err-doc-is? (pjc/verify-auth-envelope master-key "kid-2026-01" tampered-env) :crypto/mac-mismatch))
+       (check (err-doc-is? (pjc/verify-auth-envelope wrong-key "kid-2026-01" env) :crypto/mac-mismatch))
+       (check (err-doc-is? (pjc/verify-auth-envelope master-key "kid-other" env) :crypto/key-id-mismatch))
+       (check (err-doc-is? (pjc/seal-auth-envelope (vector-i64 1 2 3) "kid" "p" "n") :crypto/weak-key)))))
+
+(defn main [] :i64
+  (+ (test-paths) (test-json-edn) (test-crypto)))

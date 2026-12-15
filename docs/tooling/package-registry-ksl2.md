@@ -6,11 +6,23 @@ package registry and supply-chain verification gate** (`KOTOBA-1045`,
 
 - **Host tooling verifier (Node 26 native TypeScript):**
   [`tools/kotoba-pkg-registry.mts`](../../tools/kotoba-pkg-registry.mts) and
-  [`tools/kotoba-pkg-registry.test.mts`](../../tools/kotoba-pkg-registry.test.mts).
-- **Pure-Kotoba Amu-native verifier:**
+  [`tools/kotoba-pkg-registry.test.mts`](../../tools/kotoba-pkg-registry.test.mts)
+  (DefCID/KSL2 diamond resolution, Ed25519 signing/verification, deterministic
+  CARv2 offline packing/unpacking, and CycloneDX/SLSA SBOM ledger emission).
+- **Deterministic conformance matrix runner:**
+  [`tools/kotoba-conformance-runner.mts`](../../tools/kotoba-conformance-runner.mts)
+  and
+  [`tools/kotoba-conformance-runner.test.mts`](../../tools/kotoba-conformance-runner.test.mts)
+  (positive + negative conformance matrix across pkg-registry, canonical
+  formatter/linter over `native/src/kotoba/lang/*.kotoba`, and
+  `native/native.json` inventory with DAG-CBOR/SHA-256 platform-tagged receipts).
+- **Pure-Kotoba Amu-native verifier & stdlib suites:**
   [`native/src/kotoba/lang/pkg_lock_verifier.kotoba`](../../native/src/kotoba/lang/pkg_lock_verifier.kotoba)
   and
-  [`native/test/kotoba/lang/pkg_lock_verifier_test.kotoba`](../../native/test/kotoba/lang/pkg_lock_verifier_test.kotoba),
+  [`native/test/kotoba/lang/pkg_lock_verifier_test.kotoba`](../../native/test/kotoba/lang/pkg_lock_verifier_test.kotoba)
+  (including `:signer-key-id`, revocation, and transitive lock-edge verification),
+  alongside Wave 5 Amu-native stdlib modules
+  (`stdlib_bytes_codec`, `stdlib_time_chan_conc`, `stdlib_path_json_crypto`),
   registered in [`native/native.json`](../../native/native.json) and executed by
   the pinned Amu selfhost compiler via
   [`scripts/native_check.py`](../../scripts/native_check.py).
@@ -85,6 +97,37 @@ closure must satisfy five fail-closed invariants:
 | Wildcard capability requested | `WILDCARD_CAPABILITY_FORBIDDEN` | `:cap/wildcard-or-ambient-forbidden` |
 | Network capability with egress off | `EGRESS_DENIED_BY_DEFAULT` | `:cap/egress-disabled-by-default` |
 | Transitive capability escalation | `CAPABILITY_ESCALATION_DENIED` | `:cap/capability-escalation-denied` |
+| Missing or untrusted signer key ID | `UNTRUSTED_SIGNER_KEY` | `:pkg/untrusted-signer-key` / `:pkg/missing-signer-key-id` |
+| Revoked signer key ID | `REVOKED_SIGNER_KEY` | `:pkg/revoked-signer-key` |
+| Invalid Ed25519 signature | `INVALID_SIGNATURE` | — |
+| Signed bundle payload bytes tampered | `BUNDLE_PAYLOAD_TAMPERED` | `:pkg/module-bytes-tampered` |
+| Missing transitive lock target / DefCID mismatch | `MISSING_LOCK_ENTRY` / `DEFCID_MISMATCH` | `:pkg/missing-transitive-lock-entry` / `:pkg/transitive-defcid-mismatch` |
+| CARv2 header framing or block tampered | `INVALID_CARV2_HEADER` / `CARV2_SECTION_TAMPERED` | — |
+
+## Ed25519 Signing, CARv2 Offline Bundles & CycloneDX/SLSA SBOM
+
+`tools/kotoba-pkg-registry.mts` extends KSL2 lock verification with three
+offline-first supply-chain primitives using Node 26 `node:crypto` (zero external
+dependencies; tests generate ephemeral Ed25519 keys in memory only and commit
+zero private keys):
+
+1. **Ed25519 bundle signing & revocation (`--sign` / `--verify-sig`):** signs a
+   verified canonical package closure (`kotoba.pkg-bundle.signed.v1`) over the
+   domain-separated SHA-256 + CIDv1 digest with `Ed25519`. Verification enforces
+   revocation-before-trust (`REVOKED_SIGNER_KEY`), explicit trust-store lookup
+   (`UNTRUSTED_SIGNER_KEY`), payload byte integrity (`BUNDLE_PAYLOAD_TAMPERED`),
+   Ed25519 signature validity (`INVALID_SIGNATURE`), and full lockfile
+   re-verification.
+2. **Deterministic CARv2 offline archive (`--pack` / `--unpack`):** serializes a
+   verified (or signed) package bundle plus all content-addressed module blocks
+   into a byte-reproducible CARv2 container (`kotoba.carv2.offline-bundle.v1`).
+   Unpacking validates the CARv2 pragma/header framing, CARv1 Tag-42 root link,
+   and every block's SHA-256 and CIDv1 digest fail-closed.
+3. **CycloneDX 1.5 / SLSA v1.0 provenance SBOM (`--audit` / `--sbom`):** emits
+   a deterministic JSON ledger (`kotoba.sbom.cyclonedx-slsa.v1`) recording every
+   resolved package `purl`, DefCID, manifest CID, requested vs effective
+   capabilities (`ADR-2608130100`), dependency edges, optional signer/CARv2
+   metadata, and `native/native.json` pin audit with a canonical digest.
 
 ## Running the verifiers
 
@@ -93,19 +136,45 @@ closure must satisfy five fail-closed invariants:
 Run the deterministic dry-run receipt (resolves the built-in canonical diamond
 graph, verifies all 13 fail-closed negative controls, audits
 [`native/native.json`](../../native/native.json) SHA-256 pins, and emits a
-canonical JSON receipt with SHA-256 and CIDv1 digest):
+canonical JSON receipt with SHA-256 and CIDv1 digest), or run Ed25519 signing,
+CARv2 packing/unpacking, and SBOM generation:
 
 ```text
 node tools/kotoba-pkg-registry.mts --dry-run
 node tools/kotoba-pkg-registry.mts --verify
 node tools/kotoba-pkg-registry.mts --verify --input path/to/bundle.json
+node tools/kotoba-pkg-registry.mts --sign --key-id ed25519:rel-key --key-file key.pem --out signed.json
+node tools/kotoba-pkg-registry.mts --verify-sig
+node tools/kotoba-pkg-registry.mts --verify-sig --input signed.json --pubkey-file pub.pem
+node tools/kotoba-pkg-registry.mts --pack --out bundle.car
+node tools/kotoba-pkg-registry.mts --unpack --input bundle.car --out unpacked.json
+node tools/kotoba-pkg-registry.mts --audit
+node tools/kotoba-pkg-registry.mts --sbom
 node --test tools/kotoba-pkg-registry.test.mts
 ```
 
-### 2. Pure-Kotoba Amu-native verifier suite
+### 2. Deterministic Conformance Matrix Runner
 
-Run the pinned Amu selfhost compiler check and execution across all native
-suites (including `pkg_lock_verifier_test.kotoba`):
+Run positive and negative conformance checks across `kotoba-pkg-registry.mts`
+(dry-run, Ed25519 signed bundle, CARv2 pack/unpack, SBOM),
+[`tools/kotoba-fmt-lint.mts`](../../tools/kotoba-fmt-lint.mts) over all
+`native/src/kotoba/lang/*.kotoba`, and [`native/native.json`](../../native/native.json)
+inventory, emitting a deterministic DAG-CBOR + SHA-256 + CIDv1 receipt tagged
+with the host platform (`darwin-arm64` / `x86_64-linux`):
+
+```text
+node tools/kotoba-conformance-runner.mts --dry-run
+node tools/kotoba-conformance-runner.mts --verify
+node tools/kotoba-conformance-runner.mts --verify --input path/to/receipt.json
+node --test tools/kotoba-conformance-runner.test.mts
+```
+
+### 3. Pure-Kotoba Amu-native verifier suite
+
+Run the pinned Amu selfhost compiler check and execution across all 21 native
+suites (including `pkg_lock_verifier_test.kotoba`,
+`stdlib_bytes_codec_test.kotoba`, `stdlib_time_chan_conc_test.kotoba`, and
+`stdlib_path_json_crypto_test.kotoba`):
 
 ```text
 python3 -I scripts/native_check.py --work "$(mktemp -d)"
