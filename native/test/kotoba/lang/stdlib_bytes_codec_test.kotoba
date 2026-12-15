@@ -1,0 +1,148 @@
+;; Native Amu-selfhost test suite for kotoba.lang.stdlib-bytes-codec
+;; (KOTOBA-1045 / KOTOBA-989).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.stdlib-bytes-codec-test
+  (:require [kotoba.lang.stdlib-bytes-codec :as bc]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- vec-eq? [a :vector-i64 b :vector-i64] :bool
+  (let [n (vector-count a)]
+    (if (not (= n (vector-count b)))
+      false
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (if (= (vector-at a i) (vector-at b i))
+            (recur (+ i 1))
+            false))))))
+
+(defn- ok-vec-eq? [r [:result :vector-i64 :keyword] expected :vector-i64] :bool
+  (and (result-ok?-of [:result :vector-i64 :keyword] r)
+       (vec-eq? (result-value-of [:result :vector-i64 :keyword] r (vector-i64)) expected)))
+
+(defn- err-vec-is? [r [:result :vector-i64 :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :vector-i64 :keyword] r))
+       (= code (result-error-of [:result :vector-i64 :keyword] r :none))))
+
+(defn- ok-str-is? [r [:result :string :keyword] expected :string] :bool
+  (and (result-ok?-of [:result :string :keyword] r)
+       (= expected (result-value-of [:result :string :keyword] r ""))))
+
+(defn- err-str-is? [r [:result :string :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :string :keyword] r))
+       (= code (result-error-of [:result :string :keyword] r :none))))
+
+(defn- err-doc-is? [r [:result :document :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :document :keyword] r))
+       (= code (result-error-of [:result :document :keyword] r :none))))
+
+(defn- test-utf8 [] :i64
+  ;; "A" (0x41), U+00E9 "é" (C3 A9), U+3042 "あ" (E3 81 82), U+1F600 (F0 9F 98 80)
+  (let [valid-bytes (vector-i64 65 195 169 227 129 130 240 159 152 128)
+        expected-scalars (vector-i64 65 233 12354 128512)
+        dec (bc/utf8-decode-scalars valid-bytes)
+        enc (bc/utf8-encode-scalars expected-scalars)]
+    (+ (check (bc/utf8-valid-bytes? valid-bytes))
+       (check (ok-vec-eq? dec expected-scalars))
+       (check (ok-vec-eq? enc valid-bytes))
+       ;; Overlong 2-byte NUL (C0 80), overlong 3-byte (E0 80 80), overlong 4-byte (F0 80 80 80)
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 192 128)) :codec/utf8-overlong))
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 224 128 128)) :codec/utf8-overlong))
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 240 128 128 128)) :codec/utf8-overlong))
+       ;; UTF-16 surrogate U+D800 (ED A0 80) & U+DFFF (ED BF BF)
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 237 160 128)) :codec/utf8-surrogate))
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 237 191 191)) :codec/utf8-surrogate))
+       (check (err-vec-is? (bc/utf8-encode-scalars (vector-i64 55296)) :codec/utf8-surrogate))
+       ;; Codepoint > 0x10FFFF (F4 90 80 80) and invalid lead F5
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 244 144 128 128)) :codec/utf8-out-of-range))
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 245 128 128 128)) :codec/utf8-out-of-range))
+       (check (err-vec-is? (bc/utf8-encode-scalars (vector-i64 1114112)) :codec/utf8-out-of-range))
+       ;; Truncated multi-byte trailing bytes & stray continuation byte
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 227 129)) :codec/utf8-truncated))
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 240 159 152)) :codec/utf8-truncated))
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 128)) :codec/utf8-invalid-lead))
+       (check (err-vec-is? (bc/utf8-decode-scalars (vector-i64 256)) :codec/invalid-byte)))))
+
+(defn- test-hex-b64-varint [] :i64
+  (let [sample (vector-i64 0 15 16 171 255)
+        b64-in (vector-i64 102 111 111 98 97 114)
+        b64-url-in (vector-i64 251 255 191)
+        vd (bc/varint-decode (vector-i64 172 2 99) 0)]
+    (+ (check (ok-str-is? (bc/hex-encode sample) "000f10abff"))
+       (check (ok-vec-eq? (bc/hex-decode "000F10abFF") sample))
+       (check (err-vec-is? (bc/hex-decode "abc") :codec/hex-odd-length))
+       (check (err-vec-is? (bc/hex-decode "0g") :codec/hex-invalid-char))
+       (check (err-str-is? (bc/hex-encode (vector-i64 -1)) :codec/invalid-byte))
+       ;; Base64URL RFC 4648 §5 vectors
+       (check (ok-str-is? (bc/base64url-encode (vector-i64)) ""))
+       (check (ok-str-is? (bc/base64url-encode (vector-i64 102)) "Zg"))
+       (check (ok-str-is? (bc/base64url-encode (vector-i64 102 111)) "Zm8"))
+       (check (ok-str-is? (bc/base64url-encode b64-in) "Zm9vYmFy"))
+       (check (ok-str-is? (bc/base64url-encode b64-url-in) "-_-_"))
+       (check (ok-vec-eq? (bc/base64url-decode "Zg") (vector-i64 102)))
+       (check (ok-vec-eq? (bc/base64url-decode "Zm8") (vector-i64 102 111)))
+       (check (ok-vec-eq? (bc/base64url-decode "Zm9vYmFy") b64-in))
+       (check (ok-vec-eq? (bc/base64url-decode "-_-_") b64-url-in))
+       (check (err-vec-is? (bc/base64url-decode "A") :codec/base64url-invalid-length))
+       (check (err-vec-is? (bc/base64url-decode "Zg==") :codec/base64url-invalid-char))
+       ;; Non-canonical trailing bits in 2-char base64url ("Zh" has low 4 bits = 1)
+       (check (err-vec-is? (bc/base64url-decode "Zh") :codec/base64url-non-canonical))
+       ;; Unsigned LEB128 varint
+       (check (ok-vec-eq? (bc/varint-encode 0) (vector-i64 0)))
+       (check (ok-vec-eq? (bc/varint-encode 127) (vector-i64 127)))
+       (check (ok-vec-eq? (bc/varint-encode 300) (vector-i64 172 2)))
+       (check (err-vec-is? (bc/varint-encode -1) :codec/varint-negative))
+       (check (result-ok?-of [:result :document :keyword] vd))
+       (check (= 300 (i64-of (at (result-value-of [:result :document :keyword] vd (document-null)) :value))))
+       (check (= 2 (i64-of (at (result-value-of [:result :document :keyword] vd (document-null)) :next))))
+       (check (err-doc-is? (bc/varint-decode (vector-i64 128 0) 0) :codec/varint-non-canonical))
+       (check (err-doc-is? (bc/varint-decode (vector-i64 128) 0) :codec/varint-truncated)))))
+
+(defn- test-cbor [] :i64
+  ;; Canonical DAG-CBOR map: keys sorted by UTF-8 byte length first ("a" < "b" < "aa")
+  (let [doc (document-edn-read "{\"aa\" [1 -100 true false nil] \"b\" {:cbor/bytes [1 2 255]} \"a\" \"hi\"}")
+        doc-canon (document-edn-read "{\"a\" \"hi\" \"b\" {:cbor/bytes [1 2 255]} \"aa\" [1 -100 true false nil]}")
+        enc-res (bc/cbor-encode doc)
+        enc-bytes (result-value-of [:result :vector-i64 :keyword] enc-res (vector-i64))
+        dec-res (bc/cbor-decode enc-bytes)
+        dec-doc (result-value-of [:result :document :keyword] dec-res (document-null))
+        ;; Deterministic re-encode must be byte-identical
+        re-enc (bc/cbor-encode dec-doc)
+        ;; Verify canonical map key ordering on wire: A3 61 'a' 62 'h' 'i' 61 'b' 43 01 02 FF 62 'a' 'a' ...
+        k0-len-byte (vector-at enc-bytes 1)
+        k0-char (vector-at enc-bytes 2)]
+    (+ (check (result-ok?-of [:result :vector-i64 :keyword] enc-res))
+       (check (result-ok?-of [:result :document :keyword] dec-res))
+       (check (document-equal? doc-canon dec-doc))
+       (check (ok-vec-eq? re-enc enc-bytes))
+       (check (= 163 (vector-at enc-bytes 0)))
+       (check (= 97 k0-len-byte))
+       (check (= 97 k0-char))
+       ;; Exact RFC 8949 integer vectors: 0 -> 0x00, 24 -> 0x18 0x18, -100 -> 0x38 0x63
+       (check (ok-vec-eq? (bc/cbor-encode (document-i64 0)) (vector-i64 0)))
+       (check (ok-vec-eq? (bc/cbor-encode (document-i64 24)) (vector-i64 24 24)))
+       (check (ok-vec-eq? (bc/cbor-encode (document-i64 -100)) (vector-i64 56 99)))
+       ;; Fail-closed malformed CBOR refusals:
+       ;; 1. Non-canonical int encoding (0x18 0x05 encodes 5 in 2 bytes instead of 1)
+       (check (err-doc-is? (bc/cbor-decode (vector-i64 24 5)) :codec/cbor-non-canonical-int))
+       ;; 2. Indefinite-length array (0x9F 0xFF) forbidden in DAG-CBOR
+       (check (err-doc-is? (bc/cbor-decode (vector-i64 159 255)) :codec/cbor-indefinite-forbidden))
+       ;; 3. Unsorted map keys: {"aa": 1, "b": 2} -> A2 62 61 61 01 61 62 02
+       (check (err-doc-is? (bc/cbor-decode (vector-i64 162 98 97 97 1 97 98 2)) :codec/cbor-unsorted-map-keys))
+       ;; 4. Duplicate map keys: {"a": 1, "a": 2} -> A2 61 61 01 61 61 02
+       (check (err-doc-is? (bc/cbor-decode (vector-i64 162 97 97 1 97 97 2)) :codec/cbor-duplicate-map-key))
+       ;; 5. Trailing garbage byte after valid integer 0
+       (check (err-doc-is? (bc/cbor-decode (vector-i64 0 0)) :codec/cbor-trailing-bytes))
+       ;; 6. Invalid UTF-8 in text string (0x62 0xC0 0x80)
+       (check (err-doc-is? (bc/cbor-decode (vector-i64 98 192 128)) :codec/cbor-invalid-utf8))
+       ;; 7. Truncated string (claims 3 bytes, only 1 follows)
+       (check (err-doc-is? (bc/cbor-decode (vector-i64 99 97)) :codec/cbor-truncated)))))
+
+(defn main [] :i64
+  (+ (test-utf8) (test-hex-b64-varint) (test-cbor)))

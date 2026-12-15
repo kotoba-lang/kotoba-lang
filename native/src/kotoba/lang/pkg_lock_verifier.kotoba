@@ -20,6 +20,7 @@
             network-capability? forbidden-capability?
             intersect-capabilities check-capability-subset
             detect-diamond-conflict verify-lock-entry
+            verify-signer-key verify-lock-entry-signed verify-transitive-lock-edges
             evaluate-lock-fixture evaluate-lock-batch canonical-lock-fixtures])
   (:require [multiformats.cid :as cid]
             [multiformats.sha256 :as sha]))
@@ -62,6 +63,18 @@
           (if (document-equal? (nth-doc v i) tdoc)
             true
             (recur (+ i 1))))))))
+
+(defn- vec-has-str? [v :document target :string] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :string) (= target (str-of el)))
+              true
+              (recur (+ i 1)))))))))
 
 (defn- verdict-doc [verdict :keyword code :keyword pkg :string def-cid :string] :document
   (document-map
@@ -363,6 +376,136 @@
                                 (verdict-doc :deny dg-res pkg def-cid)
                                 (verdict-doc :allow :pkg/verified pkg def-cid)))
                             (verdict-doc :allow :pkg/verified pkg def-cid)))))))))))))))
+
+;; ── Signer Key-ID, Revocation & Transitive Dependency Lock-Edge Verifier ────
+
+(defn verify-signer-key [entry :document trust-policy :document] :keyword
+  (if (not (kind? entry :map))
+    :pkg/missing-lock-entry
+    (if (not (kind? trust-policy :map))
+      :pkg/invalid-trust-policy
+      (let [kid-doc (at entry :signer-key-id)
+            trusted (at trust-policy :trusted-key-ids)
+            revoked (at trust-policy :revoked-key-ids)]
+        (if (or (not (kind? trusted :vector)) (not (kind? revoked :vector)))
+          :pkg/invalid-trust-policy
+          (if (or (not (kind? kid-doc :string)) (= 0 (string-byte-length (str-of kid-doc))))
+            :pkg/missing-signer-key-id
+            (let [kid (str-of kid-doc)]
+              (if (vec-has-str? revoked kid)
+                :pkg/revoked-signer-key
+                (if (not (vec-has-str? trusted kid))
+                  :pkg/untrusted-signer-key
+                  :ok)))))))))
+
+(defn verify-lock-entry-signed
+  [entry :document policy :document prev-entry :document amu-ver :document module-src :string trust-policy :document] :document
+  (if (not (kind? entry :map))
+    (verdict-doc :deny :pkg/missing-lock-entry "" "")
+    (let [pkg (str-of (at entry :package))
+          def-cid (str-of (at entry :def-cid))
+          sig-res (verify-signer-key entry trust-policy)]
+      (if (not (= sig-res :ok))
+        (verdict-doc :deny sig-res pkg def-cid)
+        (verify-lock-entry entry policy prev-entry amu-ver module-src)))))
+
+(defn- find-entry-by-pkg [entries :document pkg :string] :document
+  (let [n (document-count entries)]
+    (loop [i 0]
+      (if (>= i n)
+        (document-null)
+        (let [e (nth-doc entries i)]
+          (if (and (kind? e :map) (= pkg (str-of (at e :package))))
+            e
+            (recur (+ i 1))))))))
+
+(defn- verify-single-dep-edge
+  [entries :document parent-entry :document edge :document policy :document] :keyword
+  (if (not (kind? edge :map))
+    :pkg/invalid-lock-entries
+    (let [parent-pkg (str-of (at parent-entry :package))
+          dep-pkg (str-of (at edge :package))
+          dep-ref (str-of (at edge :ref))
+          dep-cid (str-of (at edge :def-cid))
+          edge-caps (if (kind? (at edge :granted-capabilities) :vector)
+                      (at edge :granted-capabilities)
+                      (document-vector))]
+      (if (= 0 (string-byte-length dep-pkg))
+        :pkg/invalid-package-name
+        (if (= dep-pkg parent-pkg)
+          :pkg/dependency-cycle-detected
+          (if (not (pinned-ref? dep-ref))
+            :pkg/mutable-ref-forbidden
+            (if (or (= 0 (string-byte-length dep-cid)) (not (cid/cid-valid? dep-cid)))
+              :pkg/missing-or-invalid-defcid
+              (let [target (find-entry-by-pkg entries dep-pkg)]
+                (if (not (kind? target :map))
+                  :pkg/missing-transitive-lock-entry
+                  (if (not (= dep-cid (str-of (at target :def-cid))))
+                    :pkg/transitive-defcid-mismatch
+                    (let [parent-caps (if (kind? (at parent-entry :capabilities) :vector)
+                                        (at parent-entry :capabilities)
+                                        (document-vector))
+                          egress (bool-of (at policy :egress-enabled))
+                          parent-pol (document-map (kw :ambient) (document-bool false)
+                                                   (kw :egress-enabled) (document-bool egress)
+                                                   (kw :granted) parent-caps)
+                          edge-cap-res (check-capability-subset parent-pol edge-caps)]
+                      (if (not (= edge-cap-res :ok))
+                        edge-cap-res
+                        (let [target-caps (if (kind? (at target :capabilities) :vector)
+                                            (at target :capabilities)
+                                            (document-vector))
+                              eff-caps (intersect-capabilities parent-caps edge-caps)
+                              eff-pol (document-map (kw :ambient) (document-bool false)
+                                                    (kw :egress-enabled) (document-bool egress)
+                                                    (kw :granted) eff-caps)]
+                          (check-capability-subset eff-pol target-caps))))))))))))))
+
+(defn- verify-entry-dep-edges
+  [entries :document entry :document policy :document] :keyword
+  (let [deps (at entry :dependencies)]
+    (if (kind? deps :null)
+      :ok
+      (if (not (kind? deps :vector))
+        :pkg/invalid-lock-entries
+        (let [m (document-count deps)]
+          (loop [j 0]
+            (if (>= j m)
+              :ok
+              (let [eres (verify-single-dep-edge entries entry (nth-doc deps j) policy)]
+                (if (not (= eres :ok))
+                  eres
+                  (recur (+ j 1)))))))))))
+
+(defn verify-transitive-lock-edges [entries :document policy :document trust-policy :document] :keyword
+  (if (not (kind? entries :vector))
+    :pkg/invalid-lock-entries
+    (let [dia (detect-diamond-conflict entries)]
+      (if (not (= dia :ok))
+        dia
+        (let [n (document-count entries)]
+          (loop [i 0]
+            (if (>= i n)
+              :ok
+              (let [entry (nth-doc entries i)]
+                (if (not (kind? entry :map))
+                  :pkg/invalid-lock-entries
+                  (let [sig-res (if (kind? trust-policy :map)
+                                  (verify-signer-key entry trust-policy)
+                                  :ok)]
+                    (if (not (= sig-res :ok))
+                      sig-res
+                      (let [cap-res (check-capability-subset policy
+                                      (if (kind? (at entry :capabilities) :vector)
+                                        (at entry :capabilities)
+                                        (document-vector)))]
+                        (if (not (= cap-res :ok))
+                          cap-res
+                          (let [edge-res (verify-entry-dep-edges entries entry policy)]
+                            (if (not (= edge-res :ok))
+                              edge-res
+                              (recur (+ i 1)))))))))))))))))
 
 ;; ── Canonical 12-Case Conformance Fixture Batch ─────────────────────────────
 

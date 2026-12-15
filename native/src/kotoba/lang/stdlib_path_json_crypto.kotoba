@@ -1,0 +1,550 @@
+;; Native Amu-selfhost Kotoba Standard Library: Capability-Safe POSIX Paths,
+;; Canonical JSON/EDN Codec & Native HMAC-SHA256 / HKDF-SHA256 Crypto
+;; (KOTOBA-1045 / KOTOBA-989 / ADR-2608130100).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, built strictly on
+;; pinned multiformats.sha256.
+(ns kotoba.lang.stdlib-path-json-crypto
+  (:export [path-normalize-relative path-sandbox-join path-within-sandbox?
+            json-validate-bounded json-serialize-canonical
+            edn-validate-bounded edn-serialize-canonical
+            hmac-sha256-bytes hmac-sha256-hex
+            hkdf-sha256-extract hkdf-sha256-expand
+            constant-time-eq-bytes? constant-time-eq-hex?
+            seal-auth-envelope verify-auth-envelope])
+  (:require [multiformats.sha256 :as sha]))
+
+;; ── Result & Document Helpers ───────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- ok-str [s :string] [:result :string :keyword]
+  (result-ok-of [:result :string :keyword] s))
+
+(defn- err-str [e :keyword] [:result :string :keyword]
+  (result-err-of [:result :string :keyword] e))
+
+(defn- ok-doc [d :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] d))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- ok-vec [v :vector-i64] [:result :vector-i64 :keyword]
+  (result-ok-of [:result :vector-i64 :keyword] v))
+
+(defn- err-vec [e :keyword] [:result :vector-i64 :keyword]
+  (result-err-of [:result :vector-i64 :keyword] e))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- entry-key [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 0) (document-null)))
+
+(defn- entry-val [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 1) (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- bytes-valid-range? [bytes :vector-i64] :bool
+  (let [n (vector-count bytes)]
+    (loop [i 0]
+      (if (>= i n)
+        true
+        (let [b (vector-at bytes i)]
+          (if (or (< b 0) (> b 255))
+            false
+            (recur (+ i 1))))))))
+
+(defn- vec-append [a :vector-i64 b :vector-i64] :vector-i64
+  (let [n (vector-count b)]
+    (loop [i 0 out a]
+      (if (>= i n)
+        out
+        (recur (+ i 1) (vector-conj out (vector-at b i)))))))
+
+(defn- vec-take [v :vector-i64 count :i64] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (if (>= i count)
+      out
+      (recur (+ i 1) (vector-conj out (vector-at v i))))))
+
+(defn- hex-digit-byte [nib :i64] :i64
+  (if (< nib 10) (+ 48 nib) (+ 87 nib)))
+
+(defn- hex-nibble [cp :i64] :i64
+  (if (and (>= cp 48) (<= cp 57))
+    (- cp 48)
+    (if (and (>= cp 97) (<= cp 102))
+      (- cp 87)
+      (if (and (>= cp 65) (<= cp 70))
+        (- cp 55)
+        -1))))
+
+(defn- hex-to-bytes-unchecked [s :string] :vector-i64
+  (let [raw (vector-i64-from-bytes (string-to-utf8 s))
+        n (vector-count raw)]
+    (loop [i 0 out (vector-i64)]
+      (if (>= i n)
+        out
+        (let [hi (hex-nibble (vector-at raw i))
+              lo (hex-nibble (vector-at raw (+ i 1)))]
+          (recur (+ i 2) (vector-conj out (+ (* hi 16) lo))))))))
+
+(defn- bytes-to-hex [bytes :vector-i64] :string
+  (let [n (vector-count bytes)]
+    (loop [i 0 out (vector-i64)]
+      (if (>= i n)
+        (string-from-utf8 (bytes-from-vector-i64 out))
+        (let [b (vector-at bytes i)]
+          (recur (+ i 1)
+                 (vector-conj (vector-conj out (hex-digit-byte (u64-shift-right b 4)))
+                              (hex-digit-byte (bit-and b 15)))))))))
+
+;; ── Capability-Safe POSIX Path Normalization & Sandbox Join ─────────────────
+
+(defn- scan-path-chars [p :string] :keyword
+  (let [raw (vector-i64-from-bytes (string-to-utf8 p))
+        n (vector-count raw)]
+    (if (= n 0)
+      :path/empty
+      (if (= 47 (vector-at raw 0))
+        :path/absolute-forbidden
+        (loop [i 0]
+          (if (>= i n)
+            :ok
+            (let [b (vector-at raw i)]
+              (if (= b 0)
+                :path/null-byte
+                (if (= b 92)
+                  :path/backslash-forbidden
+                  (if (or (< b 32) (= b 127))
+                    :path/control-char
+                    (recur (+ i 1))))))))))))
+
+(defn- pop-doc-vec [v :document] :document
+  (let [n (- (document-count v) 1)]
+    (loop [i 0 out (document-vector)]
+      (if (>= i n)
+        out
+        (recur (+ i 1) (document-vector-conj out (nth-doc v i)))))))
+
+(defn- join-segments [segs :document] :string
+  (let [n (document-count segs)]
+    (loop [i 0 acc ""]
+      (if (>= i n)
+        acc
+        (let [s (str-of (nth-doc segs i))
+              nxt (if (= i 0) s (string-concat (string-concat acc "/") s))]
+          (recur (+ i 1) nxt))))))
+
+(defn path-normalize-relative [p :string] [:result :string :keyword]
+  (let [chk (scan-path-chars p)]
+    (if (not (= chk :ok))
+      (err-str chk)
+      (let [n (string-byte-length p)]
+        (loop [start 0 stack (document-vector)]
+          (if (>= start n)
+            (if (= 0 (document-count stack))
+              (err-str :path/empty-after-normalize)
+              (ok-str (join-segments stack)))
+            (let [sl (string-index-of-from p "/" start)
+                  end (if (< sl 0) n sl)
+                  seg (string-substring p start end)
+                  nxt-start (if (< sl 0) n (+ sl 1))]
+              (if (or (= seg "") (= seg "."))
+                (recur nxt-start stack)
+                (if (= seg "..")
+                  (if (= 0 (document-count stack))
+                    (err-str :path/traversal-escape)
+                    (recur nxt-start (pop-doc-vec stack)))
+                  (if (>= (document-count stack) 32)
+                    (err-str :path/bound-exceeded)
+                    (recur nxt-start (document-vector-conj stack (document-string seg)))))))))))))
+
+(defn path-within-sandbox? [root :string candidate :string] :bool
+  (result-match-of [:result :string :keyword] (path-normalize-relative root)
+    nr (result-match-of [:result :string :keyword] (path-normalize-relative candidate)
+         nc (let [lr (string-byte-length nr)
+                  lc (string-byte-length nc)]
+              (if (= nr nc)
+                true
+                (and (> lc lr)
+                     (= nr (string-substring nc 0 lr))
+                     (= 47 (string-code-point-at nc lr)))))
+         ec false)
+    er false))
+
+(defn path-sandbox-join [root :string rel :string] [:result :string :keyword]
+  (result-match-of [:result :string :keyword] (path-normalize-relative root)
+    nr (result-match-of [:result :string :keyword] (path-normalize-relative rel)
+         nrel (let [joined (string-concat (string-concat nr "/") nrel)]
+                (if (path-within-sandbox? nr joined)
+                  (ok-str joined)
+                  (err-str :path/sandbox-escape)))
+         er (err-str er))
+    er (err-str er)))
+
+;; ── Canonical JSON & EDN Serializer + Bounded Validator ─────────────────────
+
+(defn- json-validate-rec [doc :document depth :i64] [:result :document :keyword]
+  (if (> depth 8)
+    (err-doc :json/depth-exceeded)
+    (let [k (document-kind doc)]
+      (if (or (= k :null) (= k :bool) (= k :i64) (= k :string))
+        (ok-doc doc)
+        (if (= k :vector)
+          (let [n (document-count doc)]
+            (if (> n 32)
+              (err-doc :json/bound-exceeded)
+              (loop [i 0]
+                (if (>= i n)
+                  (ok-doc doc)
+                  (result-match-of [:result :document :keyword]
+                    (json-validate-rec (nth-doc doc i) (+ depth 1))
+                    okv (recur (+ i 1))
+                    e (err-doc e))))))
+          (if (= k :map)
+            (let [n (document-count doc)]
+              (if (> n 32)
+                (err-doc :json/bound-exceeded)
+                (loop [i 0]
+                  (if (>= i n)
+                    (ok-doc doc)
+                    (let [e (entry-at doc i)
+                          ek (entry-key e)
+                          ev (entry-val e)]
+                      (if (not (kind? ek :string))
+                        (err-doc :json/non-string-key)
+                        (result-match-of [:result :document :keyword]
+                          (json-validate-rec ev (+ depth 1))
+                          okv (recur (+ i 1))
+                          er (err-doc er))))))))
+            (err-doc :json/unsupported-type)))))))
+
+(defn json-validate-bounded [doc :document] [:result :document :keyword]
+  (json-validate-rec doc 0))
+
+(defn- json-escape-string [s :string] :string
+  (let [raw (vector-i64-from-bytes (string-to-utf8 s))
+        n (vector-count raw)]
+    (loop [i 0 out (vector-i64 34)]
+      (if (>= i n)
+        (string-from-utf8 (bytes-from-vector-i64 (vector-conj out 34)))
+        (let [b (vector-at raw i)]
+          (if (= b 34)
+            (recur (+ i 1) (vector-conj (vector-conj out 92) 34))
+            (if (= b 92)
+              (recur (+ i 1) (vector-conj (vector-conj out 92) 92))
+              (if (= b 8)
+                (recur (+ i 1) (vector-conj (vector-conj out 92) 98))
+                (if (= b 12)
+                  (recur (+ i 1) (vector-conj (vector-conj out 92) 102))
+                  (if (= b 10)
+                    (recur (+ i 1) (vector-conj (vector-conj out 92) 110))
+                    (if (= b 13)
+                      (recur (+ i 1) (vector-conj (vector-conj out 92) 114))
+                      (if (= b 9)
+                        (recur (+ i 1) (vector-conj (vector-conj out 92) 116))
+                        (if (< b 32)
+                          (let [hi (hex-digit-byte (u64-shift-right b 4))
+                                lo (hex-digit-byte (bit-and b 15))
+                                o1 (vector-conj (vector-conj (vector-conj (vector-conj out 92) 117) 48) 48)]
+                            (recur (+ i 1) (vector-conj (vector-conj o1 hi) lo)))
+                          (recur (+ i 1) (vector-conj out b)))))))))))))))
+
+(defn- sorted-map-keys [m :document] :document
+  (let [n (document-count m)]
+    (loop [i 0 ks (document-vector)]
+      (if (>= i n)
+        (document-vector-sort ks)
+        (recur (+ i 1) (document-vector-conj ks (entry-key (entry-at m i))))))))
+
+(defn- json-emit-rec [doc :document] :string
+  (let [k (document-kind doc)]
+    (if (= k :null)
+      "null"
+      (if (= k :bool)
+        (if (bool-of doc) "true" "false")
+        (if (= k :i64)
+          (document-edn-print doc)
+          (if (= k :string)
+            (json-escape-string (str-of doc))
+            (if (= k :vector)
+              (let [n (document-count doc)]
+                (loop [i 0 acc "["]
+                  (if (>= i n)
+                    (string-concat acc "]")
+                    (let [part (json-emit-rec (nth-doc doc i))
+                          nxt (if (= i 0) (string-concat acc part) (string-concat (string-concat acc ",") part))]
+                      (recur (+ i 1) nxt)))))
+              (let [ks (sorted-map-keys doc)
+                    n (document-count ks)]
+                (loop [i 0 acc "{"]
+                  (if (>= i n)
+                    (string-concat acc "}")
+                    (let [kd (nth-doc ks i)
+                          vd (option-value-of [:option :document] (document-get doc kd) (document-null))
+                          pair (string-concat (string-concat (json-escape-string (str-of kd)) ":")
+                                              (json-emit-rec vd))
+                          nxt (if (= i 0) (string-concat acc pair) (string-concat (string-concat acc ",") pair))]
+                      (recur (+ i 1) nxt))))))))))))
+
+(defn json-serialize-canonical [doc :document] [:result :string :keyword]
+  (result-match-of [:result :document :keyword] (json-validate-bounded doc)
+    valid (ok-str (json-emit-rec valid))
+    e (err-str e)))
+
+(defn- set-to-sorted-vec-raw [s :document] :document
+  (let [t (document-edn-print s)]
+    (document-vector-sort
+      (document-edn-read
+        (string-concat "[" (string-concat (string-substring t 2 (- (string-byte-length t) 1)) "]"))))))
+
+(defn- edn-validate-rec [doc :document depth :i64] [:result :document :keyword]
+  (if (> depth 8)
+    (err-doc :edn/depth-exceeded)
+    (let [k (document-kind doc)]
+      (if (or (= k :null) (= k :bool) (= k :i64) (= k :string) (= k :keyword))
+        (ok-doc doc)
+        (if (= k :vector)
+          (let [n (document-count doc)]
+            (if (> n 32)
+              (err-doc :edn/bound-exceeded)
+              (loop [i 0]
+                (if (>= i n)
+                  (ok-doc doc)
+                  (result-match-of [:result :document :keyword]
+                    (edn-validate-rec (nth-doc doc i) (+ depth 1))
+                    okv (recur (+ i 1))
+                    e (err-doc e))))))
+          (if (= k :set)
+            (let [v (set-to-sorted-vec-raw doc)
+                  n (document-count v)]
+              (if (> n 32)
+                (err-doc :edn/bound-exceeded)
+                (loop [i 0]
+                  (if (>= i n)
+                    (ok-doc doc)
+                    (result-match-of [:result :document :keyword]
+                      (edn-validate-rec (nth-doc v i) (+ depth 1))
+                      okv (recur (+ i 1))
+                      e (err-doc e))))))
+            (if (= k :map)
+              (let [n (document-count doc)]
+                (if (> n 32)
+                  (err-doc :edn/bound-exceeded)
+                  (loop [i 0]
+                    (if (>= i n)
+                      (ok-doc doc)
+                      (let [e (entry-at doc i)
+                            ek (entry-key e)
+                            ev (entry-val e)
+                            kk (document-kind ek)]
+                        (if (not (or (= kk :keyword) (= kk :string) (= kk :i64)))
+                          (err-doc :edn/invalid-map-key)
+                          (result-match-of [:result :document :keyword]
+                            (edn-validate-rec ev (+ depth 1))
+                            okv (recur (+ i 1))
+                            er (err-doc er))))))))
+              (err-doc :edn/unsupported-type))))))))
+
+(defn edn-validate-bounded [doc :document] [:result :document :keyword]
+  (edn-validate-rec doc 0))
+
+(defn- edn-emit-rec [doc :document] :string
+  (let [k (document-kind doc)]
+    (if (or (= k :null) (= k :bool) (= k :i64) (= k :string) (= k :keyword))
+      (document-edn-print doc)
+      (if (= k :vector)
+        (let [n (document-count doc)]
+          (loop [i 0 acc "["]
+            (if (>= i n)
+              (string-concat acc "]")
+              (let [part (edn-emit-rec (nth-doc doc i))
+                    nxt (if (= i 0) (string-concat acc part) (string-concat (string-concat acc " ") part))]
+                (recur (+ i 1) nxt)))))
+        (if (= k :set)
+          (let [v (set-to-sorted-vec-raw doc)
+                n (document-count v)]
+            (loop [i 0 acc "#{"]
+              (if (>= i n)
+                (string-concat acc "}")
+                (let [part (edn-emit-rec (nth-doc v i))
+                      nxt (if (= i 0) (string-concat acc part) (string-concat (string-concat acc " ") part))]
+                  (recur (+ i 1) nxt)))))
+          (let [ks (sorted-map-keys doc)
+                n (document-count ks)]
+            (loop [i 0 acc "{"]
+              (if (>= i n)
+                (string-concat acc "}")
+                (let [kd (nth-doc ks i)
+                      vd (option-value-of [:option :document] (document-get doc kd) (document-null))
+                      pair (string-concat (string-concat (edn-emit-rec kd) " ") (edn-emit-rec vd))
+                      nxt (if (= i 0) (string-concat acc pair) (string-concat (string-concat acc " ") pair))]
+                  (recur (+ i 1) nxt))))))))))
+
+(defn edn-serialize-canonical [doc :document] [:result :string :keyword]
+  (result-match-of [:result :document :keyword] (edn-validate-bounded doc)
+    valid (ok-str (edn-emit-rec valid))
+    e (err-str e)))
+
+;; ── Native HMAC-SHA256, HKDF-SHA256 & Constant-Time Tag Verification ────────
+
+(defn- sha256-bytes [data :vector-i64] :vector-i64
+  (hex-to-bytes-unchecked (sha/digest-hex data)))
+
+(defn- pad-hmac-key [key :vector-i64] :vector-i64
+  (let [k0 (if (> (vector-count key) 64) (sha256-bytes key) key)
+        kn (vector-count k0)]
+    (loop [i 0 out (vector-i64)]
+      (if (>= i 64)
+        out
+        (recur (+ i 1) (vector-conj out (if (< i kn) (vector-at k0 i) 0)))))))
+
+(defn- xor-pad [kblock :vector-i64 pad-byte :i64] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (if (>= i 64)
+      out
+      (recur (+ i 1) (vector-conj out (bit-xor (vector-at kblock i) pad-byte))))))
+
+(defn hmac-sha256-bytes [key :vector-i64 msg :vector-i64] [:result :vector-i64 :keyword]
+  (if (or (not (bytes-valid-range? key)) (not (bytes-valid-range? msg)))
+    (err-vec :crypto/invalid-byte)
+    (let [kb (pad-hmac-key key)
+          inner (sha256-bytes (vec-append (xor-pad kb 54) msg))
+          outer (sha256-bytes (vec-append (xor-pad kb 92) inner))]
+      (ok-vec outer))))
+
+(defn hmac-sha256-hex [key :vector-i64 msg :vector-i64] [:result :string :keyword]
+  (result-match-of [:result :vector-i64 :keyword] (hmac-sha256-bytes key msg)
+    mac (ok-str (bytes-to-hex mac))
+    e (err-str e)))
+
+(defn- zero-bytes [n :i64] :vector-i64
+  (loop [i 0 out (vector-i64)]
+    (if (>= i n)
+      out
+      (recur (+ i 1) (vector-conj out 0)))))
+
+(defn hkdf-sha256-extract [salt :vector-i64 ikm :vector-i64] [:result :vector-i64 :keyword]
+  (if (or (not (bytes-valid-range? salt)) (not (bytes-valid-range? ikm)))
+    (err-vec :crypto/invalid-byte)
+    (let [eff-salt (if (= 0 (vector-count salt)) (zero-bytes 32) salt)]
+      (hmac-sha256-bytes eff-salt ikm))))
+
+(defn hkdf-sha256-expand [prk :vector-i64 info :vector-i64 out-len :i64] [:result :vector-i64 :keyword]
+  (if (or (not (bytes-valid-range? prk)) (not (bytes-valid-range? info)))
+    (err-vec :crypto/invalid-byte)
+    (if (< (vector-count prk) 32)
+      (err-vec :crypto/invalid-prk)
+      (if (or (< out-len 1) (> out-len 256))
+        (err-vec :crypto/invalid-output-len)
+        (let [blocks (quot (+ out-len 31) 32)]
+          (loop [ctr 1 prev (vector-i64) okm (vector-i64)]
+            (if (> ctr blocks)
+              (ok-vec (vec-take okm out-len))
+              (let [step-in (vector-conj (vec-append prev info) ctr)]
+                (result-match-of [:result :vector-i64 :keyword] (hmac-sha256-bytes prk step-in)
+                  t (recur (+ ctr 1) t (vec-append okm t))
+                  e (err-vec e))))))))))
+
+;; Constant-time byte comparison: scans full length without early exit on mismatch.
+(defn constant-time-eq-bytes? [a :vector-i64 b :vector-i64] :bool
+  (let [na (vector-count a)
+        nb (vector-count b)
+        len-diff (bit-xor na nb)
+        n (if (< na nb) na nb)]
+    (loop [i 0 diff len-diff]
+      (if (>= i n)
+        (= diff 0)
+        (recur (+ i 1) (bit-or diff (bit-xor (vector-at a i) (vector-at b i))))))))
+
+(defn constant-time-eq-hex? [a :string b :string] :bool
+  (constant-time-eq-bytes?
+    (vector-i64-from-bytes (string-to-utf8 a))
+    (vector-i64-from-bytes (string-to-utf8 b))))
+
+;; ── Authenticated Envelope Sealer & Verifier (HKDF-SHA256 + HMAC-SHA256) ────
+
+(defn- derive-envelope-key [master-key :vector-i64 key-id :string nonce :string] [:result :vector-i64 :keyword]
+  (let [salt (vector-i64-from-bytes (string-to-utf8 nonce))
+        info (vector-i64-from-bytes (string-to-utf8 (string-concat "kotoba.auth.envelope.v1:" key-id)))]
+    (result-match-of [:result :vector-i64 :keyword] (hkdf-sha256-extract salt master-key)
+      prk (hkdf-sha256-expand prk info 32)
+      e (err-vec e))))
+
+(defn- envelope-signing-bytes [key-id :string nonce :string payload :string] :vector-i64
+  (vector-i64-from-bytes
+    (string-to-utf8
+      (string-concat key-id (string-concat "\n" (string-concat nonce (string-concat "\n" payload)))))))
+
+(defn seal-auth-envelope [master-key :vector-i64 key-id :string payload :string nonce :string] [:result :document :keyword]
+  (if (< (vector-count master-key) 16)
+    (err-doc :crypto/weak-key)
+    (if (= 0 (string-byte-length key-id))
+      (err-doc :crypto/invalid-key-id)
+      (if (= 0 (string-byte-length nonce))
+        (err-doc :crypto/invalid-nonce)
+        (result-match-of [:result :vector-i64 :keyword] (derive-envelope-key master-key key-id nonce)
+          subkey (result-match-of [:result :string :keyword]
+                   (hmac-sha256-hex subkey (envelope-signing-bytes key-id nonce payload))
+                   tag (ok-doc
+                         (document-map
+                           (kw :schema) (kw :kotoba.auth.envelope/v1)
+                           (kw :key-id) (document-string key-id)
+                           (kw :nonce) (document-string nonce)
+                           (kw :payload) (document-string payload)
+                           (kw :mac-sha256) (document-string tag)))
+                   em (err-doc em))
+          ek (err-doc ek))))))
+
+(defn verify-auth-envelope [master-key :vector-i64 expected-key-id :string env :document] [:result :document :keyword]
+  (if (not (kind? env :map))
+    (err-doc :crypto/invalid-envelope)
+    (if (not (document-equal? (at env :schema) (kw :kotoba.auth.envelope/v1)))
+      (err-doc :crypto/invalid-schema)
+      (if (or (not (kind? (at env :key-id) :string))
+              (not (kind? (at env :nonce) :string))
+              (not (kind? (at env :payload) :string))
+              (not (kind? (at env :mac-sha256) :string)))
+        (err-doc :crypto/invalid-envelope)
+        (let [kid (str-of (at env :key-id))
+              nonce (str-of (at env :nonce))
+              payload (str-of (at env :payload))
+              tag (str-of (at env :mac-sha256))]
+          (if (not (= kid expected-key-id))
+            (err-doc :crypto/key-id-mismatch)
+            (if (= 0 (string-byte-length nonce))
+              (err-doc :crypto/invalid-nonce)
+              (if (not (= 64 (string-byte-length tag)))
+                (err-doc :crypto/mac-mismatch)
+                (result-match-of [:result :vector-i64 :keyword] (derive-envelope-key master-key kid nonce)
+                  subkey (result-match-of [:result :string :keyword]
+                           (hmac-sha256-hex subkey (envelope-signing-bytes kid nonce payload))
+                           computed (if (constant-time-eq-hex? computed tag)
+                                      (ok-doc (at env :payload))
+                                      (err-doc :crypto/mac-mismatch))
+                           em (err-doc em))
+                  ek (err-doc ek))))))))))

@@ -1,0 +1,108 @@
+;; Native Amu-selfhost test suite for kotoba.lang.stdlib-time-chan-conc
+;; (KOTOBA-1045 / KOTOBA-989).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.stdlib-time-chan-conc-test
+  (:require [kotoba.lang.stdlib-time-chan-conc :as tc]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- unwrap-doc [r [:result :document :keyword]] :document
+  (result-value-of [:result :document :keyword] r (document-null)))
+
+(defn- err-doc-is? [r [:result :document :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :document :keyword] r))
+       (= code (result-error-of [:result :document :keyword] r :none))))
+
+(defn- err-i64-is? [r [:result :i64 :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :i64 :keyword] r))
+       (= code (result-error-of [:result :i64 :keyword] r :none))))
+
+(defn- test-clock-deadline [] :i64
+  (let [c0 (unwrap-doc (tc/make-clock 1000 10))
+        dl (unwrap-doc (tc/make-deadline c0 500))
+        c1 (unwrap-doc (tc/tick-advance c0 300 4))
+        c2 (unwrap-doc (tc/tick-advance c1 250 6))]
+    (+ (check (= 1000 (i64-of (at c0 :now-ms))))
+       (check (= 500 (tc/deadline-remaining-ms c0 dl)))
+       (check (not (tc/deadline-exceeded? c0 dl)))
+       (check (= 200 (tc/deadline-remaining-ms c1 dl)))
+       (check (not (tc/deadline-exceeded? c1 dl)))
+       (check (tc/deadline-exceeded? c2 dl))
+       (check (= 0 (tc/deadline-remaining-ms c2 dl)))
+       (check (= 0 (i64-of (at c2 :fuel))))
+       (check (= 2 (i64-of (at c2 :ticks))))
+       ;; Fail-closed monotonic regression, fuel exhaustion, negative duration
+       (check (err-doc-is? (tc/tick-advance c1 -1 1) :time/monotonic-regression))
+       (check (err-doc-is? (tc/tick-advance c2 10 1) :time/fuel-exhausted))
+       (check (err-i64-is? (tc/duration-add -5 10) :time/negative-duration))
+       (check (err-i64-is? (tc/duration-sub 100 200) :time/negative-duration)))))
+
+(defn- test-ring-channel [] :i64
+  (let [ch0 (unwrap-doc (tc/make-chan 2))
+        ch1 (unwrap-doc (tc/chan-send ch0 (document-i64 10)))
+        ch2 (unwrap-doc (tc/chan-send ch1 (document-i64 20)))
+        full-res (tc/chan-send ch2 (document-i64 30))
+        r1 (unwrap-doc (tc/chan-recv ch2))
+        ch3 (at r1 :chan)
+        ;; Ring wrap-around send after pop
+        ch4 (unwrap-doc (tc/chan-send ch3 (document-i64 30)))
+        ch-closed (unwrap-doc (tc/chan-close ch4))
+        send-closed (tc/chan-send ch-closed (document-i64 40))
+        r2 (unwrap-doc (tc/chan-recv ch-closed))
+        r3 (unwrap-doc (tc/chan-recv (at r2 :chan)))
+        after-drain (tc/chan-recv (at r3 :chan))]
+    (+ (check (= 0 (tc/chan-len ch0)))
+       (check (= 2 (tc/chan-len ch2)))
+       ;; Pure persistent semantics: ch0 untouched by sends on ch1/ch2
+       (check (= 0 (tc/chan-len ch0)))
+       (check (err-doc-is? full-res :backpressure-full))
+       (check (= 10 (i64-of (at r1 :value))))
+       (check (= 20 (i64-of (at r2 :value))))
+       (check (= 30 (i64-of (at r3 :value))))
+       (check (tc/chan-closed? ch-closed))
+       (check (err-doc-is? send-closed :chan-closed))
+       (check (err-doc-is? after-drain :chan-closed))
+       (check (err-doc-is? (tc/chan-recv ch0) :chan/empty))
+       (check (err-doc-is? (tc/make-chan 0) :chan/invalid-capacity))
+       (check (err-doc-is? (tc/make-chan 17) :chan/invalid-capacity)))))
+
+(defn- test-task-tree-scheduler [] :i64
+  (let [t0 (unwrap-doc (tc/make-task-tree "root" 12 4))
+        t1 (unwrap-doc (tc/spawn-child-task t0 "root" "worker-a" 4 3))
+        t2 (unwrap-doc (tc/spawn-child-task t1 "root" "worker-b" 5 10))
+        t3 (unwrap-doc (tc/spawn-child-task t2 "worker-b" "sub-b1" 2 5))
+        ;; Task cap = 4 reached -> :no-unbounded-concurrency
+        cap-err (tc/spawn-child-task t3 "root" "overflow" 1 1)
+        ;; Cancel worker-b -> propagates to sub-b1 and reclaims fuel (5 + 2 = 7)
+        t-canc (unwrap-doc (tc/cancel-task-subtree t3 "worker-b"))
+        ;; Cannot spawn under cancelled parent (when capacity still has room)
+        t2-canc (unwrap-doc (tc/cancel-task-subtree t2 "worker-b"))
+        spawn-under-canc (tc/spawn-child-task t2-canc "worker-b" "late-child" 1 1)
+        ;; Run scheduler deterministically -> worker-a completes in 3 rounds with 1 fuel left
+        t-done (unwrap-doc (tc/run-scheduler-bounded t-canc 10))
+        ;; Fuel exhaustion check: spawn a task with 1 fuel and 3 work steps
+        t-small (unwrap-doc (tc/make-task-tree "root" 5 4))
+        t-ex0 (unwrap-doc (tc/spawn-child-task t-small "root" "hungry" 1 3))
+        t-ex1 (unwrap-doc (tc/run-scheduler-bounded t-ex0 5))]
+    (+ (check (err-doc-is? (tc/make-task-tree "root" 10 32) :no-unbounded-concurrency))
+       (check (err-doc-is? cap-err :no-unbounded-concurrency))
+       (check (err-doc-is? spawn-under-canc :conc/parent-not-active))
+       (check (= :cancelled (tc/task-state t-canc "worker-b")))
+       (check (= :cancelled (tc/task-state t-canc "sub-b1")))
+       (check (= :running (tc/task-state t-canc "worker-a")))
+       (check (= 7 (i64-of (at t-canc :fuel-reclaimed))))
+       (check (tc/tree-invariant-valid? t-canc))
+       (check (= :completed (tc/task-state t-done "worker-a")))
+       (check (= :cancelled (tc/task-state t-done "sub-b1")))
+       (check (tc/tree-invariant-valid? t-done))
+       ;; Fuel-exhausted task halts deterministically
+       (check (= :fuel-exhausted (tc/task-state t-ex1 "hungry")))
+       (check (err-doc-is? (tc/spawn-child-task t-small "root" "too-much" 99 1) :conc/fuel-exhausted)))))
+
+(defn main [] :i64
+  (+ (test-clock-deadline) (test-ring-channel) (test-task-tree-scheduler)))

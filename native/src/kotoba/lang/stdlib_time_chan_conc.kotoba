@@ -1,0 +1,421 @@
+;; Native Amu-selfhost Kotoba Standard Library: Fuel-Metered Monotonic Clock,
+;; Bounded Ring-Buffer Channels & Structured-Concurrency Task Tree Scheduler
+;; (KOTOBA-1045 / KOTOBA-989).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient mutation, zero unbounded
+;; concurrency (:no-unbounded-concurrency enforced fail-closed).
+(ns kotoba.lang.stdlib-time-chan-conc
+  (:export [max-chan-capacity max-task-nodes
+            make-clock duration-add duration-sub
+            make-deadline deadline-exceeded? deadline-remaining-ms tick-advance
+            make-chan chan-len chan-closed? chan-send chan-recv chan-close
+            make-task-tree spawn-child-task cancel-task-subtree
+            step-scheduler run-scheduler-bounded task-state tree-invariant-valid?]))
+
+;; ── Constants & Document Accessors ──────────────────────────────────────────
+
+(defn max-chan-capacity [] :i64 16)
+(defn max-task-nodes [] :i64 16)
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- ok-doc [d :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] d))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- ok-i64 [v :i64] [:result :i64 :keyword]
+  (result-ok-of [:result :i64 :keyword] v))
+
+(defn- err-i64 [e :keyword] [:result :i64 :keyword]
+  (result-err-of [:result :i64 :keyword] e))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- vec-set-at [v :document idx :i64 val :document] :document
+  (let [n (document-count v)]
+    (loop [i 0 out (document-vector)]
+      (if (>= i n)
+        out
+        (recur (+ i 1)
+               (document-vector-conj out (if (= i idx) val (nth-doc v i))))))))
+
+;; ── Fuel-Metered Monotonic Clock, Duration & Deadline Arithmetic ────────────
+
+(defn make-clock [now-ms :i64 fuel-remaining :i64] [:result :document :keyword]
+  (if (< now-ms 0)
+    (err-doc :time/invalid-timestamp)
+    (if (< fuel-remaining 0)
+      (err-doc :time/invalid-fuel)
+      (ok-doc
+        (document-map
+          (kw :now-ms) (document-i64 now-ms)
+          (kw :fuel) (document-i64 fuel-remaining)
+          (kw :ticks) (document-i64 0))))))
+
+(defn duration-add [a-ms :i64 b-ms :i64] [:result :i64 :keyword]
+  (if (or (< a-ms 0) (< b-ms 0))
+    (err-i64 :time/negative-duration)
+    (if (> a-ms (- 9007199254740991 b-ms))
+      (err-i64 :time/duration-overflow)
+      (ok-i64 (+ a-ms b-ms)))))
+
+(defn duration-sub [a-ms :i64 b-ms :i64] [:result :i64 :keyword]
+  (if (or (< a-ms 0) (< b-ms 0))
+    (err-i64 :time/negative-duration)
+    (if (< a-ms b-ms)
+      (err-i64 :time/negative-duration)
+      (ok-i64 (- a-ms b-ms)))))
+
+(defn make-deadline [clock :document timeout-ms :i64] [:result :document :keyword]
+  (if (not (kind? clock :map))
+    (err-doc :time/invalid-clock)
+    (let [now (i64-of (at clock :now-ms))]
+      (result-match-of [:result :i64 :keyword] (duration-add now timeout-ms)
+        dl (ok-doc
+             (document-map
+               (kw :created-ms) (document-i64 now)
+               (kw :deadline-ms) (document-i64 dl)))
+        e (err-doc e)))))
+
+(defn deadline-exceeded? [clock :document deadline :document] :bool
+  (if (or (not (kind? clock :map)) (not (kind? deadline :map)))
+    true
+    (>= (i64-of (at clock :now-ms)) (i64-of (at deadline :deadline-ms)))))
+
+(defn deadline-remaining-ms [clock :document deadline :document] :i64
+  (if (or (not (kind? clock :map)) (not (kind? deadline :map)))
+    0
+    (let [diff (- (i64-of (at deadline :deadline-ms)) (i64-of (at clock :now-ms)))]
+      (if (< diff 0) 0 diff))))
+
+(defn tick-advance [clock :document delta-ms :i64 fuel-cost :i64] [:result :document :keyword]
+  (if (not (kind? clock :map))
+    (err-doc :time/invalid-clock)
+    (if (< delta-ms 0)
+      (err-doc :time/monotonic-regression)
+      (if (< fuel-cost 0)
+        (err-doc :time/invalid-fuel)
+        (let [now (i64-of (at clock :now-ms))
+              fuel (i64-of (at clock :fuel))
+              ticks (i64-of (at clock :ticks))]
+          (if (< fuel fuel-cost)
+            (err-doc :time/fuel-exhausted)
+            (result-match-of [:result :i64 :keyword] (duration-add now delta-ms)
+              nxt-now (ok-doc
+                        (document-map
+                          (kw :now-ms) (document-i64 nxt-now)
+                          (kw :fuel) (document-i64 (- fuel fuel-cost))
+                          (kw :ticks) (document-i64 (+ ticks 1))))
+              e (err-doc e))))))))
+
+;; ── Bounded Ring-Buffer Channels (Pure Persistent Value, No Ambient Mutation)
+
+(defn- make-null-slots [cap :i64] :document
+  (loop [i 0 out (document-vector)]
+    (if (>= i cap)
+      out
+      (recur (+ i 1) (document-vector-conj out (document-null))))))
+
+(defn make-chan [capacity :i64] [:result :document :keyword]
+  (if (or (< capacity 1) (> capacity 16))
+    (err-doc :chan/invalid-capacity)
+    (ok-doc
+      (document-map
+        (kw :capacity) (document-i64 capacity)
+        (kw :closed) (document-bool false)
+        (kw :head) (document-i64 0)
+        (kw :len) (document-i64 0)
+        (kw :slots) (make-null-slots capacity)))))
+
+(defn chan-len [ch :document] :i64
+  (if (kind? ch :map) (i64-of (at ch :len)) 0))
+
+(defn chan-closed? [ch :document] :bool
+  (if (kind? ch :map) (bool-of (at ch :closed)) true))
+
+(defn chan-send [ch :document item :document] [:result :document :keyword]
+  (if (not (kind? ch :map))
+    (err-doc :chan/invalid-channel)
+    (if (bool-of (at ch :closed))
+      (err-doc :chan-closed)
+      (let [cap (i64-of (at ch :capacity))
+            head (i64-of (at ch :head))
+            len (i64-of (at ch :len))
+            slots (at ch :slots)]
+        (if (or (< cap 1) (not (kind? slots :vector)))
+          (err-doc :chan/invalid-channel)
+          (if (>= len cap)
+            (err-doc :backpressure-full)
+            (let [tail-idx (rem (+ head len) cap)
+                  new-slots (vec-set-at slots tail-idx item)]
+              (ok-doc
+                (document-map
+                  (kw :capacity) (document-i64 cap)
+                  (kw :closed) (document-bool false)
+                  (kw :head) (document-i64 head)
+                  (kw :len) (document-i64 (+ len 1))
+                  (kw :slots) new-slots)))))))))
+
+(defn chan-recv [ch :document] [:result :document :keyword]
+  (if (not (kind? ch :map))
+    (err-doc :chan/invalid-channel)
+    (let [cap (i64-of (at ch :capacity))
+          closed (bool-of (at ch :closed))
+          head (i64-of (at ch :head))
+          len (i64-of (at ch :len))
+          slots (at ch :slots)]
+      (if (or (< cap 1) (not (kind? slots :vector)))
+        (err-doc :chan/invalid-channel)
+        (if (= len 0)
+          (if closed
+            (err-doc :chan-closed)
+            (err-doc :chan/empty))
+          (let [val (nth-doc slots head)
+                new-slots (vec-set-at slots head (document-null))
+                new-head (rem (+ head 1) cap)
+                new-ch (document-map
+                         (kw :capacity) (document-i64 cap)
+                         (kw :closed) (document-bool closed)
+                         (kw :head) (document-i64 new-head)
+                         (kw :len) (document-i64 (- len 1))
+                         (kw :slots) new-slots)]
+            (ok-doc
+              (document-map
+                (kw :value) val
+                (kw :chan) new-ch))))))))
+
+(defn chan-close [ch :document] [:result :document :keyword]
+  (if (not (kind? ch :map))
+    (err-doc :chan/invalid-channel)
+    (ok-doc (document-assoc ch (kw :closed) (document-bool true)))))
+
+;; ── Deterministic Structured-Concurrency Task Tree Scheduler ────────────────
+
+(defn- make-task-node
+  [id :string parent :string state :keyword fuel :i64 work-remaining :i64 done-steps :i64] :document
+  (document-map
+    (kw :id) (document-string id)
+    (kw :parent) (document-string parent)
+    (kw :state) (kw state)
+    (kw :fuel) (document-i64 fuel)
+    (kw :work-remaining) (document-i64 work-remaining)
+    (kw :done-steps) (document-i64 done-steps)))
+
+(defn- find-task-index [tasks :document id :string] :i64
+  (let [n (document-count tasks)]
+    (loop [i 0]
+      (if (>= i n)
+        -1
+        (if (= id (str-of (at (nth-doc tasks i) :id)))
+          i
+          (recur (+ i 1)))))))
+
+(defn make-task-tree [root-id :string total-fuel :i64 max-tasks :i64] [:result :document :keyword]
+  (if (= 0 (string-byte-length root-id))
+    (err-doc :conc/invalid-task-id)
+    (if (< total-fuel 0)
+      (err-doc :conc/invalid-fuel)
+      (if (or (< max-tasks 1) (> max-tasks 16))
+        (err-doc :no-unbounded-concurrency)
+        (ok-doc
+          (document-map
+            (kw :max-tasks) (document-i64 max-tasks)
+            (kw :fuel-pool) (document-i64 total-fuel)
+            (kw :fuel-reclaimed) (document-i64 0)
+            (kw :rounds) (document-i64 0)
+            (kw :invariant) (kw :no-unbounded-concurrency)
+            (kw :tasks) (document-vector (make-task-node root-id "" :running 0 0 0))))))))
+
+(defn spawn-child-task
+  [tree :document parent-id :string child-id :string fuel-grant :i64 work-steps :i64] [:result :document :keyword]
+  (if (not (kind? tree :map))
+    (err-doc :conc/invalid-tree)
+    (if (= 0 (string-byte-length child-id))
+      (err-doc :conc/invalid-task-id)
+      (if (or (< fuel-grant 0) (< work-steps 0))
+        (err-doc :conc/invalid-fuel)
+        (let [tasks (at tree :tasks)
+              max-t (i64-of (at tree :max-tasks))
+              pool (i64-of (at tree :fuel-pool))
+              n (document-count tasks)]
+          (if (or (>= n max-t) (>= n 16))
+            (err-doc :no-unbounded-concurrency)
+            (if (>= (find-task-index tasks child-id) 0)
+              (err-doc :conc/duplicate-task-id)
+              (let [pidx (find-task-index tasks parent-id)]
+                (if (< pidx 0)
+                  (err-doc :conc/parent-not-found)
+                  (let [pstate (kw-of (at (nth-doc tasks pidx) :state))]
+                    (if (not (= pstate :running))
+                      (err-doc :conc/parent-not-active)
+                      (if (< pool fuel-grant)
+                        (err-doc :conc/fuel-exhausted)
+                        (let [child (make-task-node child-id parent-id :running fuel-grant work-steps 0)
+                              nxt-tasks (document-vector-conj tasks child)]
+                          (ok-doc
+                            (document-assoc
+                              (document-assoc tree (kw :fuel-pool) (document-i64 (- pool fuel-grant)))
+                              (kw :tasks) nxt-tasks)))))))))))))))
+
+(defn- task-cancelled-in? [tasks :document id :string] :bool
+  (let [idx (find-task-index tasks id)]
+    (if (< idx 0)
+      false
+      (= :cancelled (kw-of (at (nth-doc tasks idx) :state))))))
+
+(defn- cancel-one-pass [tasks :document target-id :string] :document
+  (let [n (document-count tasks)]
+    (loop [i 0 out (document-vector) changed false reclaimed 0]
+      (if (>= i n)
+        (document-map
+          (kw :tasks) out
+          (kw :changed) (document-bool changed)
+          (kw :reclaimed) (document-i64 reclaimed))
+        (let [t (nth-doc tasks i)
+              tid (str-of (at t :id))
+              pid (str-of (at t :parent))
+              st (kw-of (at t :state))
+              should-cancel (and (not (= st :cancelled))
+                                 (or (= tid target-id)
+                                     (and (> (string-byte-length pid) 0)
+                                          (task-cancelled-in? tasks pid))))]
+          (if should-cancel
+            (let [leftover (i64-of (at t :fuel))
+                  ct (make-task-node tid pid :cancelled 0
+                                     (i64-of (at t :work-remaining))
+                                     (i64-of (at t :done-steps)))]
+              (recur (+ i 1) (document-vector-conj out ct) true (+ reclaimed leftover)))
+            (recur (+ i 1) (document-vector-conj out t) changed reclaimed)))))))
+
+(defn cancel-task-subtree [tree :document target-id :string] [:result :document :keyword]
+  (if (not (kind? tree :map))
+    (err-doc :conc/invalid-tree)
+    (let [tasks (at tree :tasks)]
+      (if (< (find-task-index tasks target-id) 0)
+        (err-doc :conc/task-not-found)
+        (loop [cur-tasks tasks total-reclaimed (i64-of (at tree :fuel-reclaimed)) iter 0]
+          (if (>= iter 16)
+            (ok-doc
+              (document-assoc
+                (document-assoc tree (kw :tasks) cur-tasks)
+                (kw :fuel-reclaimed) (document-i64 total-reclaimed)))
+            (let [pass (cancel-one-pass cur-tasks target-id)
+                  nxt (at pass :tasks)
+                  rec (+ total-reclaimed (i64-of (at pass :reclaimed)))]
+              (if (bool-of (at pass :changed))
+                (recur nxt rec (+ iter 1))
+                (ok-doc
+                  (document-assoc
+                    (document-assoc tree (kw :tasks) nxt)
+                    (kw :fuel-reclaimed) (document-i64 rec)))))))))))
+
+(defn step-scheduler [tree :document] [:result :document :keyword]
+  (if (not (kind? tree :map))
+    (err-doc :conc/invalid-tree)
+    (let [tasks (at tree :tasks)
+          n (document-count tasks)
+          rounds (i64-of (at tree :rounds))]
+      (loop [i 0 out (document-vector)]
+        (if (>= i n)
+          (ok-doc
+            (document-assoc
+              (document-assoc tree (kw :tasks) out)
+              (kw :rounds) (document-i64 (+ rounds 1))))
+          (let [t (nth-doc tasks i)
+                tid (str-of (at t :id))
+                pid (str-of (at t :parent))
+                st (kw-of (at t :state))
+                fuel (i64-of (at t :fuel))
+                rem-w (i64-of (at t :work-remaining))
+                done (i64-of (at t :done-steps))]
+            (if (or (not (= st :running)) (= 0 (string-byte-length pid)))
+              (recur (+ i 1) (document-vector-conj out t))
+              (if (= rem-w 0)
+                (recur (+ i 1) (document-vector-conj out (make-task-node tid pid :completed fuel 0 done)))
+                (if (= fuel 0)
+                  (recur (+ i 1) (document-vector-conj out (make-task-node tid pid :fuel-exhausted 0 rem-w done)))
+                  (let [nw (- rem-w 1)
+                        nf (- fuel 1)
+                        nd (+ done 1)
+                        nst (if (= nw 0) :completed :running)]
+                    (recur (+ i 1) (document-vector-conj out (make-task-node tid pid nst nf nw nd)))))))))))))
+
+(defn- has-runnable-child? [tree :document] :bool
+  (let [tasks (at tree :tasks)
+        n (document-count tasks)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [t (nth-doc tasks i)
+              pid (str-of (at t :parent))
+              st (kw-of (at t :state))]
+          (if (and (> (string-byte-length pid) 0) (= st :running))
+            true
+            (recur (+ i 1))))))))
+
+(defn run-scheduler-bounded [tree :document max-rounds :i64] [:result :document :keyword]
+  (if (or (< max-rounds 1) (> max-rounds 64))
+    (err-doc :conc/invalid-round-bound)
+    (loop [cur tree r 0]
+      (if (or (>= r max-rounds) (not (has-runnable-child? cur)))
+        (ok-doc cur)
+        (result-match-of [:result :document :keyword] (step-scheduler cur)
+          nxt (recur nxt (+ r 1))
+          e (err-doc e))))))
+
+(defn task-state [tree :document id :string] :keyword
+  (if (not (kind? tree :map))
+    :none
+    (let [tasks (at tree :tasks)
+          idx (find-task-index tasks id)]
+      (if (< idx 0)
+        :none
+        (kw-of (at (nth-doc tasks idx) :state))))))
+
+;; Verifies structured-concurrency invariants:
+;;   1. task count <= max-tasks <= 16 (:no-unbounded-concurrency)
+;;   2. no task is :running while its parent is :cancelled
+(defn tree-invariant-valid? [tree :document] :bool
+  (if (not (kind? tree :map))
+    false
+    (let [tasks (at tree :tasks)
+          max-t (i64-of (at tree :max-tasks))
+          n (document-count tasks)]
+      (if (or (> n max-t) (> n 16) (not (document-equal? (at tree :invariant) (kw :no-unbounded-concurrency))))
+        false
+        (loop [i 0]
+          (if (>= i n)
+            true
+            (let [t (nth-doc tasks i)
+                  pid (str-of (at t :parent))
+                  st (kw-of (at t :state))]
+              (if (and (= st :running)
+                       (> (string-byte-length pid) 0)
+                       (task-cancelled-in? tasks pid))
+                false
+                (recur (+ i 1))))))))))

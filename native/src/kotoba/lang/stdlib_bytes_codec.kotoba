@@ -1,0 +1,668 @@
+;; Native Amu-selfhost Kotoba Standard Library: Strict UTF-8, Hex, Base64URL,
+;; Unsigned LEB128 Varint & Canonical CBOR / DAG-CBOR Codec
+;; (KOTOBA-1045 / KOTOBA-989).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, fail-closed on
+;; malformed or non-canonical inputs.
+(ns kotoba.lang.stdlib-bytes-codec
+  (:export [utf8-valid-bytes? utf8-decode-scalars utf8-encode-scalars
+            hex-encode hex-decode
+            base64url-encode base64url-decode
+            varint-encode varint-decode
+            cbor-encode cbor-decode]))
+
+;; ── Result & Document Helpers ───────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- ok-vec [v :vector-i64] [:result :vector-i64 :keyword]
+  (result-ok-of [:result :vector-i64 :keyword] v))
+
+(defn- err-vec [e :keyword] [:result :vector-i64 :keyword]
+  (result-err-of [:result :vector-i64 :keyword] e))
+
+(defn- ok-str [s :string] [:result :string :keyword]
+  (result-ok-of [:result :string :keyword] s))
+
+(defn- err-str [e :keyword] [:result :string :keyword]
+  (result-err-of [:result :string :keyword] e))
+
+(defn- ok-doc [d :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] d))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- entry-key [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 0) (document-null)))
+
+(defn- entry-val [e :document] :document
+  (option-value-of [:option :document] (document-vector-at e 1) (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- bytes-valid-range? [bytes :vector-i64] :bool
+  (let [n (vector-count bytes)]
+    (loop [i 0]
+      (if (>= i n)
+        true
+        (let [b (vector-at bytes i)]
+          (if (or (< b 0) (> b 255))
+            false
+            (recur (+ i 1))))))))
+
+(defn- vec-append [a :vector-i64 b :vector-i64] :vector-i64
+  (let [n (vector-count b)]
+    (loop [i 0 out a]
+      (if (>= i n)
+        out
+        (recur (+ i 1) (vector-conj out (vector-at b i)))))))
+
+(defn- vec-slice [v :vector-i64 start :i64 end :i64] :vector-i64
+  (loop [i start out (vector-i64)]
+    (if (>= i end)
+      out
+      (recur (+ i 1) (vector-conj out (vector-at v i))))))
+
+;; ── Strict UTF-8 Validation, Scalar Decoding & Encoding (RFC 3629) ─────────
+
+(defn- utf8-cont? [b :i64] :bool
+  (and (>= b 128) (<= b 191)))
+
+(defn- utf8-step-2 [bytes :vector-i64 i :i64 n :i64 b0 :i64] :i64
+  ;; Returns decoded scalar >= 0, or negative error code:
+  ;; -1 truncated, -2 overlong, -3 invalid-continuation
+  (if (or (= b0 192) (= b0 193))
+    -2
+    (if (>= (+ i 1) n)
+      -1
+      (let [b1 (vector-at bytes (+ i 1))]
+        (if (not (utf8-cont? b1))
+          -3
+          (bit-or (i64-shift-left (bit-and b0 31) 6) (bit-and b1 63)))))))
+
+(defn- utf8-step-3 [bytes :vector-i64 i :i64 n :i64 b0 :i64] :i64
+  ;; -1 truncated, -2 overlong, -3 invalid-continuation, -4 surrogate
+  (if (>= (+ i 2) n)
+    -1
+    (let [b1 (vector-at bytes (+ i 1))
+          b2 (vector-at bytes (+ i 2))]
+      (if (or (not (utf8-cont? b1)) (not (utf8-cont? b2)))
+        -3
+        (if (and (= b0 224) (< b1 160))
+          -2
+          (if (and (= b0 237) (>= b1 160))
+            -4
+            (bit-or (i64-shift-left (bit-and b0 15) 12)
+                    (bit-or (i64-shift-left (bit-and b1 63) 6)
+                            (bit-and b2 63)))))))))
+
+(defn- utf8-step-4 [bytes :vector-i64 i :i64 n :i64 b0 :i64] :i64
+  ;; -1 truncated, -2 overlong, -3 invalid-continuation, -5 out-of-range
+  (if (>= (+ i 3) n)
+    -1
+    (let [b1 (vector-at bytes (+ i 1))
+          b2 (vector-at bytes (+ i 2))
+          b3 (vector-at bytes (+ i 3))]
+      (if (or (not (utf8-cont? b1)) (not (utf8-cont? b2)) (not (utf8-cont? b3)))
+        -3
+        (if (and (= b0 240) (< b1 144))
+          -2
+          (if (and (= b0 244) (> b1 143))
+            -5
+            (bit-or (i64-shift-left (bit-and b0 7) 18)
+                    (bit-or (i64-shift-left (bit-and b1 63) 12)
+                            (bit-or (i64-shift-left (bit-and b2 63) 6)
+                                    (bit-and b3 63))))))))))
+
+(defn- utf8-err-kw [code :i64] :keyword
+  (if (= code -1)
+    :codec/utf8-truncated
+    (if (= code -2)
+      :codec/utf8-overlong
+      (if (= code -3)
+        :codec/utf8-invalid-continuation
+        (if (= code -4)
+          :codec/utf8-surrogate
+          :codec/utf8-out-of-range)))))
+
+(defn utf8-decode-scalars [bytes :vector-i64] [:result :vector-i64 :keyword]
+  (if (not (bytes-valid-range? bytes))
+    (err-vec :codec/invalid-byte)
+    (let [n (vector-count bytes)]
+      (loop [i 0 out (vector-i64)]
+        (if (>= i n)
+          (ok-vec out)
+          (let [b0 (vector-at bytes i)]
+            (if (< b0 128)
+              (recur (+ i 1) (vector-conj out b0))
+              (if (< b0 192)
+                (err-vec :codec/utf8-invalid-lead)
+                (if (< b0 224)
+                  (let [r (utf8-step-2 bytes i n b0)]
+                    (if (< r 0) (err-vec (utf8-err-kw r)) (recur (+ i 2) (vector-conj out r))))
+                  (if (< b0 240)
+                    (let [r (utf8-step-3 bytes i n b0)]
+                      (if (< r 0) (err-vec (utf8-err-kw r)) (recur (+ i 3) (vector-conj out r))))
+                    (if (<= b0 244)
+                      (let [r (utf8-step-4 bytes i n b0)]
+                        (if (< r 0) (err-vec (utf8-err-kw r)) (recur (+ i 4) (vector-conj out r))))
+                      (err-vec :codec/utf8-out-of-range))))))))))))
+
+(defn utf8-valid-bytes? [bytes :vector-i64] :bool
+  (result-ok?-of [:result :vector-i64 :keyword] (utf8-decode-scalars bytes)))
+
+(defn- push-utf8-scalar [out :vector-i64 cp :i64] :vector-i64
+  (if (< cp 128)
+    (vector-conj out cp)
+    (if (< cp 2048)
+      (vector-conj (vector-conj out (+ 192 (u64-shift-right cp 6)))
+                   (+ 128 (bit-and cp 63)))
+      (if (< cp 65536)
+        (vector-conj (vector-conj (vector-conj out (+ 224 (u64-shift-right cp 12)))
+                                  (+ 128 (bit-and (u64-shift-right cp 6) 63)))
+                     (+ 128 (bit-and cp 63)))
+        (vector-conj (vector-conj (vector-conj (vector-conj out (+ 240 (u64-shift-right cp 18)))
+                                               (+ 128 (bit-and (u64-shift-right cp 12) 63)))
+                                  (+ 128 (bit-and (u64-shift-right cp 6) 63)))
+                     (+ 128 (bit-and cp 63)))))))
+
+(defn utf8-encode-scalars [scalars :vector-i64] [:result :vector-i64 :keyword]
+  (let [n (vector-count scalars)]
+    (loop [i 0 out (vector-i64)]
+      (if (>= i n)
+        (ok-vec out)
+        (let [cp (vector-at scalars i)]
+          (if (or (< cp 0) (> cp 1114111))
+            (err-vec :codec/utf8-out-of-range)
+            (if (and (>= cp 55296) (<= cp 57343))
+              (err-vec :codec/utf8-surrogate)
+              (recur (+ i 1) (push-utf8-scalar out cp)))))))))
+
+;; ── Hex Encode / Decode ─────────────────────────────────────────────────────
+
+(defn- hex-digit-byte [nibble :i64] :i64
+  (if (< nibble 10) (+ 48 nibble) (+ 87 nibble)))
+
+(defn- hex-char-val [cp :i64] :i64
+  (if (and (>= cp 48) (<= cp 57))
+    (- cp 48)
+    (if (and (>= cp 97) (<= cp 102))
+      (- cp 87)
+      (if (and (>= cp 65) (<= cp 70))
+        (- cp 55)
+        -1))))
+
+(defn hex-encode [bytes :vector-i64] [:result :string :keyword]
+  (if (not (bytes-valid-range? bytes))
+    (err-str :codec/invalid-byte)
+    (let [n (vector-count bytes)]
+      (loop [i 0 out (vector-i64)]
+        (if (>= i n)
+          (ok-str (string-from-utf8 (bytes-from-vector-i64 out)))
+          (let [b (vector-at bytes i)
+                hi (hex-digit-byte (u64-shift-right b 4))
+                lo (hex-digit-byte (bit-and b 15))]
+            (recur (+ i 1) (vector-conj (vector-conj out hi) lo))))))))
+
+(defn hex-decode [s :string] [:result :vector-i64 :keyword]
+  (let [raw (vector-i64-from-bytes (string-to-utf8 s))
+        n (vector-count raw)]
+    (if (not (= 0 (bit-and n 1)))
+      (err-vec :codec/hex-odd-length)
+      (loop [i 0 out (vector-i64)]
+        (if (>= i n)
+          (ok-vec out)
+          (let [hi (hex-char-val (vector-at raw i))
+                lo (hex-char-val (vector-at raw (+ i 1)))]
+            (if (or (< hi 0) (< lo 0))
+              (err-vec :codec/hex-invalid-char)
+              (recur (+ i 2) (vector-conj out (+ (* hi 16) lo))))))))))
+
+;; ── Base64URL Unpadded Canonical Encode / Decode (RFC 4648 §5) ──────────────
+
+(defn- b64u-char-byte [idx :i64] :i64
+  (if (< idx 26)
+    (+ 65 idx)
+    (if (< idx 52)
+      (+ 71 idx)
+      (if (< idx 62)
+        (- idx 4)
+        (if (= idx 62) 45 95)))))
+
+(defn- b64u-val [cp :i64] :i64
+  (if (and (>= cp 65) (<= cp 90))
+    (- cp 65)
+    (if (and (>= cp 97) (<= cp 122))
+      (- cp 71)
+      (if (and (>= cp 48) (<= cp 57))
+        (+ cp 4)
+        (if (= cp 45)
+          62
+          (if (= cp 95) 63 -1))))))
+
+(defn- b64u-encode-tail [bytes :vector-i64 i :i64 rem-n :i64 out :vector-i64] :vector-i64
+  (if (= rem-n 0)
+    out
+    (let [b0 (vector-at bytes i)]
+      (if (= rem-n 1)
+        (vector-conj (vector-conj out (b64u-char-byte (u64-shift-right b0 2)))
+                     (b64u-char-byte (i64-shift-left (bit-and b0 3) 4)))
+        (let [b1 (vector-at bytes (+ i 1))]
+          (vector-conj
+            (vector-conj
+              (vector-conj out (b64u-char-byte (u64-shift-right b0 2)))
+              (b64u-char-byte (bit-or (i64-shift-left (bit-and b0 3) 4) (u64-shift-right b1 4))))
+            (b64u-char-byte (i64-shift-left (bit-and b1 15) 2))))))))
+
+(defn base64url-encode [bytes :vector-i64] [:result :string :keyword]
+  (if (not (bytes-valid-range? bytes))
+    (err-str :codec/invalid-byte)
+    (let [n (vector-count bytes)]
+      (loop [i 0 out (vector-i64)]
+        (if (< (- n i) 3)
+          (ok-str (string-from-utf8 (bytes-from-vector-i64 (b64u-encode-tail bytes i (- n i) out))))
+          (let [b0 (vector-at bytes i)
+                b1 (vector-at bytes (+ i 1))
+                b2 (vector-at bytes (+ i 2))
+                c0 (b64u-char-byte (u64-shift-right b0 2))
+                c1 (b64u-char-byte (bit-or (i64-shift-left (bit-and b0 3) 4) (u64-shift-right b1 4)))
+                c2 (b64u-char-byte (bit-or (i64-shift-left (bit-and b1 15) 2) (u64-shift-right b2 6)))
+                c3 (b64u-char-byte (bit-and b2 63))]
+            (recur (+ i 3) (vector-conj (vector-conj (vector-conj (vector-conj out c0) c1) c2) c3))))))))
+
+(defn- b64u-decode-tail [raw :vector-i64 i :i64 rem-n :i64 out :vector-i64] [:result :vector-i64 :keyword]
+  (if (= rem-n 0)
+    (ok-vec out)
+    (let [v0 (b64u-val (vector-at raw i))
+          v1 (b64u-val (vector-at raw (+ i 1)))]
+      (if (or (< v0 0) (< v1 0))
+        (err-vec :codec/base64url-invalid-char)
+        (if (= rem-n 2)
+          (if (not (= 0 (bit-and v1 15)))
+            (err-vec :codec/base64url-non-canonical)
+            (ok-vec (vector-conj out (bit-or (i64-shift-left v0 2) (u64-shift-right v1 4)))))
+          (let [v2 (b64u-val (vector-at raw (+ i 2)))]
+            (if (< v2 0)
+              (err-vec :codec/base64url-invalid-char)
+              (if (not (= 0 (bit-and v2 3)))
+                (err-vec :codec/base64url-non-canonical)
+                (ok-vec
+                  (vector-conj
+                    (vector-conj out (bit-or (i64-shift-left v0 2) (u64-shift-right v1 4)))
+                    (bit-or (i64-shift-left (bit-and v1 15) 4) (u64-shift-right v2 2))))))))))))
+
+(defn base64url-decode [s :string] [:result :vector-i64 :keyword]
+  (let [raw (vector-i64-from-bytes (string-to-utf8 s))
+        n (vector-count raw)
+        r (rem n 4)]
+    (if (= r 1)
+      (err-vec :codec/base64url-invalid-length)
+      (loop [i 0 out (vector-i64)]
+        (if (< (- n i) 4)
+          (b64u-decode-tail raw i (- n i) out)
+          (let [v0 (b64u-val (vector-at raw i))
+                v1 (b64u-val (vector-at raw (+ i 1)))
+                v2 (b64u-val (vector-at raw (+ i 2)))
+                v3 (b64u-val (vector-at raw (+ i 3)))]
+            (if (or (< v0 0) (< v1 0) (< v2 0) (< v3 0))
+              (err-vec :codec/base64url-invalid-char)
+              (let [b0 (bit-or (i64-shift-left v0 2) (u64-shift-right v1 4))
+                    b1 (bit-or (i64-shift-left (bit-and v1 15) 4) (u64-shift-right v2 2))
+                    b2 (bit-or (i64-shift-left (bit-and v2 3) 6) v3)]
+                (recur (+ i 4) (vector-conj (vector-conj (vector-conj out b0) b1) b2))))))))))
+
+;; ── Unsigned LEB128 Varint Encode / Decode ──────────────────────────────────
+
+(defn varint-encode [n :i64] [:result :vector-i64 :keyword]
+  (if (< n 0)
+    (err-vec :codec/varint-negative)
+    (loop [x n out (vector-i64)]
+      (if (< x 128)
+        (ok-vec (vector-conj out x))
+        (recur (u64-shift-right x 7) (vector-conj out (bit-or (bit-and x 127) 128)))))))
+
+(defn varint-decode [bytes :vector-i64 offset :i64] [:result :document :keyword]
+  (let [n (vector-count bytes)]
+    (if (or (< offset 0) (>= offset n))
+      (err-doc :codec/varint-bad-offset)
+      (loop [i offset groups 0 val 0]
+        (if (>= i n)
+          (err-doc :codec/varint-truncated)
+          (let [b (vector-at bytes i)]
+            (if (or (< b 0) (> b 255))
+              (err-doc :codec/invalid-byte)
+              (let [digit (bit-and b 127)
+                    nxt (bit-or val (i64-shift-left digit (* groups 7)))]
+                (if (< b 128)
+                  (if (and (> groups 0) (= digit 0))
+                    (err-doc :codec/varint-non-canonical)
+                    (ok-doc (document-map (kw :value) (document-i64 nxt)
+                                          (kw :next) (document-i64 (+ i 1)))))
+                  (if (= groups 8)
+                    (err-doc :codec/varint-overflow)
+                    (recur (+ i 1) (+ groups 1) nxt)))))))))))
+
+;; ── Canonical CBOR / DAG-CBOR Encoder & Decoder (RFC 8949 §4.2) ─────────────
+
+(defn- cbor-push-head [out :vector-i64 major :i64 arg :i64] :vector-i64
+  (let [m (i64-shift-left major 5)]
+    (if (< arg 24)
+      (vector-conj out (bit-or m arg))
+      (if (< arg 256)
+        (vector-conj (vector-conj out (bit-or m 24)) arg)
+        (if (< arg 65536)
+          (vector-conj (vector-conj (vector-conj out (bit-or m 25))
+                                    (bit-and (u64-shift-right arg 8) 255))
+                       (bit-and arg 255))
+          (if (< arg 4294967296)
+            (let [o1 (vector-conj out (bit-or m 26))
+                  o2 (vector-conj (vector-conj o1 (bit-and (u64-shift-right arg 24) 255))
+                                  (bit-and (u64-shift-right arg 16) 255))]
+              (vector-conj (vector-conj o2 (bit-and (u64-shift-right arg 8) 255))
+                           (bit-and arg 255)))
+            (let [o1 (vector-conj out (bit-or m 27))
+                  o2 (vector-conj (vector-conj o1 (bit-and (u64-shift-right arg 56) 255))
+                                  (bit-and (u64-shift-right arg 48) 255))
+                  o3 (vector-conj (vector-conj o2 (bit-and (u64-shift-right arg 40) 255))
+                                  (bit-and (u64-shift-right arg 32) 255))
+                  o4 (vector-conj (vector-conj o3 (bit-and (u64-shift-right arg 24) 255))
+                                  (bit-and (u64-shift-right arg 16) 255))]
+              (vector-conj (vector-conj o4 (bit-and (u64-shift-right arg 8) 255))
+                           (bit-and arg 255)))))))))
+
+;; Compare two UTF-8 strings by DAG-CBOR canonical key order:
+;; shorter UTF-8 byte length first, then unsigned byte lexicographical order.
+(defn- cbor-key-cmp [a :string b :string] :i64
+  (let [ba (vector-i64-from-bytes (string-to-utf8 a))
+        bb (vector-i64-from-bytes (string-to-utf8 b))
+        na (vector-count ba)
+        nb (vector-count bb)]
+    (if (< na nb)
+      -1
+      (if (> na nb)
+        1
+        (loop [i 0]
+          (if (>= i na)
+            0
+            (let [xa (vector-at ba i)
+                  xb (vector-at bb i)]
+              (if (< xa xb)
+                -1
+                (if (> xa xb)
+                  1
+                  (recur (+ i 1)))))))))))
+
+(defn- insert-sorted-key [sorted :document k :string] :document
+  (let [n (document-count sorted)
+        kd (document-string k)]
+    (loop [i 0 inserted false out (document-vector)]
+      (if (>= i n)
+        (if inserted out (document-vector-conj out kd))
+        (let [cur (nth-doc sorted i)
+              cs (str-of cur)]
+          (if (and (not inserted) (< (cbor-key-cmp k cs) 0))
+            (recur (+ i 1) true (document-vector-conj (document-vector-conj out kd) cur))
+            (recur (+ i 1) inserted (document-vector-conj out cur))))))))
+
+(defn- map-sorted-cbor-keys [m :document] [:result :document :keyword]
+  (let [n (document-count m)]
+    (if (> n 32)
+      (err-doc :codec/cbor-bound-exceeded)
+      (loop [i 0 acc (document-vector)]
+        (if (>= i n)
+          (ok-doc acc)
+          (let [k (entry-key (entry-at m i))]
+            (if (not (kind? k :string))
+              (err-doc :codec/cbor-non-string-map-key)
+              (recur (+ i 1) (insert-sorted-key acc (str-of k))))))))))
+
+(defn- cbor-bytes-wrapper? [m :document] :bool
+  (and (kind? m :map)
+       (= 1 (document-count m))
+       (document-contains m (kw :cbor/bytes))))
+
+(defn- encode-cbor-bytes-doc [v :document] [:result :vector-i64 :keyword]
+  (if (not (kind? v :vector))
+    (err-vec :codec/cbor-invalid-bytes)
+    (let [n (document-count v)]
+      (if (> n 32)
+        (err-vec :codec/cbor-bound-exceeded)
+        (loop [i 0 raw (vector-i64)]
+          (if (>= i n)
+            (ok-vec (vec-append (cbor-push-head (vector-i64) 2 n) raw))
+            (let [el (nth-doc v i)]
+              (if (not (kind? el :i64))
+                (err-vec :codec/cbor-invalid-bytes)
+                (let [b (i64-of el)]
+                  (if (or (< b 0) (> b 255))
+                    (err-vec :codec/invalid-byte)
+                    (recur (+ i 1) (vector-conj raw b))))))))))))
+
+(defn- cbor-encode-rec [doc :document depth :i64] [:result :vector-i64 :keyword]
+  (if (> depth 8)
+    (err-vec :codec/cbor-depth-exceeded)
+    (let [k (document-kind doc)]
+      (if (= k :null)
+        (ok-vec (vector-i64 246))
+        (if (= k :bool)
+          (ok-vec (vector-i64 (if (bool-of doc) 245 244)))
+          (if (= k :i64)
+            (let [v (i64-of doc)]
+              (if (>= v 0)
+                (ok-vec (cbor-push-head (vector-i64) 0 v))
+                (ok-vec (cbor-push-head (vector-i64) 1 (- -1 v)))))
+            (if (= k :string)
+              (let [raw (vector-i64-from-bytes (string-to-utf8 (str-of doc)))]
+                (ok-vec (vec-append (cbor-push-head (vector-i64) 3 (vector-count raw)) raw)))
+              (if (= k :vector)
+                (let [n (document-count doc)]
+                  (if (> n 32)
+                    (err-vec :codec/cbor-bound-exceeded)
+                    (loop [i 0 out (cbor-push-head (vector-i64) 4 n)]
+                      (if (>= i n)
+                        (ok-vec out)
+                        (result-match-of [:result :vector-i64 :keyword]
+                          (cbor-encode-rec (nth-doc doc i) (+ depth 1))
+                          eb (recur (+ i 1) (vec-append out eb))
+                          e (err-vec e))))))
+                (if (= k :map)
+                  (if (cbor-bytes-wrapper? doc)
+                    (encode-cbor-bytes-doc (at doc :cbor/bytes))
+                    (result-match-of [:result :document :keyword] (map-sorted-cbor-keys doc)
+                      ks (let [n (document-count ks)]
+                           (loop [i 0 out (cbor-push-head (vector-i64) 5 n)]
+                             (if (>= i n)
+                               (ok-vec out)
+                               (let [kd (nth-doc ks i)
+                                     kraw (vector-i64-from-bytes (string-to-utf8 (str-of kd)))
+                                     kenc (vec-append (cbor-push-head (vector-i64) 3 (vector-count kraw)) kraw)
+                                     val (option-value-of [:option :document] (document-get doc kd) (document-null))]
+                                 (result-match-of [:result :vector-i64 :keyword]
+                                   (cbor-encode-rec val (+ depth 1))
+                                   vb (recur (+ i 1) (vec-append (vec-append out kenc) vb))
+                                   e (err-vec e))))))
+                      ek (err-vec ek)))
+                  (err-vec :codec/cbor-unsupported-type))))))))))
+
+(defn cbor-encode [doc :document] [:result :vector-i64 :keyword]
+  (cbor-encode-rec doc 0))
+
+;; ── Canonical CBOR / DAG-CBOR Decoder ───────────────────────────────────────
+
+(defn- read-u-be [bytes :vector-i64 start :i64 width :i64] :i64
+  (loop [i 0 acc 0]
+    (if (>= i width)
+      acc
+      (recur (+ i 1) (bit-or (i64-shift-left acc 8) (vector-at bytes (+ start i)))))))
+
+(defn- cbor-read-head [bytes :vector-i64 pos :i64] [:result :document :keyword]
+  (let [n (vector-count bytes)]
+    (if (>= pos n)
+      (err-doc :codec/cbor-truncated)
+      (let [ib (vector-at bytes pos)
+            major (u64-shift-right ib 5)
+            ai (bit-and ib 31)]
+        (if (< ai 24)
+          (ok-doc (document-map (kw :major) (document-i64 major)
+                                (kw :arg) (document-i64 ai)
+                                (kw :next) (document-i64 (+ pos 1))))
+          (if (= ai 24)
+            (if (> (+ pos 2) n)
+              (err-doc :codec/cbor-truncated)
+              (let [v (vector-at bytes (+ pos 1))]
+                (if (< v 24)
+                  (err-doc :codec/cbor-non-canonical-int)
+                  (ok-doc (document-map (kw :major) (document-i64 major)
+                                        (kw :arg) (document-i64 v)
+                                        (kw :next) (document-i64 (+ pos 2)))))))
+            (if (= ai 25)
+              (if (> (+ pos 3) n)
+                (err-doc :codec/cbor-truncated)
+                (let [v (read-u-be bytes (+ pos 1) 2)]
+                  (if (< v 256)
+                    (err-doc :codec/cbor-non-canonical-int)
+                    (ok-doc (document-map (kw :major) (document-i64 major)
+                                          (kw :arg) (document-i64 v)
+                                          (kw :next) (document-i64 (+ pos 3)))))))
+              (if (= ai 26)
+                (if (> (+ pos 5) n)
+                  (err-doc :codec/cbor-truncated)
+                  (let [v (read-u-be bytes (+ pos 1) 4)]
+                    (if (< v 65536)
+                      (err-doc :codec/cbor-non-canonical-int)
+                      (ok-doc (document-map (kw :major) (document-i64 major)
+                                            (kw :arg) (document-i64 v)
+                                            (kw :next) (document-i64 (+ pos 5)))))))
+                (if (= ai 27)
+                  (if (> (+ pos 9) n)
+                    (err-doc :codec/cbor-truncated)
+                    (if (>= (vector-at bytes (+ pos 1)) 128)
+                      (err-doc :codec/cbor-int-overflow)
+                      (let [v (read-u-be bytes (+ pos 1) 8)]
+                        (if (< v 4294967296)
+                          (err-doc :codec/cbor-non-canonical-int)
+                          (ok-doc (document-map (kw :major) (document-i64 major)
+                                                (kw :arg) (document-i64 v)
+                                                (kw :next) (document-i64 (+ pos 9))))))))
+                  (if (= ai 31)
+                    (err-doc :codec/cbor-indefinite-forbidden)
+                    (err-doc :codec/cbor-invalid-additional-info)))))))))))
+
+(defn- decode-bytes-wrap [bytes :vector-i64 start :i64 len :i64] [:result :document :keyword]
+  (if (> len 32)
+    (err-doc :codec/cbor-bound-exceeded)
+    (if (> (+ start len) (vector-count bytes))
+      (err-doc :codec/cbor-truncated)
+      (loop [i 0 out (document-vector)]
+        (if (>= i len)
+          (ok-doc (document-map (kw :value) (document-map (kw :cbor/bytes) out)
+                                (kw :next) (document-i64 (+ start len))))
+          (recur (+ i 1) (document-vector-conj out (document-i64 (vector-at bytes (+ start i))))))))))
+
+(defn- decode-text-item [bytes :vector-i64 start :i64 len :i64] [:result :document :keyword]
+  (if (> (+ start len) (vector-count bytes))
+    (err-doc :codec/cbor-truncated)
+    (let [seg (vec-slice bytes start (+ start len))]
+      (if (not (utf8-valid-bytes? seg))
+        (err-doc :codec/cbor-invalid-utf8)
+        (ok-doc (document-map (kw :value) (document-string (string-from-utf8 (bytes-from-vector-i64 seg)))
+                              (kw :next) (document-i64 (+ start len))))))))
+
+(defn- decode-simple-item [arg :i64 nxt :i64] [:result :document :keyword]
+  (if (= arg 20)
+    (ok-doc (document-map (kw :value) (document-bool false) (kw :next) (document-i64 nxt)))
+    (if (= arg 21)
+      (ok-doc (document-map (kw :value) (document-bool true) (kw :next) (document-i64 nxt)))
+      (if (= arg 22)
+        (ok-doc (document-map (kw :value) (document-null) (kw :next) (document-i64 nxt)))
+        (err-doc :codec/cbor-unsupported-simple)))))
+
+(defn- cbor-decode-rec [bytes :vector-i64 pos :i64 depth :i64] [:result :document :keyword]
+  (if (> depth 8)
+    (err-doc :codec/cbor-depth-exceeded)
+    (result-match-of [:result :document :keyword] (cbor-read-head bytes pos)
+      hd (let [major (i64-of (at hd :major))
+               arg (i64-of (at hd :arg))
+               nxt (i64-of (at hd :next))]
+           (if (= major 0)
+             (ok-doc (document-map (kw :value) (document-i64 arg) (kw :next) (document-i64 nxt)))
+             (if (= major 1)
+               (ok-doc (document-map (kw :value) (document-i64 (- -1 arg)) (kw :next) (document-i64 nxt)))
+               (if (= major 2)
+                 (decode-bytes-wrap bytes nxt arg)
+                 (if (= major 3)
+                   (decode-text-item bytes nxt arg)
+                   (if (= major 4)
+                     (if (> arg 32)
+                       (err-doc :codec/cbor-bound-exceeded)
+                       (loop [i 0 cur nxt acc (document-vector)]
+                         (if (>= i arg)
+                           (ok-doc (document-map (kw :value) acc (kw :next) (document-i64 cur)))
+                           (result-match-of [:result :document :keyword]
+                             (cbor-decode-rec bytes cur (+ depth 1))
+                             item (recur (+ i 1) (i64-of (at item :next))
+                                         (document-vector-conj acc (at item :value)))
+                             ei (err-doc ei)))))
+                     (if (= major 5)
+                       (if (> arg 32)
+                         (err-doc :codec/cbor-bound-exceeded)
+                         (loop [i 0 cur nxt has-prev false prev-k "" acc (document-map)]
+                           (if (>= i arg)
+                             (ok-doc (document-map (kw :value) acc (kw :next) (document-i64 cur)))
+                             (result-match-of [:result :document :keyword]
+                               (cbor-decode-rec bytes cur (+ depth 1))
+                               kr (let [kdoc (at kr :value)
+                                        after-k (i64-of (at kr :next))]
+                                    (if (not (kind? kdoc :string))
+                                      (err-doc :codec/cbor-non-string-map-key)
+                                      (let [ks (str-of kdoc)
+                                            ord (if has-prev (cbor-key-cmp prev-k ks) -1)]
+                                        (if (= ord 0)
+                                          (err-doc :codec/cbor-duplicate-map-key)
+                                          (if (> ord 0)
+                                            (err-doc :codec/cbor-unsorted-map-keys)
+                                            (result-match-of [:result :document :keyword]
+                                              (cbor-decode-rec bytes after-k (+ depth 1))
+                                              vr (recur (+ i 1) (i64-of (at vr :next)) true ks
+                                                        (document-assoc acc kdoc (at vr :value)))
+                                              ev (err-doc ev)))))))
+                               ek (err-doc ek)))))
+                       (if (= major 7)
+                         (decode-simple-item arg nxt)
+                         (err-doc :codec/cbor-unsupported-major)))))))))
+      eh (err-doc eh))))
+
+(defn cbor-decode [bytes :vector-i64] [:result :document :keyword]
+  (if (not (bytes-valid-range? bytes))
+    (err-doc :codec/invalid-byte)
+    (if (= 0 (vector-count bytes))
+      (err-doc :codec/cbor-truncated)
+      (result-match-of [:result :document :keyword] (cbor-decode-rec bytes 0 0)
+        res (if (not (= (i64-of (at res :next)) (vector-count bytes)))
+              (err-doc :codec/cbor-trailing-bytes)
+              (ok-doc (at res :value)))
+        e (err-doc e)))))
