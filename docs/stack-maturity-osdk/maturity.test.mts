@@ -70,23 +70,27 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       }
     }
 
-    // Kotoba: honest Wave 4 Post-MQ Engineering Readiness (~65.23 GeoMean), Full Maturity (~44.64 GeoMean, L2 / TRL 5),
-    // kotoba#1415 (6521008b) resident incremental LSP & Amu-first CLI bridge merged on main; D6 & external SLO untouched
+    // Kotoba: honest Wave 5 Engineering Readiness (~80.12 GeoMean, #8/10), Full Maturity (~52.63 GeoMean, L3 / TRL 6),
+    // kotoba-lang#969 (405c23e4: 21/21 native suites, Ed25519/CARv2/SBOM, conformance runner) &
+    // kotoba#1419 (0c4f6475: resident LSP v2 at 0.214 ms + Native CLI v2) merged on main; D6 & external SLO untouched
     const kotobaRaw = LANGUAGE_DOMAIN.subjects[0]!;
     assert.ok(
-      langReport.targetScore.engineeringReadiness >= 63 && langReport.targetScore.engineeringReadiness <= 68,
-      `Kotoba Eng Readiness GeoMean should be ~64-67, got ${langReport.targetScore.engineeringReadiness}`,
+      langReport.targetScore.engineeringReadiness >= 78 && langReport.targetScore.engineeringReadiness <= 83,
+      `Kotoba Eng Readiness GeoMean should be ~79-82, got ${langReport.targetScore.engineeringReadiness}`,
     );
     assert.ok(
-      langReport.targetScore.fullWorldClassMaturity >= 42 && langReport.targetScore.fullWorldClassMaturity <= 47,
-      `Kotoba Full Maturity GeoMean should be ~43-46, got ${langReport.targetScore.fullWorldClassMaturity}`,
+      langReport.targetScore.fullWorldClassMaturity >= 50 && langReport.targetScore.fullWorldClassMaturity <= 56,
+      `Kotoba Full Maturity GeoMean should be ~51-55, got ${langReport.targetScore.fullWorldClassMaturity}`,
     );
     assert.equal(kotobaRaw.scores["externalUserValidation"], 12);
     assert.equal(kotobaRaw.scores["ecosystemProductionSlo"], 8);
-    assert.equal(kotobaRaw.scores["diagnosticsToolingLsp"], 64);
-    assert.ok(kotobaRaw.evidenceBasis.includes("kotoba-lang/kotoba#1415 (6521008b"));
-    assert.equal(langReport.targetScore.maturityLevel, "L2");
-    assert.equal(langReport.targetScore.trl, "TRL 5");
+    assert.equal(kotobaRaw.scores["stdlibCoreLibraries"], 70);
+    assert.equal(kotobaRaw.scores["diagnosticsToolingLsp"], 80);
+    assert.equal(kotobaRaw.scores["packageSecuritySupplyChain"], 78);
+    assert.ok(kotobaRaw.evidenceBasis.includes("kotoba-lang#969 (405c23e4"));
+    assert.ok(kotobaRaw.evidenceBasis.includes("kotoba-lang/kotoba#1419 (0c4f6475"));
+    assert.equal(langReport.targetScore.maturityLevel, "L3");
+    assert.equal(langReport.targetScore.trl, "TRL 6");
     assert.equal(langReport.targetScore.externalUsersVerified, false);
     assert.equal(langReport.dijkstraEngineering.reachedTarget, true);
     assert.ok(langReport.dijkstraEngineering.totalEffort > 0);
@@ -94,31 +98,36 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.deepEqual(langReport.dijkstraEngineering.stepIds, [
       "lang-s1-kotoba-987-surface-stdlib",
       "lang-s2-kotoba-988-resident-lsp-diag",
-      "lang-s3-kotoba-989-io-registry-envelopes",
     ]);
     assert.equal(langReport.dijkstraFullMaturity.reachedTarget, true);
     assert.equal(langReport.dijkstraFullMaturity.includesOwnerGates, true);
 
-    // Amu: honest Wave 4 Post-MQ Engineering Readiness (~65.42 GeoMean), Full Maturity (~37.85 GeoMean, L2 / TRL 4),
-    // kotoba#1418 (110/110 Amu provenance), kotoba#1417 (4-object KERNEL.ELF W^X boot) & amu#1929 merged;
+    // Amu: honest Wave 5 Engineering Readiness (~77.07 GeoMean, #8/10), Full Maturity (~43.15 GeoMean, L2 / TRL 5),
+    // amu#1930 (f582a11e: 6 Lean 4 pkgs 0 sorry + 14-kernel dual-ISA Embench exposing 8.703x x86_64 gap),
+    // amu#1931 (0620ec1d: live Cuttlefish Bionic linker64 execution, PT_TLS+DWARF+Multi-ISA, DefCID cache) & kotoba#1419 merged;
     // raw 0 hardwareValidationSignoff preserved in zeroDimensions & releaseEcosystemSlo untouched
     const amuRaw = COMPILER_DOMAIN.subjects[0]!;
     assert.ok(
-      compReport.targetScore.engineeringReadiness >= 63 && compReport.targetScore.engineeringReadiness <= 69,
-      `Amu Eng Readiness GeoMean should be ~64-67, got ${compReport.targetScore.engineeringReadiness}`,
+      compReport.targetScore.engineeringReadiness >= 75 && compReport.targetScore.engineeringReadiness <= 80,
+      `Amu Eng Readiness GeoMean should be ~76-79, got ${compReport.targetScore.engineeringReadiness}`,
     );
     assert.ok(
-      compReport.targetScore.fullWorldClassMaturity >= 36 && compReport.targetScore.fullWorldClassMaturity <= 41,
-      `Amu Full Maturity GeoMean should be ~37-40, got ${compReport.targetScore.fullWorldClassMaturity}`,
+      compReport.targetScore.fullWorldClassMaturity >= 41 && compReport.targetScore.fullWorldClassMaturity <= 46,
+      `Amu Full Maturity GeoMean should be ~42-45, got ${compReport.targetScore.fullWorldClassMaturity}`,
     );
     assert.equal(amuRaw.scores["selfhostBootstrapRepro"], 94);
-    assert.equal(amuRaw.scores["abiLinkingInterop"], 60);
+    assert.equal(amuRaw.scores["isaTargetCoverage"], 64);
+    assert.equal(amuRaw.scores["optimizationCodegenPerf"], 68);
+    assert.equal(amuRaw.scores["abiLinkingInterop"], 78);
+    assert.equal(amuRaw.scores["verificationSafetySoundness"], 90);
+    assert.equal(amuRaw.scores["diagnosticsIncrementalBuild"], 74);
     assert.equal(amuRaw.scores["hardwareValidationSignoff"], 0);
     assert.equal(amuRaw.scores["releaseEcosystemSlo"], 18);
-    assert.ok(amuRaw.evidenceBasis.includes("kotoba#1418 (38d703d2"));
-    assert.ok(amuRaw.evidenceBasis.includes("kotoba#1417 (2ccf113d"));
+    assert.ok(amuRaw.evidenceBasis.includes("amu#1930 (f582a11e"));
+    assert.ok(amuRaw.evidenceBasis.includes("amu#1931 (0620ec1d"));
+    assert.ok(amuRaw.evidenceBasis.includes("kotoba#1419 (0c4f6475"));
     assert.equal(compReport.targetScore.maturityLevel, "L2");
-    assert.equal(compReport.targetScore.trl, "TRL 4");
+    assert.equal(compReport.targetScore.trl, "TRL 5");
     assert.deepEqual(compReport.targetScore.zeroDimensions, ["hardwareValidationSignoff"]);
     assert.equal(compReport.dijkstraEngineering.reachedTarget, true);
     assert.ok(compReport.dijkstraEngineering.totalEffort > 0);
@@ -127,28 +136,32 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(compReport.dijkstraFullMaturity.reachedTarget, true);
     assert.equal(compReport.dijkstraFullMaturity.includesOwnerGates, true);
 
-    // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15), Wave 4 Post-MQ Eng Readiness ~44.20,
-    // Full Maturity ~25.51 (L1 / TRL 3), kotoba-lang#967 + kotoba#1411-#1414/#1417/#1418 merged,
-    // interactiveCuttlefishGuiVerifiedCount=0, O1 -> O2 P5 -> O3 -> O4 -> O5
+    // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15), Wave 5 Eng Readiness ~54.26,
+    // Full Maturity ~30.05 (L2 / TRL 4), aiueos#549 (Gate H 3/3 Cuttlefish GUI 31/0/5 + Gate I live OVMF Secure Boot),
+    // kotoba#1419 (M2 8-object KERNEL_M2_7735HS.ELF live KVM boot) & amu#1931 (live Bionic linker64) merged,
+    // O1 -> O2 P5 -> O3 -> O4 -> O5
     const aiueosRaw = OS_DOMAIN.subjects[0]!;
     assert.equal(aiueosRaw.strictHardwareVerified, false);
     assert.equal(aiueosRaw.scores["hardwareGateScore"], 0);
     assert.ok(aiueosRaw.scores["hardwareDrivers"]! <= 15);
     assert.equal(aiueosRaw.scores["externalProductionSlo"], 8);
-    assert.ok(aiueosRaw.evidenceBasis.includes("kotoba-lang#967 63909d71"));
-    assert.ok(aiueosRaw.evidenceBasis.includes("515 bp > 50%"));
-    assert.ok(aiueosRaw.evidenceBasis.includes("interactiveCuttlefishGuiVerifiedCount=0"));
+    assert.equal(aiueosRaw.scores["kernelMemoryIsolation"], 70);
+    assert.equal(aiueosRaw.scores["runtimeAppCompat"], 62);
+    assert.ok(aiueosRaw.evidenceBasis.includes("aiueos#549 (db147f59"));
+    assert.ok(aiueosRaw.evidenceBasis.includes("interactiveCuttlefishGuiVerifiedCount=3"));
+    assert.ok(aiueosRaw.evidenceBasis.includes("kotoba#1419 (0c4f6475"));
+    assert.ok(aiueosRaw.evidenceBasis.includes("amu#1931 (0620ec1d"));
     assert.deepEqual(osReport.targetScore.zeroDimensions, ["hardwareGateScore"]);
     assert.ok(
-      osReport.targetScore.engineeringReadiness >= 42 && osReport.targetScore.engineeringReadiness <= 47,
-      `AIUEOS Eng Readiness GeoMean should be ~43-46, got ${osReport.targetScore.engineeringReadiness}`,
+      osReport.targetScore.engineeringReadiness >= 52 && osReport.targetScore.engineeringReadiness <= 57,
+      `AIUEOS Eng Readiness GeoMean should be ~53-56, got ${osReport.targetScore.engineeringReadiness}`,
     );
     assert.ok(
-      osReport.targetScore.fullWorldClassMaturity >= 23 && osReport.targetScore.fullWorldClassMaturity <= 28,
-      `AIUEOS Full Maturity GeoMean should be ~24-27, got ${osReport.targetScore.fullWorldClassMaturity}`,
+      osReport.targetScore.fullWorldClassMaturity >= 28 && osReport.targetScore.fullWorldClassMaturity <= 33,
+      `AIUEOS Full Maturity GeoMean should be ~29-32, got ${osReport.targetScore.fullWorldClassMaturity}`,
     );
-    assert.equal(osReport.targetScore.maturityLevel, "L1");
-    assert.equal(osReport.targetScore.trl, "TRL 3");
+    assert.equal(osReport.targetScore.maturityLevel, "L2");
+    assert.equal(osReport.targetScore.trl, "TRL 4");
     assert.equal(osReport.dijkstraEngineering.includesOwnerGates, false);
     assert.ok(osReport.dijkstraEngineering.totalEffort > 0);
     assert.ok(osReport.dijkstraEngineering.endScore < 90, "Pre-P5 OS engineering route cannot reach 90 without O2 P5");
@@ -180,7 +193,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(consistency.surfaceStatusProfileVersion, 6);
     assert.equal(consistency.surfaceStatusAsOf, "2026-12-15");
     assert.equal(consistency.surfaceMatrixAsOfSynced, true);
-    assert.equal(consistency.nativeStdlibSuitesRegistered.length, 5);
+    assert.equal(consistency.nativeStdlibSuitesRegistered.length, 8);
     assert.deepEqual(consistency.nativeToolingSuitesRegistered, [
       "native/test/kotoba/lang/pkg_lock_verifier_test.kotoba",
       "native/test/kotoba/lang/diag_lint_rules_test.kotoba",
@@ -188,6 +201,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.deepEqual(consistency.toolingScriptsPresent, [
       "tools/kotoba-pkg-registry.mts",
       "tools/kotoba-fmt-lint.mts",
+      "tools/kotoba-conformance-runner.mts",
     ]);
     assert.equal(consistency.allToolingScriptsPresent, true);
     assert.equal(consistency.oacLayerWeightSumBp, 1000);

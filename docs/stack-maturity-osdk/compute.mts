@@ -733,6 +733,9 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     "native/test/kotoba/lang/stdlib_map_set_algo_test.kotoba",
     "native/test/kotoba/lang/stdlib_error_result_test.kotoba",
     "native/test/kotoba/lang/capability_fs_net_envelope_test.kotoba",
+    "native/test/kotoba/lang/stdlib_bytes_codec_test.kotoba",
+    "native/test/kotoba/lang/stdlib_time_chan_conc_test.kotoba",
+    "native/test/kotoba/lang/stdlib_path_json_crypto_test.kotoba",
   ] as const;
   const nativeSpec = JSON.parse(nativeJsonText) as { tests?: unknown };
   const registeredTests = Array.isArray(nativeSpec.tests) ? nativeSpec.tests : [];
@@ -759,6 +762,7 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
   const requiredToolingScripts = [
     "tools/kotoba-pkg-registry.mts",
     "tools/kotoba-fmt-lint.mts",
+    "tools/kotoba-conformance-runner.mts",
   ] as const;
   const toolingScriptsPresent: string[] = [];
   for (const scriptRel of requiredToolingScripts) {
@@ -766,7 +770,7 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     if (!existsSync(absScriptPath)) {
       throw new StackMaturityValidationError(
         "REPO_CONSISTENCY_MISMATCH",
-        `Required Wave 3 tooling script missing on disk: ${scriptRel}`,
+        `Required tooling script missing on disk: ${scriptRel}`,
       );
     }
     toolingScriptsPresent.push(scriptRel);
