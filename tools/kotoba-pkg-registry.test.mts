@@ -9,8 +9,12 @@ import {
   CODEC_DAG_CBOR,
   CODEC_RAW,
   KOTOBA_CARV2_SCHEMA,
+  KOTOBA_FEDERATED_TRUST_ROOT_SCHEMA,
+  KOTOBA_KEY_ROTATION_SCHEMA,
   KOTOBA_PKG_LOCK_SCHEMA,
   KOTOBA_PKG_RECEIPT_SCHEMA,
+  KOTOBA_RELEASE_ENVELOPE_RECEIPT_SCHEMA,
+  KOTOBA_RELEASE_ENVELOPE_SCHEMA,
   KOTOBA_SBOM_SCHEMA,
   KOTOBA_SIGNED_BUNDLE_SCHEMA,
   KSL2_FORMAT_HEADER,
@@ -18,25 +22,33 @@ import {
   cidv1FromSha256Hex,
   computeLockDigest,
   computeModuleDigest,
+  createCanonicalDualIsaArtifacts,
   createCanonicalFixture,
+  createFederatedTrustRoot,
   formatKsl2Lines,
   generateEphemeralEd25519KeyPair,
   generateSbomLedger,
   isValidCidV1,
   packCarV2Bundle,
+  packReleaseEnvelope,
   parseCidV1,
   resolveAndGenerateLockfile,
+  revokePublisherKey,
+  rotatePublisherKey,
   runCanonicalNegativeControls,
   runCli,
   runExtendedCli,
+  runFederatedEnvelopeNegativeControls,
   runSignedNegativeControls,
   satisfiesConstraint,
   sealPackageManifest,
   sha256Hex,
   signPackageBundle,
   unpackCarV2Bundle,
+  unpackReleaseEnvelopeCarV2,
   verifyLockedSupplyChain,
   verifySignedBundle,
+  verifySignedReleaseEnvelope,
   type Ksl2PackageLockfile,
   type RefusalCode,
   type SignedPackageBundle,
@@ -557,5 +569,173 @@ describe("Kotoba DefCID / KSL2 Package Registry — Ed25519 Signing, CARv2 Offli
     assert.equal(cliAudit.exitCode, 0);
     assert.equal(cliSbom.exitCode, 0);
     assert.deepEqual(cliAudit.output, cliSbom.output);
+  });
+});
+
+describe("Kotoba Federated Multi-Publisher Registry & Dual-ISA Signed Release Envelopes", () => {
+  it("verifies 2-of-3 quorum dual-ISA (x86_64-linux + darwin-arm64) envelopes and CARv2 round-trips", () => {
+    const fx = createCanonicalFixture();
+    const targets = createCanonicalDualIsaArtifacts(fx.lockfile);
+    assert.equal(targets.length, 2);
+
+    const kA = generateEphemeralEd25519KeyPair("ed25519:pub-alpha:k1");
+    const kB = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k1");
+    const kC = generateEphemeralEd25519KeyPair("ed25519:pub-gamma:k1");
+
+    const trustRoot = createFederatedTrustRoot({
+      rootEpoch: 1,
+      quorumThreshold: 2,
+      keys: [
+        { keyId: kA.keyId, publisherId: "pub-alpha", algorithm: "Ed25519", publicKeyPem: kA.publicKeyPem, epoch: 1, status: "active" },
+        { keyId: kB.keyId, publisherId: "pub-beta", algorithm: "Ed25519", publicKeyPem: kB.publicKeyPem, epoch: 1, status: "active" },
+        { keyId: kC.keyId, publisherId: "pub-gamma", algorithm: "Ed25519", publicKeyPem: kC.publicKeyPem, epoch: 1, status: "active" },
+      ],
+    });
+    assert.equal(trustRoot.schema, KOTOBA_FEDERATED_TRUST_ROOT_SCHEMA);
+    assert.equal(isValidCidV1(trustRoot.rootCid), true);
+
+    const packed1 = packReleaseEnvelope({
+      bundle: fx,
+      targets,
+      signers: [
+        { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+        { keyId: kB.keyId, publisherId: "pub-beta", privateKey: kB.privateKeyPem },
+      ],
+    });
+    const packed2 = packReleaseEnvelope({
+      bundle: fx,
+      targets,
+      signers: [
+        { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+        { keyId: kB.keyId, publisherId: "pub-beta", privateKey: kB.privateKeyPem },
+      ],
+    });
+    assert.equal(packed1.envelope.schema, KOTOBA_RELEASE_ENVELOPE_SCHEMA);
+    assert.equal(packed1.envelope.payloadDagCborCid, packed2.envelope.payloadDagCborCid);
+    assert.equal(packed1.carV2.carSha256, packed2.carV2.carSha256);
+    assert.equal(packed1.carV2.blockCount, 3); // envelope root + 2 ISA binaries
+
+    const unpacked = unpackReleaseEnvelopeCarV2(packed1.carV2.bytes);
+    assert.equal(unpacked.ok, true);
+    assert.equal(unpacked.carSha256, packed1.carV2.carSha256);
+
+    const receipt = verifySignedReleaseEnvelope(unpacked.envelope, trustRoot, {
+      artifactBytesByTarget: unpacked.artifactBytesByTarget,
+    });
+    assert.equal(receipt.schema, KOTOBA_RELEASE_ENVELOPE_RECEIPT_SCHEMA);
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.verifiedSigners, 2);
+    assert.deepEqual(receipt.verifiedPublishers, ["pub-alpha", "pub-beta"]);
+    assert.deepEqual(receipt.targetsVerified, ["darwin-arm64", "x86_64-linux"]);
+    assert.equal(isValidCidV1(receipt.receiptDagCborCid), true);
+  });
+
+  it("enforces cryptographic key rotation proofs, revokes old keys fail-closed, and passes 9 negative controls", () => {
+    const fx = createCanonicalFixture();
+    const targets = createCanonicalDualIsaArtifacts(fx.lockfile);
+    const kA = generateEphemeralEd25519KeyPair("ed25519:pub-alpha:k1");
+    const kB = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k1");
+    const kC = generateEphemeralEd25519KeyPair("ed25519:pub-gamma:k1");
+    const kB2 = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k2");
+
+    const rootV1 = createFederatedTrustRoot({
+      rootEpoch: 1,
+      quorumThreshold: 2,
+      keys: [
+        { keyId: kA.keyId, publisherId: "pub-alpha", algorithm: "Ed25519", publicKeyPem: kA.publicKeyPem, epoch: 1, status: "active" },
+        { keyId: kB.keyId, publisherId: "pub-beta", algorithm: "Ed25519", publicKeyPem: kB.publicKeyPem, epoch: 1, status: "active" },
+        { keyId: kC.keyId, publisherId: "pub-gamma", algorithm: "Ed25519", publicKeyPem: kC.publicKeyPem, epoch: 1, status: "active" },
+      ],
+    });
+
+    // Wrong signing key for rotation must fail closed
+    assertRefusal(
+      () =>
+        rotatePublisherKey(rootV1, {
+          oldKeyId: kB.keyId,
+          newKeyId: kB2.keyId,
+          newPublicKeyPem: kB2.publicKeyPem,
+          oldPrivateKey: kA.privateKeyPem,
+        }),
+      "KEY_ROTATION_INVALID",
+    );
+
+    const { trustRoot: rootV2, rotationReceipt } = rotatePublisherKey(rootV1, {
+      oldKeyId: kB.keyId,
+      newKeyId: kB2.keyId,
+      newPublicKeyPem: kB2.publicKeyPem,
+      revokeOldKey: true,
+      oldPrivateKey: kB.privateKeyPem,
+    });
+    assert.equal(rotationReceipt.schema, KOTOBA_KEY_ROTATION_SCHEMA);
+    assert.equal(rootV2.rootEpoch, 2);
+    assert.equal(isValidCidV1(rotationReceipt.receiptCid), true);
+
+    // Envelope signed by revoked old key fails closed under rootV2
+    const oldPacked = packReleaseEnvelope({
+      bundle: fx,
+      targets,
+      signers: [
+        { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+        { keyId: kB.keyId, publisherId: "pub-beta", privateKey: kB.privateKeyPem },
+      ],
+    });
+    assertRefusal(() => verifySignedReleaseEnvelope(oldPacked.envelope, rootV2), "REVOKED_SIGNER_KEY");
+
+    // Envelope signed by new rotated key verifies cleanly under rootV2
+    const newPacked = packReleaseEnvelope({
+      bundle: fx,
+      targets,
+      signers: [
+        { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+        { keyId: kB2.keyId, publisherId: "pub-beta", privateKey: kB2.privateKeyPem },
+      ],
+    });
+    const receiptV2 = verifySignedReleaseEnvelope(newPacked.envelope, rootV2);
+    assert.equal(receiptV2.ok, true);
+    assert.deepEqual(receiptV2.verifiedKeyIds, [kA.keyId, kB2.keyId]);
+
+    // Revoking active key drops quorum / marks key revoked
+    const rootV3 = revokePublisherKey(rootV2, kB2.keyId);
+    assertRefusal(() => verifySignedReleaseEnvelope(newPacked.envelope, rootV3), "REVOKED_SIGNER_KEY");
+
+    // All 9 federated negative controls
+    const negs = runFederatedEnvelopeNegativeControls();
+    assert.equal(negs.length, 9);
+    for (const c of negs) {
+      assert.equal(c.refused, true, `${c.id} must be refused`);
+      assert.equal(c.matched, true, `${c.id}: expected ${c.expectedCode}, got ${c.actualCode}`);
+    }
+
+    // CLI --pack-envelope & --verify-envelope CARv2 round-trip and tamper check
+    const tmp = mkdtempSync(join(tmpdir(), "kotoba-fed-env-cli-"));
+    try {
+      const carPath = join(tmp, "release-envelope.car");
+      const rootPath = join(tmp, "trust-root.json");
+      const packCli = runExtendedCli(
+        ["--pack-envelope", "--out", carPath, "--trust-root-out", rootPath],
+        REPO_ROOT,
+      );
+      assert.equal(packCli.exitCode, 0);
+
+      const verCli = runExtendedCli(
+        ["--verify-envelope", "--input", carPath, "--trust-root", rootPath],
+        REPO_ROOT,
+      );
+      assert.equal(verCli.exitCode, 0);
+
+      // Revoking key via CLI --revoked refuses cleanly
+      const verRevCli = runExtendedCli(
+        ["--verify-envelope", "--input", carPath, "--trust-root", rootPath, "--revoked", "ed25519:pub-beta:k1"],
+        REPO_ROOT,
+      );
+      assert.equal(verRevCli.exitCode, 1);
+
+      // Self-contained --verify-envelope
+      const selfEnv = runExtendedCli(["--verify-envelope"], REPO_ROOT);
+      assert.equal(selfEnv.exitCode, 0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

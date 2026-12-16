@@ -1,0 +1,427 @@
+;; Native Amu-selfhost Kotoba Standard Library: DNS, TLS >= 1.2 & Dual-ISA
+;; Signed Release Envelope Verification Contracts
+;; (KOTOBA-987 / KOTOBA-989 / KOTOBA-1045 / ADR-2608130100 / ADR-0093).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure policy & digest evaluation only: zero host I/O, egress off by default,
+;; zero unreviewed fallback.
+(ns kotoba.lang.stdlib-dns-tls-envelope
+  (:export [classify-ssrf-cidr tls-version-rank tls-version-admitted?
+            make-dns-tls-policy evaluate-dns-query evaluate-tls-envelope
+            evaluate-signed-release-envelope])
+  (:require [kotoba.lang.stdlib-capability-net-http :as cnet]
+            [kotoba.lang.pkg-lock-verifier :as plv]
+            [multiformats.cid :as cid]))
+
+;; ── Document & String Helpers ───────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- starts-with? [s :string prefix :string] :bool
+  (= 0 (string-index-of s prefix)))
+
+(defn- strip-brackets [host :string] :string
+  (let [n (string-byte-length host)]
+    (if (and (>= n 2)
+             (= 91 (string-code-point-at host 0))
+             (= 93 (string-code-point-at host (- n 1))))
+      (string-substring host 1 (- n 1))
+      host)))
+
+;; ── Extended SSRF CIDR Classification (RFC1918 + CGNAT + Multicast) ─────────
+
+(defn- parse-octet [s :string] :i64
+  (let [n (string-byte-length s)]
+    (if (or (< n 1) (> n 3))
+      -1
+      (if (and (> n 1) (= 48 (string-code-point-at s 0)))
+        -2
+        (loop [i 0 acc 0]
+          (if (>= i n)
+            (if (> acc 255) -1 acc)
+            (let [c (string-code-point-at s i)]
+              (if (or (< c 48) (> c 57))
+                -1
+                (recur (+ i 1) (+ (* acc 10) (- c 48)))))))))))
+
+(defn- parse-ipv4-octs [h :string] :vector-i64
+  (let [n (string-byte-length h)]
+    (loop [start 0 out (vector-i64) bad false]
+      (if bad
+        (vector-i64)
+        (if (>= start n)
+          (if (= 4 (vector-count out)) out (vector-i64))
+          (let [dot (string-index-of-from h "." start)
+                seg-end (if (< dot 0) n dot)
+                seg (string-substring h start seg-end)
+                oct (parse-octet seg)]
+            (if (or (< oct 0) (and (>= dot 0) (= (+ dot 1) n)))
+              (recur n out true)
+              (recur (+ seg-end 1) (vector-conj out oct) false))))))))
+
+(defn- extra-ipv4-ssrf [octs :vector-i64] :keyword
+  (let [a (vector-at octs 0)
+        b (vector-at octs 1)]
+    (if (and (= a 100) (and (>= b 64) (<= b 127)))
+      :ssrf/cgnat-100-64
+      (if (>= a 224)
+        :ssrf/multicast-reserved
+        :ssrf/public-ok))))
+
+(defn- extra-ipv6-ssrf [h :string] :keyword
+  (if (starts-with? h "::ffff:")
+    (let [suf (string-substring h 7 (string-byte-length h))
+          octs (parse-ipv4-octs suf)]
+      (if (= 4 (vector-count octs))
+        (extra-ipv4-ssrf octs)
+        :ssrf/public-ok))
+    (let [col (string-index-of h ":")
+          g0 (if (< col 0) h (string-substring h 0 col))]
+      (if (and (= 4 (string-byte-length g0)) (starts-with? g0 "ff"))
+        :ssrf/ipv6-multicast
+        :ssrf/public-ok))))
+
+(defn classify-ssrf-cidr [host :string] :keyword
+  (let [base (cnet/classify-host-ssrf host)]
+    (if (not (= base :ssrf/public-ok))
+      base
+      (let [h (cnet/ascii-lower (strip-brackets host))]
+        (if (>= (string-index-of h ":") 0)
+          (extra-ipv6-ssrf h)
+          (let [octs (parse-ipv4-octs h)]
+            (if (= 4 (vector-count octs))
+              (extra-ipv4-ssrf octs)
+              :ssrf/public-ok)))))))
+
+(defn- loopback-ssrf? [cls :keyword] :bool
+  (or (= cls :ssrf/loopback-v4)
+      (or (= cls :ssrf/loopback-v6) (= cls :ssrf/loopback-name))))
+
+(defn- address-admitted? [cls :keyword allow-loopback :bool] :bool
+  (if (= cls :ssrf/public-ok)
+    true
+    (and allow-loopback (loopback-ssrf? cls))))
+
+;; ── TLS Version & Policy Helpers ────────────────────────────────────────────
+
+(defn tls-version-rank [ver :string] :i64
+  (if (= ver "TLSv1.3")
+    13
+    (if (= ver "TLSv1.2")
+      12
+      (if (= ver "TLSv1.1")
+        11
+        (if (or (= ver "TLSv1.0") (= ver "TLSv1"))
+          10
+          (if (= ver "SSLv3") 3 -1))))))
+
+(defn tls-version-admitted? [min-ver :string max-ver :string negotiated :string] :bool
+  (let [rmin (tls-version-rank min-ver)
+        rmax (tls-version-rank max-ver)
+        rneg (tls-version-rank negotiated)]
+    (and (>= rmin 12)
+         (and (>= rmax rmin)
+              (and (<= rmax 13)
+                   (and (>= rneg rmin) (<= rneg rmax)))))))
+
+(defn make-dns-tls-policy
+  [egress-mode :keyword allow-loopback-test :bool allowed-hosts :document
+   allowed-ports :document min-tls :string max-bytes :i64] :document
+  (document-map
+    (kw :egress-mode) (kw egress-mode)
+    (kw :allow-loopback-test) (document-bool allow-loopback-test)
+    (kw :allowed-hosts) allowed-hosts
+    (kw :allowed-ports) allowed-ports
+    (kw :min-tls) (document-string min-tls)
+    (kw :max-bytes) (document-i64 max-bytes)))
+
+(defn- vec-has-host? [v :document host :string] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [lh (cnet/ascii-lower (strip-brackets host))
+          n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :string) (= lh (cnet/ascii-lower (strip-brackets (str-of el)))))
+              true
+              (recur (+ i 1)))))))))
+
+(defn- vec-has-str? [v :document target :string] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :string) (= target (str-of el)))
+              true
+              (recur (+ i 1)))))))))
+
+(defn- vec-has-wildcard? [v :document] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (>= (string-index-of (str-of (nth-doc v i)) "*") 0)
+            true
+            (recur (+ i 1))))))))
+
+(defn- vec-has-i64? [v :document target :i64] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :i64) (= target (i64-of el)))
+              true
+              (recur (+ i 1)))))))))
+
+;; ── DNS Query Admission Contract ────────────────────────────────────────────
+
+(defn- dns-verdict [verdict :keyword code :keyword host :string cls :keyword] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (kw code)
+    (kw :hostname) (document-string host)
+    (kw :ssrf-class) (kw cls)
+    (kw :secrets-exposed) (document-i64 0)))
+
+(defn- valid-dns-rtype? [rt :keyword] :bool
+  (or (= rt :a) (or (= rt :aaaa) (= rt :lookup))))
+
+(defn- check-dns-resolved-ips [ips :document host :string allow-lb :bool] :document
+  (if (not (kind? ips :vector))
+    (dns-verdict :allow :dns/admitted host (classify-ssrf-cidr host))
+    (let [n (document-count ips)]
+      (loop [i 0]
+        (if (>= i n)
+          (dns-verdict :allow :dns/admitted host (classify-ssrf-cidr host))
+          (let [el (nth-doc ips i)]
+            (if (not (kind? el :string))
+              (dns-verdict :deny :dns/ssrf-blocked host :ssrf/invalid-host)
+              (let [ip-cls (classify-ssrf-cidr (str-of el))]
+                (if (address-admitted? ip-cls allow-lb)
+                  (recur (+ i 1))
+                  (dns-verdict :deny :dns/ssrf-blocked host ip-cls))))))))))
+
+(defn- check-dns-allowlist [policy :document query :document host :string cls :keyword] :document
+  (let [allowed-hosts (at policy :allowed-hosts)
+        allow-lb (bool-of (at policy :allow-loopback-test))
+        ips (at query :resolved-ips)]
+    (if (or (vec-has-wildcard? allowed-hosts) (>= (string-index-of host "*") 0))
+      (dns-verdict :deny :dns/wildcard-forbidden host cls)
+      (if (not (address-admitted? cls allow-lb))
+        (dns-verdict :deny :dns/ssrf-blocked host cls)
+        (if (not (vec-has-host? allowed-hosts host))
+          (dns-verdict :deny :dns/host-not-allowlisted host cls)
+          (check-dns-resolved-ips ips host allow-lb))))))
+
+(defn evaluate-dns-query [policy :document query :document] :document
+  (if (or (not (kind? policy :map)) (not (kind? query :map)))
+    (dns-verdict :deny :dns/invalid-policy-or-query "" :ssrf/invalid-host)
+    (let [mode (kw-of (at policy :egress-mode))
+          rtype (kw-of (at query :record-type))
+          host (str-of (at query :hostname))
+          cls (classify-ssrf-cidr host)]
+      (if (not (= mode :allowlisted))
+        (dns-verdict :deny :dns/egress-denied host cls)
+        (if (not (valid-dns-rtype? rtype))
+          (dns-verdict :deny :dns/invalid-record-type host cls)
+          (if (= 0 (string-byte-length host))
+            (dns-verdict :deny :dns/invalid-host host cls)
+            (if (= cls :ssrf/forbidden-gftd-host)
+              (dns-verdict :deny :dns/forbidden-host host cls)
+              (check-dns-allowlist policy query host cls))))))))
+
+;; ── TLS >= 1.2 Socket Envelope Admission Contract ───────────────────────────
+
+(defn- tls-verdict [verdict :keyword code :keyword host :string cls :keyword] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (kw code)
+    (kw :host) (document-string host)
+    (kw :ssrf-class) (kw cls)
+    (kw :secrets-exposed) (document-i64 0)))
+
+(defn- check-tls-version-budget [policy :document req :document host :string cls :keyword] :document
+  (let [pol-min-raw (str-of (at policy :min-tls))
+        pol-min (if (= 0 (string-byte-length pol-min-raw)) "TLSv1.2" pol-min-raw)
+        req-min-raw (str-of (at req :min-version))
+        req-min (if (= 0 (string-byte-length req-min-raw)) pol-min req-min-raw)
+        req-max-raw (str-of (at req :max-version))
+        req-max (if (= 0 (string-byte-length req-max-raw)) "TLSv1.3" req-max-raw)
+        neg-raw (str-of (at req :negotiated-version))
+        neg (if (= 0 (string-byte-length neg-raw)) req-min neg-raw)
+        pbytes (i64-of (at req :payload-bytes))
+        mbytes (i64-of (at policy :max-bytes))
+        sec-exp (i64-of (at req :secrets-exposed))
+        has-sec (bool-of (at req :contains-secret))]
+    (if (not (and (tls-version-admitted? pol-min "TLSv1.3" req-min)
+                  (tls-version-admitted? req-min req-max neg)))
+      (tls-verdict :deny :tls/version-insecure host cls)
+      (if (or (< pbytes 0) (and (> mbytes 0) (> pbytes mbytes)))
+        (tls-verdict :deny :tls/payload-budget-exceeded host cls)
+        (if (or (not (= 0 sec-exp)) has-sec)
+          (tls-verdict :deny :tls/secret-exposure-refused host cls)
+          (tls-verdict :allow :tls/admitted host cls))))))
+
+(defn- resolved-ip-ssrf-ok? [req :document allow-lb :bool] :bool
+  (let [rip (at req :resolved-ip)]
+    (if (not (kind? rip :string))
+      true
+      (let [rs (str-of rip)]
+        (if (= 0 (string-byte-length rs))
+          true
+          (address-admitted? (classify-ssrf-cidr rs) allow-lb))))))
+
+(defn- check-tls-allowlist-and-peer
+  [policy :document req :document host :string port :i64 cls :keyword] :document
+  (let [allowed-hosts (at policy :allowed-hosts)
+        allowed-ports (at policy :allowed-ports)
+        allow-lb (bool-of (at policy :allow-loopback-test))
+        verify-peer (bool-of (at req :verify-peer))]
+    (if (or (vec-has-wildcard? allowed-hosts) (>= (string-index-of host "*") 0))
+      (tls-verdict :deny :tls/wildcard-forbidden host cls)
+      (if (or (not (address-admitted? cls allow-lb)) (not (resolved-ip-ssrf-ok? req allow-lb)))
+        (tls-verdict :deny :tls/ssrf-blocked host cls)
+        (if (not (vec-has-host? allowed-hosts host))
+          (tls-verdict :deny :tls/host-not-allowlisted host cls)
+          (if (not (vec-has-i64? allowed-ports port))
+            (tls-verdict :deny :tls/port-not-allowlisted host cls)
+            (if (not verify-peer)
+              (tls-verdict :deny :tls/peer-verify-disabled host cls)
+              (check-tls-version-budget policy req host cls))))))))
+
+(defn evaluate-tls-envelope [policy :document req :document] :document
+  (if (or (not (kind? policy :map)) (not (kind? req :map)))
+    (tls-verdict :deny :tls/invalid-policy-or-request "" :ssrf/invalid-host)
+    (let [mode (kw-of (at policy :egress-mode))
+          host (str-of (at req :host))
+          port (i64-of (at req :port))
+          cls (classify-ssrf-cidr host)]
+      (if (not (= mode :allowlisted))
+        (tls-verdict :deny :tls/egress-denied host cls)
+        (if (= port 8788)
+          (tls-verdict :deny :tls/forbidden-port-8788 host cls)
+          (if (or (< port 1) (> port 65535))
+            (tls-verdict :deny :tls/invalid-port host cls)
+            (if (= 0 (string-byte-length host))
+              (tls-verdict :deny :tls/invalid-host host cls)
+              (if (= cls :ssrf/forbidden-gftd-host)
+                (tls-verdict :deny :tls/forbidden-gftd-host host cls)
+                (check-tls-allowlist-and-peer policy req host port cls)))))))))
+
+;; ── Dual-ISA Signed Release Envelope Verification Contract ──────────────────
+
+(defn- env-verdict [verdict :keyword code :keyword valid-signers :i64] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (kw code)
+    (kw :valid-signers) (document-i64 valid-signers)))
+
+(defn- check-targets-valid [targets :document require-dual :bool] :keyword
+  (if (not (kind? targets :vector))
+    :env/missing-dual-isa-target
+    (let [n (document-count targets)]
+      (loop [i 0 has-dar false has-lin false]
+        (if (>= i n)
+          (if (and require-dual (not (and has-dar has-lin)))
+            :env/missing-dual-isa-target
+            :ok)
+          (let [t (nth-doc targets i)
+                isa (str-of (at t :isa))
+                tsha (str-of (at t :sha256))
+                tcid (str-of (at t :cid))]
+            (if (or (not (kind? t :map))
+                    (or (not (plv/valid-sha256-hex? tsha)) (not (cid/cid-valid? tcid))))
+              :env/invalid-target-digest
+              (recur (+ i 1)
+                     (or has-dar (= isa "darwin-arm64"))
+                     (or has-lin (= isa "x86_64-linux"))))))))))
+
+(defn- check-signatures-quorum [trust-root :document sigs :document quorum :i64] :document
+  (if (not (kind? sigs :vector))
+    (env-verdict :deny :env/insufficient-quorum 0)
+    (let [trusted (at trust-root :trusted-keys)
+          revoked (at trust-root :revoked-keys)
+          n (document-count sigs)]
+      (loop [i 0 seen-keys (document-vector) seen-pubs (document-vector)]
+        (if (>= i n)
+          (let [vcnt (document-count seen-pubs)]
+            (if (< vcnt quorum)
+              (env-verdict :deny :env/insufficient-quorum vcnt)
+              (env-verdict :allow :env/admitted vcnt)))
+          (let [s (nth-doc sigs i)
+                alg (str-of (at s :alg))
+                kid (str-of (at s :key-id))
+                pub-raw (str-of (at s :publisher))
+                pub (if (> (string-byte-length pub-raw) 0) pub-raw kid)
+                sval (bool-of (at s :sig-valid))]
+            (if (not (= alg "Ed25519"))
+              (env-verdict :deny :env/unsupported-alg (document-count seen-pubs))
+              (if (= 0 (string-byte-length kid))
+                (env-verdict :deny :env/untrusted-signer-key (document-count seen-pubs))
+                (if (vec-has-str? seen-keys kid)
+                  (env-verdict :deny :env/duplicate-signer-key (document-count seen-pubs))
+                  (if (vec-has-str? revoked kid)
+                    (env-verdict :deny :env/revoked-signer-key (document-count seen-pubs))
+                    (if (not (vec-has-str? trusted kid))
+                      (env-verdict :deny :env/untrusted-signer-key (document-count seen-pubs))
+                      (if (not sval)
+                        (env-verdict :deny :env/invalid-signature (document-count seen-pubs))
+                        (let [next-keys (document-vector-conj seen-keys (document-string kid))
+                              next-pubs (if (vec-has-str? seen-pubs pub)
+                                          seen-pubs
+                                          (document-vector-conj seen-pubs (document-string pub)))]
+                          (recur (+ i 1) next-keys next-pubs))))))))))))))
+
+(defn evaluate-signed-release-envelope [trust-root :document envelope :document] :document
+  (if (or (not (kind? trust-root :map)) (not (kind? envelope :map)))
+    (env-verdict :deny :env/invalid-envelope 0)
+    (let [schema (str-of (at envelope :schema))
+          quorum (i64-of (at trust-root :quorum-k))
+          psha (str-of (at envelope :payload-sha256))
+          pcid (str-of (at envelope :payload-cid))
+          req-dual-node (at envelope :require-dual-isa)
+          req-dual (if (kind? req-dual-node :bool) (bool-of req-dual-node) true)]
+      (if (not (= schema "kotoba.release-envelope.v1"))
+        (env-verdict :deny :env/invalid-schema 0)
+        (if (< quorum 1)
+          (env-verdict :deny :env/invalid-quorum 0)
+          (if (or (not (plv/valid-sha256-hex? psha)) (not (= pcid (plv/compute-def-cid psha))))
+            (env-verdict :deny :env/payload-cid-mismatch 0)
+            (let [tchk (check-targets-valid (at envelope :targets) req-dual)]
+              (if (not (= tchk :ok))
+                (env-verdict :deny tchk 0)
+                (check-signatures-quorum trust-root (at envelope :signatures) quorum)))))))))
