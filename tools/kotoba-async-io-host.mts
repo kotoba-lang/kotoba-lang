@@ -17,6 +17,16 @@
 //   node tools/kotoba-async-io-host.mts --self-test --json
 //   node --test tools/kotoba-async-io-host.test.mts
 
+import {
+  generateKeyPairSync,
+  randomBytes,
+  sign as cryptoSign,
+} from "node:crypto";
+import {
+  lookup as dnsLookup,
+  resolve4 as dnsResolve4,
+  resolve6 as dnsResolve6,
+} from "node:dns/promises";
 import { existsSync } from "node:fs";
 import {
   lstat,
@@ -34,6 +44,7 @@ import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import tls, { type SecureVersion } from "node:tls";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -61,7 +72,11 @@ export type AsyncIoRefusalCode =
   | "E_CAP_TIMEOUT"
   | "E_CAP_ABORTED"
   | "E_CAP_HEADER_INJECTION"
-  | "E_CAP_BYTE_BUDGET_EXCEEDED";
+  | "E_CAP_BYTE_BUDGET_EXCEEDED"
+  | "E_CAP_TLS_VERSION_INSECURE"
+  | "E_CAP_TLS_HANDSHAKE_FAILED"
+  | "E_CAP_DNS_RESOLUTION_BLOCKED"
+  | "E_CAP_SECRET_EXPOSURE";
 
 export class AsyncIoCapabilityError extends Error {
   readonly code: AsyncIoRefusalCode;
@@ -76,7 +91,8 @@ export class AsyncIoCapabilityError extends Error {
 }
 
 export type FsOp = "fs.read" | "fs.write" | "fs.stat";
-export type NetOp = "net.http" | "net.https";
+export type NetOp = "net.http" | "net.https" | "net.dns" | "net.tls";
+export type AllowedTlsVersion = "TLSv1.2" | "TLSv1.3";
 
 export interface FsCapabilityPolicy {
   readonly fsRoot: string;
@@ -87,8 +103,12 @@ export interface FsCapabilityPolicy {
 export interface NetCapabilityPolicy {
   readonly egress?: "off" | "allowlisted";
   readonly allowLoopbackHttp?: boolean;
+  readonly allowLoopbackTest?: boolean;
   readonly allowedHosts?: readonly string[];
   readonly allowedLoopbackPorts?: readonly number[];
+  readonly allowedPorts?: readonly number[];
+  readonly minTlsVersion?: AllowedTlsVersion;
+  readonly maxTlsVersion?: AllowedTlsVersion;
   readonly allowedOps?: readonly NetOp[];
   readonly maxBytes?: number;
 }
@@ -139,7 +159,7 @@ export interface NurseryReceipt extends NurseryReceiptBody {
 
 export interface SelfTestCheckRow {
   readonly id: string;
-  readonly kind: "fs" | "net" | "nursery";
+  readonly kind: "fs" | "net" | "dns" | "tls" | "nursery";
   readonly polarity: "positive" | "negative";
   readonly ok: boolean;
   readonly code: string;
@@ -275,6 +295,33 @@ const SENSITIVE_HEADER_NAMES = new Set([
   "proxy-authorization",
 ]);
 
+const UNREDACTED_SECRET_PATTERNS: readonly RegExp[] = [
+  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/,
+  /\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\bBearer\s+(?!\[REDACTED:ADR-0093\])(?:eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?=[A-Za-z0-9._-]{16,}\b)(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9._-]{16,})\b/,
+  /(?:^|[\r\n])\s*(?:authorization|x-api-key|proxy-authorization|cookie|set-cookie)\s*:\s*(?!\[REDACTED:ADR-0093\])(\S+)/im,
+];
+
+export function hasUnredactedSecret(text: string): boolean {
+  if (!text) return false;
+  for (const pat of UNREDACTED_SECRET_PATTERNS) {
+    if (pat.test(text)) return true;
+  }
+  return false;
+}
+
+export function assertNoUnredactedSecrets(text: string, context: string = "payload"): void {
+  if (hasUnredactedSecret(text)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_SECRET_EXPOSURE",
+      `Unredacted ADR-0093 secret material detected in ${context}`,
+    );
+  }
+}
+
 function hasControlOrCrlf(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -347,19 +394,33 @@ function parseIpv4Octets(host: string): readonly [number, number, number, number
 
 function classifyIpv4Octets(
   octs: readonly [number, number, number, number],
-): "loopback" | "metadata" | "rfc1918" | "unspecified" | "public" {
+): "loopback" | "metadata" | "rfc1918" | "cgnat" | "unspecified" | "multicast-reserved" | "public" {
   const [a, b] = octs;
   if (a === 127) return "loopback";
   if (a === 169 && b === 254) return "metadata";
   if (a === 10) return "rfc1918";
   if (a === 172 && b >= 16 && b <= 31) return "rfc1918";
   if (a === 192 && b === 168) return "rfc1918";
+  if (a === 100 && b >= 64 && b <= 127) return "cgnat";
   if (a === 0) return "unspecified";
+  if (a >= 224) return "multicast-reserved";
   return "public";
 }
 
+export type SsrfAddressClass =
+  | "loopback"
+  | "metadata"
+  | "rfc1918"
+  | "cgnat"
+  | "unspecified"
+  | "multicast-reserved"
+  | "ipv6-ula"
+  | "ipv6-link-local"
+  | "ipv6-multicast"
+  | "public";
+
 function classifyHostAddress(host: string): {
-  readonly kind: "loopback" | "metadata" | "rfc1918" | "unspecified" | "ipv6-ula" | "ipv6-link-local" | "public";
+  readonly kind: SsrfAddressClass;
   readonly detail: string;
 } {
   const clean = stripIpv6Brackets(host).toLowerCase();
@@ -418,6 +479,9 @@ function classifyHostAddress(host: string): {
     ) {
       return { kind: "ipv6-link-local", detail: `IPv6 link-local fe80::/10 (${clean})` };
     }
+    if (firstGroup.length === 4 && firstGroup.startsWith("ff")) {
+      return { kind: "ipv6-multicast", detail: `IPv6 multicast ff00::/8 (${clean})` };
+    }
     return { kind: "public", detail: clean };
   }
 
@@ -428,6 +492,26 @@ function classifyHostAddress(host: string): {
   }
 
   return { kind: "public", detail: clean };
+}
+
+export function classifyAddressSsrf(host: string): {
+  readonly kind: SsrfAddressClass;
+  readonly detail: string;
+} {
+  return classifyHostAddress(host);
+}
+
+function isNonPublicNonLoopbackSsrf(kind: SsrfAddressClass): boolean {
+  return (
+    kind === "metadata" ||
+    kind === "rfc1918" ||
+    kind === "cgnat" ||
+    kind === "unspecified" ||
+    kind === "multicast-reserved" ||
+    kind === "ipv6-ula" ||
+    kind === "ipv6-link-local" ||
+    kind === "ipv6-multicast"
+  );
 }
 
 export function validateNetworkTarget(
@@ -500,13 +584,7 @@ export function validateNetworkTarget(
   const cls = classifyHostAddress(normalizedHost);
   const isLoopback = cls.kind === "loopback";
 
-  if (
-    cls.kind === "metadata" ||
-    cls.kind === "rfc1918" ||
-    cls.kind === "unspecified" ||
-    cls.kind === "ipv6-ula" ||
-    cls.kind === "ipv6-link-local"
-  ) {
+  if (isNonPublicNonLoopbackSsrf(cls.kind)) {
     throw new AsyncIoCapabilityError(
       "E_CAP_SSRF_BLOCKED",
       `SSRF guard blocked non-public target (${cls.detail})`,
@@ -916,6 +994,732 @@ export async function capHttpRequest(
   });
 }
 
+// ── Pure-TS Ephemeral Loopback X.509 v3 Certificate Generator (Tests Only) ──
+
+function derLength(n: number): Buffer {
+  if (n < 128) return Buffer.from([n]);
+  const bytes: number[] = [];
+  let x = n;
+  while (x > 0) {
+    bytes.unshift(x & 0xff);
+    x >>>= 8;
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derTag(tag: number, body: Buffer): Buffer {
+  return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]);
+}
+
+function derSeq(...items: readonly Buffer[]): Buffer {
+  return derTag(0x30, Buffer.concat(items));
+}
+
+function derSet(...items: readonly Buffer[]): Buffer {
+  return derTag(0x31, Buffer.concat(items));
+}
+
+function derInt(buf: Buffer | number): Buffer {
+  let b = typeof buf === "number" ? Buffer.from([buf]) : buf;
+  while (b.length > 1 && b[0] === 0 && (b[1]! & 0x80) === 0) {
+    b = b.subarray(1);
+  }
+  if (b[0]! & 0x80) {
+    b = Buffer.concat([Buffer.from([0x00]), b]);
+  }
+  return derTag(0x02, b);
+}
+
+function derBitString(buf: Buffer): Buffer {
+  return derTag(0x03, Buffer.concat([Buffer.from([0x00]), buf]));
+}
+
+function derOctetString(buf: Buffer): Buffer {
+  return derTag(0x04, buf);
+}
+
+function derOid(nums: readonly number[]): Buffer {
+  const out = [nums[0]! * 40 + nums[1]!];
+  for (let i = 2; i < nums.length; i++) {
+    let v = nums[i]!;
+    const enc = [v & 0x7f];
+    v >>>= 7;
+    while (v > 0) {
+      enc.unshift((v & 0x7f) | 0x80);
+      v >>>= 7;
+    }
+    out.push(...enc);
+  }
+  return derTag(0x06, Buffer.from(out));
+}
+
+function derGenTime(date: Date): Buffer {
+  const s = date.toISOString().replace(/[-:T]/g, "").slice(0, 14) + "Z";
+  return derTag(0x18, Buffer.from(s, "ascii"));
+}
+
+/**
+ * Generates an ephemeral in-memory ECDSA P-256 self-signed X.509 v3 certificate
+ * for `localhost` / `127.0.0.1` / `::1` loopback TLS testing without touching
+ * disk or calling any external CLI.
+ */
+export function generateEphemeralLoopbackTlsCert(): {
+  readonly certPem: string;
+  readonly keyPem: string;
+} {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const spkiDer = publicKey.export({ type: "spki", format: "der" });
+  const keyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const algId = derSeq(derOid([1, 2, 840, 10045, 4, 3, 2])); // ecdsa-with-SHA256
+  const cn = derSeq(derSet(derSeq(derOid([2, 5, 4, 3]), derTag(0x0c, Buffer.from("localhost", "utf8")))));
+  const now = Date.now();
+  const validity = derSeq(
+    derGenTime(new Date(now - 3600_000)),
+    derGenTime(new Date(now + 24 * 3600_000)),
+  );
+  const bcExt = derSeq(
+    derOid([2, 5, 29, 19]),
+    Buffer.from([0x01, 0x01, 0xff]),
+    derOctetString(derSeq(Buffer.from([0x01, 0x01, 0xff]))),
+  );
+  const sanExt = derSeq(
+    derOid([2, 5, 29, 17]),
+    derOctetString(
+      derSeq(
+        derTag(0x82, Buffer.from("localhost", "ascii")),
+        derTag(0x87, Buffer.from([127, 0, 0, 1])),
+        derTag(0x87, Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])),
+      ),
+    ),
+  );
+  const exts = derTag(0xa3, derSeq(bcExt, sanExt));
+  const serialBytes = randomBytes(8);
+  serialBytes[0] = serialBytes[0]! & 0x7f;
+  if (serialBytes[0] === 0) serialBytes[0] = 1;
+  const tbs = derSeq(derTag(0xa0, derInt(2)), derInt(serialBytes), algId, cn, validity, cn, spkiDer, exts);
+  const sig = cryptoSign("sha256", tbs, privateKey);
+  const certDer = derSeq(tbs, algId, derBitString(sig));
+  const b64Lines = certDer.toString("base64").match(/.{1,64}/g) ?? [];
+  const certPem = `-----BEGIN CERTIFICATE-----\n${b64Lines.join("\n")}\n-----END CERTIFICATE-----\n`;
+  return { certPem, keyPem };
+}
+
+// ── Capability-Gated DNS Resolution (node:dns/promises) ─────────────────────
+
+export type CapDnsMode = "lookup" | "resolve4" | "resolve6";
+
+export interface CapDnsOptions {
+  readonly hostname: string;
+  readonly mode?: CapDnsMode;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+  readonly resolverOverride?: (hostname: string, mode: CapDnsMode) => Promise<readonly string[]>;
+}
+
+export interface CapDnsResult {
+  readonly hostname: string;
+  readonly mode: CapDnsMode;
+  readonly addresses: readonly string[];
+  readonly isLoopbackTest: boolean;
+  readonly secretsExposed: number;
+}
+
+function validateAllowedHostsPatterns(allowedHosts: readonly string[]): readonly string[] {
+  for (const h of allowedHosts) {
+    if (h.includes("*")) {
+      throw new AsyncIoCapabilityError(
+        "E_CAP_FORBIDDEN_HOST",
+        `Wildcard host pattern "${h}" is forbidden in capability policy`,
+      );
+    }
+  }
+  return allowedHosts.map((h) => stripIpv6Brackets(h).toLowerCase());
+}
+
+export function validateDnsTarget(
+  hostname: string,
+  policy: NetCapabilityPolicy = { egress: "off" },
+): {
+  readonly normalizedHost: string;
+  readonly isLoopbackTest: boolean;
+} {
+  if ((policy.egress ?? "off") !== "allowlisted") {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_EGRESS_DENIED",
+      `Network egress is "${policy.egress ?? "off"}" by default; refused before DNS query`,
+    );
+  }
+  const allowedOps = policy.allowedOps ?? [];
+  if (!allowedOps.includes("net.dns")) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_OPERATION_DENIED",
+      `Missing net.dns capability grant for DNS resolution`,
+    );
+  }
+  const normalizedAllowed = validateAllowedHostsPatterns(policy.allowedHosts ?? []);
+  const rawTrimmed = hostname.trim();
+  if (
+    !rawTrimmed ||
+    hasControlOrCrlf(rawTrimmed) ||
+    /\s|[/?#@]/.test(rawTrimmed)
+  ) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_SSRF_BLOCKED",
+      `Invalid DNS hostname rejected: "${hostname}"`,
+    );
+  }
+  if (rawTrimmed.includes("*")) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_FORBIDDEN_HOST",
+      `Wildcard DNS hostname "${hostname}" is forbidden`,
+    );
+  }
+
+  const normalizedHost = stripIpv6Brackets(rawTrimmed).toLowerCase();
+  if (isForbiddenGftdHost(normalizedHost)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_FORBIDDEN_HOST",
+      `Host "${normalizedHost}" matches forbidden *.gftd.* scope`,
+    );
+  }
+
+  const cls = classifyHostAddress(normalizedHost);
+  if (isNonPublicNonLoopbackSsrf(cls.kind)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_SSRF_BLOCKED",
+      `SSRF guard blocked non-public DNS target (${cls.detail})`,
+    );
+  }
+
+  const isLoopbackTest = cls.kind === "loopback";
+  const loopbackAllowed = policy.allowLoopbackTest === true || policy.allowLoopbackHttp === true;
+  if (isLoopbackTest && !loopbackAllowed) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_SSRF_BLOCKED",
+      `Loopback DNS target "${normalizedHost}" blocked without explicit allowLoopbackTest opt-in`,
+    );
+  }
+
+  if (!normalizedAllowed.includes(normalizedHost)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_EGRESS_DENIED",
+      `DNS target "${normalizedHost}" is not in allowedHosts`,
+    );
+  }
+
+  return { normalizedHost, isLoopbackTest };
+}
+
+async function runWithAbortTimeout<T>(
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  label: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  throwIfAborted(signal);
+  return await new Promise<T>((resolvePromise, rejectPromise) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      rejectPromise(
+        new AsyncIoCapabilityError("E_CAP_TIMEOUT", `${label} timed out after ${timeoutMs} ms`),
+      );
+    }, timeoutMs);
+
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        throwIfAborted(signal);
+      } catch (err) {
+        rejectPromise(err);
+        return;
+      }
+      rejectPromise(new AsyncIoCapabilityError("E_CAP_ABORTED", `${label} aborted`));
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    void fn().then(
+      (res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolvePromise(res);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        rejectPromise(err);
+      },
+    );
+  });
+}
+
+export async function capDnsQuery(
+  policy: NetCapabilityPolicy,
+  opts: CapDnsOptions,
+): Promise<CapDnsResult> {
+  throwIfAborted(opts.signal);
+  const mode: CapDnsMode = opts.mode ?? "lookup";
+  const timeoutMs = opts.timeoutMs ?? 5000;
+  const target = validateDnsTarget(opts.hostname, policy);
+  const loopbackAllowed = policy.allowLoopbackTest === true || policy.allowLoopbackHttp === true;
+
+  let rawAddresses: readonly string[];
+  try {
+    rawAddresses = await runWithAbortTimeout(timeoutMs, opts.signal, "DNS query", async () => {
+      if (opts.resolverOverride) {
+        return await opts.resolverOverride(target.normalizedHost, mode);
+      }
+      if (mode === "lookup") {
+        const res = await dnsLookup(target.normalizedHost, { all: true, verbatim: true });
+        return res.map((entry) => entry.address);
+      }
+      if (mode === "resolve4") {
+        return await dnsResolve4(target.normalizedHost);
+      }
+      return await dnsResolve6(target.normalizedHost);
+    });
+  } catch (err) {
+    if (err instanceof AsyncIoCapabilityError) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new AsyncIoCapabilityError(
+      "E_CAP_DNS_RESOLUTION_BLOCKED",
+      `DNS ${mode} failed for "${target.normalizedHost}": ${msg}`,
+    );
+  }
+
+  const deduped: string[] = [];
+  for (const addr of rawAddresses) {
+    const clean = stripIpv6Brackets(addr.trim()).toLowerCase();
+    if (!clean) continue;
+    const addrCls = classifyHostAddress(clean);
+    if (isNonPublicNonLoopbackSsrf(addrCls.kind)) {
+      throw new AsyncIoCapabilityError(
+        "E_CAP_SSRF_BLOCKED",
+        `DNS rebinding/SSRF blocked: "${target.normalizedHost}" resolved to ${clean} (${addrCls.detail})`,
+      );
+    }
+    if (addrCls.kind === "loopback" && !loopbackAllowed) {
+      throw new AsyncIoCapabilityError(
+        "E_CAP_SSRF_BLOCKED",
+        `DNS resolved "${target.normalizedHost}" to loopback address "${clean}" without allowLoopbackTest`,
+      );
+    }
+    if (!deduped.includes(clean)) {
+      deduped.push(clean);
+    }
+  }
+
+  if (deduped.length === 0) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_DNS_RESOLUTION_BLOCKED",
+      `DNS ${mode} for "${target.normalizedHost}" returned zero admissible addresses`,
+    );
+  }
+
+  return {
+    hostname: target.normalizedHost,
+    mode,
+    addresses: deduped,
+    isLoopbackTest: target.isLoopbackTest,
+    secretsExposed: 0,
+  };
+}
+
+export async function capDnsLookup(
+  policy: NetCapabilityPolicy,
+  opts: Omit<CapDnsOptions, "mode">,
+): Promise<CapDnsResult> {
+  return await capDnsQuery(policy, { ...opts, mode: "lookup" });
+}
+
+export async function capDnsResolve4(
+  policy: NetCapabilityPolicy,
+  opts: Omit<CapDnsOptions, "mode">,
+): Promise<CapDnsResult> {
+  return await capDnsQuery(policy, { ...opts, mode: "resolve4" });
+}
+
+export async function capDnsResolve6(
+  policy: NetCapabilityPolicy,
+  opts: Omit<CapDnsOptions, "mode">,
+): Promise<CapDnsResult> {
+  return await capDnsQuery(policy, { ...opts, mode: "resolve6" });
+}
+
+// ── Capability-Gated TLS Socket Execution (node:tls) ────────────────────────
+
+export interface CapTlsRequestOptions {
+  readonly host: string;
+  readonly port?: number;
+  readonly servername?: string;
+  readonly payload?: string | Uint8Array;
+  readonly minVersion?: string;
+  readonly maxVersion?: string;
+  readonly ca?: string | Buffer | readonly (string | Buffer)[];
+  readonly rejectUnauthorized?: boolean;
+  readonly rejectUnredactedSecrets?: boolean;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface CapTlsExchangeResult {
+  readonly host: string;
+  readonly port: number;
+  readonly protocol: string;
+  readonly cipherName: string;
+  readonly authorized: true;
+  readonly peerCertSha256: string;
+  readonly responseBytes: number;
+  readonly responseText: string;
+  readonly responseSha256: string;
+  readonly secretsExposed: number;
+}
+
+function tlsVersionRank(ver: string): number {
+  if (ver === "TLSv1.3") return 13;
+  if (ver === "TLSv1.2") return 12;
+  if (ver === "TLSv1.1") return 11;
+  if (ver === "TLSv1" || ver === "TLSv1.0") return 10;
+  if (ver === "SSLv3") return 3;
+  return -1;
+}
+
+export function validateTlsTarget(
+  opts: Pick<CapTlsRequestOptions, "host" | "port" | "minVersion" | "maxVersion" | "rejectUnauthorized">,
+  policy: NetCapabilityPolicy = { egress: "off" },
+): {
+  readonly normalizedHost: string;
+  readonly port: number;
+  readonly isLoopback: boolean;
+  readonly minVersion: AllowedTlsVersion;
+  readonly maxVersion: AllowedTlsVersion;
+} {
+  if ((policy.egress ?? "off") !== "allowlisted") {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_EGRESS_DENIED",
+      `Network egress is "${policy.egress ?? "off"}" by default; refused before TLS socket open`,
+    );
+  }
+  const allowedOps = policy.allowedOps ?? [];
+  if (!allowedOps.includes("net.tls")) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_OPERATION_DENIED",
+      `Missing net.tls capability grant for TLS socket`,
+    );
+  }
+  if (opts.rejectUnauthorized === false) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_TLS_HANDSHAKE_FAILED",
+      `TLS certificate verification cannot be disabled (rejectUnauthorized=false refused)`,
+    );
+  }
+
+  const port = opts.port ?? 443;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new AsyncIoCapabilityError("E_CAP_SSRF_BLOCKED", `Invalid TLS port: ${String(opts.port)}`);
+  }
+  if (port === 8788) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_FORBIDDEN_HOST",
+      "Port 8788 is strictly forbidden under standing safety policy",
+    );
+  }
+
+  const normalizedAllowed = validateAllowedHostsPatterns(policy.allowedHosts ?? []);
+  const rawTrimmed = opts.host.trim();
+  if (!rawTrimmed || hasControlOrCrlf(rawTrimmed) || /\s|[/?#@]/.test(rawTrimmed)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_SSRF_BLOCKED",
+      `Invalid TLS target host rejected: "${opts.host}"`,
+    );
+  }
+  if (rawTrimmed.includes("*")) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_FORBIDDEN_HOST",
+      `Wildcard TLS host "${opts.host}" is forbidden`,
+    );
+  }
+
+  const normalizedHost = stripIpv6Brackets(rawTrimmed).toLowerCase();
+  if (isForbiddenGftdHost(normalizedHost)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_FORBIDDEN_HOST",
+      `Host "${normalizedHost}" matches forbidden *.gftd.* scope`,
+    );
+  }
+
+  const cls = classifyHostAddress(normalizedHost);
+  if (isNonPublicNonLoopbackSsrf(cls.kind)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_SSRF_BLOCKED",
+      `SSRF guard blocked non-public TLS target (${cls.detail})`,
+    );
+  }
+
+  const isLoopback = cls.kind === "loopback";
+  const loopbackAllowed = policy.allowLoopbackTest === true || policy.allowLoopbackHttp === true;
+  if (isLoopback && !loopbackAllowed) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_SSRF_BLOCKED",
+      `Loopback TLS target "${normalizedHost}" blocked without explicit allowLoopbackTest opt-in`,
+    );
+  }
+
+  if (!normalizedAllowed.includes(normalizedHost)) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_EGRESS_DENIED",
+      `TLS destination host "${normalizedHost}" is not in allowedHosts`,
+    );
+  }
+
+  if (isLoopback) {
+    const allowedLoopPorts = policy.allowedLoopbackPorts ?? policy.allowedPorts;
+    if (allowedLoopPorts && !allowedLoopPorts.includes(port)) {
+      throw new AsyncIoCapabilityError(
+        "E_CAP_SSRF_BLOCKED",
+        `Loopback TLS port ${port} is not explicitly allowlisted`,
+      );
+    }
+  } else {
+    const allowedExtPorts = policy.allowedPorts ?? [443];
+    if (!allowedExtPorts.includes(port)) {
+      throw new AsyncIoCapabilityError(
+        "E_CAP_EGRESS_DENIED",
+        `External TLS port ${port} is not in allowedPorts`,
+      );
+    }
+  }
+
+  const reqMin = opts.minVersion ?? policy.minTlsVersion ?? "TLSv1.2";
+  const reqMax = opts.maxVersion ?? policy.maxTlsVersion ?? "TLSv1.3";
+  const reqMinRank = tlsVersionRank(reqMin);
+  const reqMaxRank = tlsVersionRank(reqMax);
+  const polMinRank = policy.minTlsVersion ? tlsVersionRank(policy.minTlsVersion) : 12;
+  const polMaxRank = policy.maxTlsVersion ? tlsVersionRank(policy.maxTlsVersion) : 13;
+
+  if (
+    polMinRank < 12 ||
+    polMaxRank < 12 ||
+    reqMinRank < 12 ||
+    reqMaxRank < 12 ||
+    reqMinRank > reqMaxRank ||
+    reqMinRank < polMinRank ||
+    reqMaxRank > polMaxRank
+  ) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_TLS_VERSION_INSECURE",
+      `TLS version bounds rejected (min=${reqMin}, max=${reqMax}); require TLSv1.2 <= min <= max <= TLSv1.3`,
+    );
+  }
+
+  return {
+    normalizedHost,
+    port,
+    isLoopback,
+    minVersion: reqMin as AllowedTlsVersion,
+    maxVersion: reqMax as AllowedTlsVersion,
+  };
+}
+
+function classifyTlsSocketError(err: unknown): AsyncIoCapabilityError {
+  if (err instanceof AsyncIoCapabilityError) return err;
+  const code = (err as NodeJS.ErrnoException & { code?: string })?.code ?? "";
+  const msg = err instanceof Error ? err.message : String(err);
+  if (
+    /ERR_SSL_.*(?:PROTOCOL_VERSION|UNSUPPORTED_PROTOCOL|WRONG_VERSION|NO_PROTOCOLS)/i.test(code) ||
+    /protocol version|unsupported protocol|wrong version|no protocols available/i.test(msg)
+  ) {
+    return new AsyncIoCapabilityError("E_CAP_TLS_VERSION_INSECURE", `TLS version negotiation failed: ${msg}`);
+  }
+  return new AsyncIoCapabilityError("E_CAP_TLS_HANDSHAKE_FAILED", `TLS socket failed: ${msg}`);
+}
+
+export async function capTlsExchange(
+  policy: NetCapabilityPolicy,
+  opts: CapTlsRequestOptions,
+): Promise<CapTlsExchangeResult> {
+  throwIfAborted(opts.signal);
+  const target = validateTlsTarget(opts, policy);
+  const maxBytes = policy.maxBytes ?? DEFAULT_MAX_HTTP_BYTES;
+  const timeoutMs = opts.timeoutMs ?? 5000;
+
+  const payloadBuf =
+    opts.payload === undefined
+      ? Buffer.alloc(0)
+      : typeof opts.payload === "string"
+        ? Buffer.from(opts.payload, "utf8")
+        : Buffer.from(opts.payload);
+
+  if (payloadBuf.byteLength > maxBytes) {
+    throw new AsyncIoCapabilityError(
+      "E_CAP_BYTE_BUDGET_EXCEEDED",
+      `TLS outbound payload ${payloadBuf.byteLength} exceeds maxBytes ${maxBytes}`,
+    );
+  }
+  if (opts.rejectUnredactedSecrets !== false) {
+    assertNoUnredactedSecrets(payloadBuf.toString("utf8"), "TLS request payload");
+  }
+
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = opts.signal
+    ? AbortSignal.any([opts.signal, timeoutSignal])
+    : timeoutSignal;
+  throwIfAborted(combinedSignal);
+
+  const isLiteralIp =
+    parseIpv4Octets(target.normalizedHost) !== null || target.normalizedHost.includes(":");
+
+  return await new Promise<CapTlsExchangeResult>((resolvePromise, rejectPromise) => {
+    let settled = false;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+
+    const finishErr = (err: unknown): void => {
+      if (settled) return;
+      settled = true;
+      combinedSignal.removeEventListener("abort", onAbort);
+      rejectPromise(err);
+    };
+
+    const finishOk = (val: CapTlsExchangeResult): void => {
+      if (settled) return;
+      settled = true;
+      combinedSignal.removeEventListener("abort", onAbort);
+      resolvePromise(val);
+    };
+
+    const sock = tls.connect(
+      {
+        host: target.normalizedHost,
+        port: target.port,
+        servername: opts.servername ?? (isLiteralIp ? undefined : target.normalizedHost),
+        minVersion: target.minVersion as SecureVersion,
+        maxVersion: target.maxVersion as SecureVersion,
+        ca: opts.ca as string | Buffer | Array<string | Buffer> | undefined,
+        rejectUnauthorized: true,
+      },
+      () => {
+        try {
+          if (!sock.authorized) {
+            const reason = String(sock.authorizationError ?? "certificate not authorized");
+            const err = new AsyncIoCapabilityError(
+              "E_CAP_TLS_HANDSHAKE_FAILED",
+              `TLS peer certificate rejected: ${reason}`,
+            );
+            sock.destroy(err);
+            finishErr(err);
+            return;
+          }
+
+          if (sock.remoteAddress) {
+            const peerCls = classifyHostAddress(sock.remoteAddress);
+            if (isNonPublicNonLoopbackSsrf(peerCls.kind) || (peerCls.kind === "loopback" && !target.isLoopback)) {
+              const err = new AsyncIoCapabilityError(
+                "E_CAP_SSRF_BLOCKED",
+                `SSRF guard blocked resolved TLS peer address ${sock.remoteAddress} (${peerCls.detail})`,
+              );
+              sock.destroy(err);
+              finishErr(err);
+              return;
+            }
+          }
+
+          const proto = sock.getProtocol() ?? "";
+          const rank = tlsVersionRank(proto);
+          const minRank = tlsVersionRank(target.minVersion);
+          const maxRank = tlsVersionRank(target.maxVersion);
+          if (rank < 12 || rank < minRank || rank > maxRank) {
+            const err = new AsyncIoCapabilityError(
+              "E_CAP_TLS_VERSION_INSECURE",
+              `Negotiated TLS protocol "${proto}" violates bounds [${target.minVersion}, ${target.maxVersion}]`,
+            );
+            sock.destroy(err);
+            finishErr(err);
+            return;
+          }
+
+          if (payloadBuf.byteLength > 0) {
+            sock.write(payloadBuf);
+          }
+          sock.end();
+        } catch (err) {
+          sock.destroy();
+          finishErr(classifyTlsSocketError(err));
+        }
+      },
+    );
+
+    const onAbort = (): void => {
+      const reason = combinedSignal.reason;
+      const err =
+        reason instanceof AsyncIoCapabilityError
+          ? reason
+          : reason instanceof Error && reason.name === "TimeoutError"
+            ? new AsyncIoCapabilityError("E_CAP_TIMEOUT", `TLS exchange timed out after ${timeoutMs} ms`)
+            : new AsyncIoCapabilityError("E_CAP_ABORTED", `TLS exchange aborted: ${String(reason ?? "cancelled")}`);
+      sock.destroy(err);
+      finishErr(err);
+    };
+
+    combinedSignal.addEventListener("abort", onAbort, { once: true });
+
+    sock.on("data", (chunk: Buffer) => {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) {
+        const err = new AsyncIoCapabilityError(
+          "E_CAP_BYTE_BUDGET_EXCEEDED",
+          `TLS response exceeded maxBytes ${maxBytes}`,
+        );
+        sock.destroy(err);
+        finishErr(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    sock.on("end", () => {
+      try {
+        const full = Buffer.concat(chunks);
+        const responseText = full.toString("utf8");
+        if (opts.rejectUnredactedSecrets !== false) {
+          assertNoUnredactedSecrets(responseText, "TLS response payload");
+        }
+        const peerCert = sock.getPeerCertificate(false);
+        const peerCertSha256 =
+          peerCert && peerCert.raw ? sha256Hex(peerCert.raw) : "0".repeat(64);
+        const cipherInfo = sock.getCipher();
+        finishOk({
+          host: target.normalizedHost,
+          port: target.port,
+          protocol: sock.getProtocol() ?? target.minVersion,
+          cipherName: cipherInfo?.name ?? "unknown",
+          authorized: true,
+          peerCertSha256,
+          responseBytes: full.byteLength,
+          responseText,
+          responseSha256: sha256Hex(full),
+          secretsExposed: 0,
+        });
+      } catch (err) {
+        finishErr(err);
+      }
+    });
+
+    sock.on("error", (err) => {
+      finishErr(classifyTlsSocketError(err));
+    });
+  });
+}
+
 // ── Structured-Concurrency Nursery Executor ─────────────────────────────────
 
 export async function runAsyncIoNursery(options: {
@@ -1057,6 +1861,8 @@ export async function runAsyncIoSelfTest(): Promise<AsyncIoSelfTestReceipt> {
   const sandboxRoot = await mkdtemp(join(tmpdir(), "kotoba-async-io-sandbox-"));
   const outsideRoot = await mkdtemp(join(tmpdir(), "kotoba-async-io-outside-"));
   let serverHits = 0;
+  let tlsServerHits = 0;
+  const { certPem: tlsCertPem, keyPem: tlsKeyPem } = generateEphemeralLoopbackTlsCert();
 
   const server = http.createServer((req, res) => {
     serverHits++;
@@ -1078,16 +1884,87 @@ export async function runAsyncIoSelfTest(): Promise<AsyncIoSelfTestReceipt> {
     res.end("not-found");
   });
 
+  const rawTlsSockets = new Set<import("node:net").Socket>();
+  const tlsServer = tls.createServer(
+    { allowHalfOpen: true, key: tlsKeyPem, cert: tlsCertPem, minVersion: "TLSv1.2" },
+    (sock) => {
+      tlsServerHits++;
+      sock.on("error", () => {});
+      let reqBuf = "";
+      let slowTimer: ReturnType<typeof setTimeout> | undefined;
+      sock.on("close", () => {
+        if (slowTimer) clearTimeout(slowTimer);
+      });
+      sock.on("data", (chunk: Buffer) => {
+        reqBuf += chunk.toString("utf8");
+      });
+      sock.on("end", () => {
+        if (reqBuf.startsWith("SLOW:")) {
+          slowTimer = setTimeout(() => {
+            if (!sock.destroyed) sock.end("SLOW_DONE");
+          }, 2500);
+          return;
+        }
+        if (reqBuf.startsWith("BIG:")) {
+          sock.end("X".repeat(8192));
+          return;
+        }
+        if (reqBuf.startsWith("LEAK_SECRET:")) {
+          sock.end("Authorization: Bearer eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ0ZXN0In0.sig12345\n");
+          return;
+        }
+        sock.end(`TLS_ECHO:${reqBuf}`);
+      });
+    },
+  );
+  tlsServer.on("connection", (raw) => {
+    rawTlsSockets.add(raw);
+    raw.on("close", () => rawTlsSockets.delete(raw));
+  });
+  tlsServer.on("tlsClientError", () => {});
+
+  const tls12OnlyServer = tls.createServer(
+    { key: tlsKeyPem, cert: tlsCertPem, minVersion: "TLSv1.2", maxVersion: "TLSv1.2" },
+    (sock) => {
+      sock.on("error", () => {});
+      sock.end("TLS12_ONLY");
+    },
+  );
+  tls12OnlyServer.on("connection", (raw) => {
+    rawTlsSockets.add(raw);
+    raw.on("close", () => rawTlsSockets.delete(raw));
+  });
+  tls12OnlyServer.on("tlsClientError", () => {});
+
   try {
     await new Promise<void>((resolveListen, rejectListen) => {
       server.once("error", rejectListen);
       server.listen(0, "127.0.0.1", () => resolveListen());
     });
+    await new Promise<void>((resolveListen, rejectListen) => {
+      tlsServer.once("error", rejectListen);
+      tlsServer.listen(0, "127.0.0.1", () => resolveListen());
+    });
+    await new Promise<void>((resolveListen, rejectListen) => {
+      tls12OnlyServer.once("error", rejectListen);
+      tls12OnlyServer.listen(0, "127.0.0.1", () => resolveListen());
+    });
     const addr = server.address();
-    if (!addr || typeof addr === "string") {
-      throw new Error("Expected ephemeral IPv4 loopback socket address");
+    const tlsAddr = tlsServer.address();
+    const tls12Addr = tls12OnlyServer.address();
+    if (
+      !addr ||
+      typeof addr === "string" ||
+      !tlsAddr ||
+      typeof tlsAddr === "string" ||
+      !tls12Addr ||
+      typeof tls12Addr === "string"
+    ) {
+      throw new Error("Expected ephemeral IPv4 loopback socket addresses");
     }
     const port = addr.port;
+    const tlsPort = tlsAddr.port;
+    const tls12Port = tls12Addr.port;
     const baseUrl = `http://127.0.0.1:${port}/echo-header`;
 
     const fsPolicy: FsCapabilityPolicy = {
@@ -1357,9 +2234,349 @@ export async function runAsyncIoSelfTest(): Promise<AsyncIoSelfTestReceipt> {
       code: "E_CAP_ABORTED",
       detailSha256: failNursery.digest.dagCborSha256,
     });
+
+    // 12. Pos: capability-gated real DNS lookup on explicit loopback test opt-in
+    const dnsLoopPolicy: NetCapabilityPolicy = {
+      egress: "allowlisted",
+      allowLoopbackTest: true,
+      allowedHosts: ["localhost"],
+      allowedOps: ["net.dns"],
+    };
+    const dnsRes = await capDnsLookup(dnsLoopPolicy, { hostname: "localhost", timeoutMs: 3000 });
+    const dnsAddressesValid =
+      dnsRes.addresses.length > 0 &&
+      dnsRes.addresses.every((a) => classifyHostAddress(a).kind === "loopback");
+    checks.push({
+      id: "async-io.pos.dns-loopback-lookup",
+      kind: "dns",
+      polarity: "positive",
+      ok: dnsRes.isLoopbackTest && dnsRes.secretsExposed === 0 && dnsAddressesValid,
+      code: "OK",
+      detailSha256: sha256Hex("dns:localhost:loopback"),
+    });
+
+    // 13. Pos: capability-gated real ephemeral loopback TLS exchange (>= TLSv1.2)
+    const tlsLoopPolicy: NetCapabilityPolicy = {
+      egress: "allowlisted",
+      allowLoopbackTest: true,
+      allowedHosts: ["127.0.0.1"],
+      allowedLoopbackPorts: [tlsPort],
+      allowedOps: ["net.tls"],
+      minTlsVersion: "TLSv1.2",
+      maxBytes: 4096,
+    };
+    const tlsOkRes = await capTlsExchange(tlsLoopPolicy, {
+      host: "127.0.0.1",
+      port: tlsPort,
+      ca: tlsCertPem,
+      minVersion: "TLSv1.2",
+      payload: "PING:kotoba-wave7-tls",
+      timeoutMs: 3000,
+    });
+    const tlsOkValid =
+      tlsOkRes.authorized === true &&
+      (tlsOkRes.protocol === "TLSv1.2" || tlsOkRes.protocol === "TLSv1.3") &&
+      tlsOkRes.responseText === "TLS_ECHO:PING:kotoba-wave7-tls" &&
+      tlsOkRes.secretsExposed === 0 &&
+      isValidSha256Hex(tlsOkRes.peerCertSha256);
+    checks.push({
+      id: "async-io.pos.tls-loopback-exchange",
+      kind: "tls",
+      polarity: "positive",
+      ok: tlsOkValid,
+      code: "OK",
+      detailSha256: tlsOkRes.responseSha256,
+    });
+
+    // 14. Neg: DNS egress-off default denied before lookup
+    const dnsOffRes = await expectCapabilityRefusal(["E_CAP_EGRESS_DENIED"], async () => {
+      await capDnsLookup({ egress: "off" }, { hostname: "localhost" });
+    });
+    checks.push({
+      id: "async-io.neg.dns-egress-off-denied",
+      kind: "dns",
+      polarity: "negative",
+      ok: dnsOffRes.matched,
+      code: dnsOffRes.code,
+      detailSha256: sha256Hex(dnsOffRes.code),
+    });
+
+    // 15. Neg: DNS disallowed host denied
+    const dnsDisallowedRes = await expectCapabilityRefusal(["E_CAP_EGRESS_DENIED"], async () => {
+      await capDnsLookup(
+        { egress: "allowlisted", allowedHosts: ["registry.kotoba-lang.org"], allowedOps: ["net.dns"] },
+        { hostname: "unlisted.example.org" },
+      );
+    });
+    checks.push({
+      id: "async-io.neg.dns-disallowed-host",
+      kind: "dns",
+      polarity: "negative",
+      ok: dnsDisallowedRes.matched,
+      code: dnsDisallowedRes.code,
+      detailSha256: sha256Hex(dnsDisallowedRes.code),
+    });
+
+    // 16. Neg: DNS literal SSRF IP + post-resolution DNS rebinding SSRF blocked
+    const dnsSsrfLit = await expectCapabilityRefusal(["E_CAP_SSRF_BLOCKED"], async () => {
+      await capDnsLookup(
+        { egress: "allowlisted", allowedHosts: ["169.254.169.254"], allowedOps: ["net.dns"] },
+        { hostname: "169.254.169.254" },
+      );
+    });
+    const dnsRebind = await expectCapabilityRefusal(["E_CAP_SSRF_BLOCKED"], async () => {
+      await capDnsResolve4(
+        { egress: "allowlisted", allowedHosts: ["registry.kotoba-lang.org"], allowedOps: ["net.dns"] },
+        {
+          hostname: "registry.kotoba-lang.org",
+          resolverOverride: async () => ["10.0.0.1", "169.254.169.254"],
+        },
+      );
+    });
+    checks.push({
+      id: "async-io.neg.dns-ssrf-ip-and-rebind",
+      kind: "dns",
+      polarity: "negative",
+      ok: dnsSsrfLit.matched && dnsRebind.matched,
+      code: dnsSsrfLit.code,
+      detailSha256: sha256Hex(`${dnsSsrfLit.code}:${dnsRebind.code}`),
+    });
+
+    // 17. Neg: DNS loopback blocked without explicit opt-in flag
+    const dnsLbDenied = await expectCapabilityRefusal(["E_CAP_SSRF_BLOCKED"], async () => {
+      await capDnsLookup(
+        { egress: "allowlisted", allowLoopbackTest: false, allowedHosts: ["localhost"], allowedOps: ["net.dns"] },
+        { hostname: "localhost" },
+      );
+    });
+    checks.push({
+      id: "async-io.neg.dns-loopback-without-flag",
+      kind: "dns",
+      polarity: "negative",
+      ok: dnsLbDenied.matched,
+      code: dnsLbDenied.code,
+      detailSha256: sha256Hex(dnsLbDenied.code),
+    });
+
+    // 18. Neg: TLS egress-off denied BEFORE socket open (tlsServerHits must stay unchanged!)
+    const tlsHitsBeforeOff = tlsServerHits;
+    const tlsOffRes = await expectCapabilityRefusal(["E_CAP_EGRESS_DENIED"], async () => {
+      await capTlsExchange({ egress: "off" }, { host: "127.0.0.1", port: tlsPort, ca: tlsCertPem });
+    });
+    checks.push({
+      id: "async-io.neg.tls-egress-off-no-socket",
+      kind: "tls",
+      polarity: "negative",
+      ok: tlsOffRes.matched && tlsServerHits === tlsHitsBeforeOff,
+      code: tlsOffRes.code,
+      detailSha256: sha256Hex(tlsOffRes.code),
+    });
+
+    // 19. Neg: TLS disallowed host/port + *.gftd.* + port 8788
+    const tlsDisallowedHost = await expectCapabilityRefusal(["E_CAP_EGRESS_DENIED"], async () => {
+      await capTlsExchange(
+        { egress: "allowlisted", allowedHosts: ["registry.kotoba-lang.org"], allowedOps: ["net.tls"] },
+        { host: "other.example.com", port: 443 },
+      );
+    });
+    const tlsDisallowedPort = await expectCapabilityRefusal(["E_CAP_SSRF_BLOCKED"], async () => {
+      await capTlsExchange(tlsLoopPolicy, { host: "127.0.0.1", port: tls12Port, ca: tlsCertPem });
+    });
+    const tlsGftd = await expectCapabilityRefusal(["E_CAP_FORBIDDEN_HOST"], async () => {
+      await capTlsExchange(
+        { egress: "allowlisted", allowedHosts: ["api.gftd.org"], allowedOps: ["net.tls"] },
+        { host: "api.gftd.org", port: 443 },
+      );
+    });
+    const tls8788 = await expectCapabilityRefusal(["E_CAP_FORBIDDEN_HOST"], async () => {
+      await capTlsExchange(
+        { ...tlsLoopPolicy, allowedLoopbackPorts: [8788] },
+        { host: "127.0.0.1", port: 8788, ca: tlsCertPem },
+      );
+    });
+    checks.push({
+      id: "async-io.neg.tls-disallowed-host-and-port",
+      kind: "tls",
+      polarity: "negative",
+      ok: tlsDisallowedHost.matched && tlsDisallowedPort.matched && tlsGftd.matched && tls8788.matched,
+      code: tlsDisallowedHost.code,
+      detailSha256: sha256Hex(
+        `${tlsDisallowedHost.code}:${tlsDisallowedPort.code}:${tlsGftd.code}:${tls8788.code}`,
+      ),
+    });
+
+    // 20. Neg: TLS SSRF blocks metadata, RFC1918, CGNAT 100.64/10, ULA fc00::/7, link-local fe80::/10
+    const tlsSsrfPolicy: NetCapabilityPolicy = {
+      egress: "allowlisted",
+      allowedHosts: ["169.254.169.254", "10.0.0.1", "100.64.0.1", "fc00::1", "fe80::1"],
+      allowedOps: ["net.tls"],
+      allowedPorts: [443],
+    };
+    const tlsSsrfTargets = ["169.254.169.254", "10.0.0.1", "100.64.0.1", "fc00::1", "fe80::1"];
+    let allTlsSsrfBlocked = true;
+    for (const badHost of tlsSsrfTargets) {
+      const r = await expectCapabilityRefusal(["E_CAP_SSRF_BLOCKED"], async () => {
+        await capTlsExchange(tlsSsrfPolicy, { host: badHost, port: 443 });
+      });
+      if (!r.matched) allTlsSsrfBlocked = false;
+    }
+    checks.push({
+      id: "async-io.neg.tls-ssrf-private-and-metadata",
+      kind: "tls",
+      polarity: "negative",
+      ok: allTlsSsrfBlocked,
+      code: "E_CAP_SSRF_BLOCKED",
+      detailSha256: sha256Hex("tls-ssrf-matrix"),
+    });
+
+    // 21. Neg: TLS version mismatch (pre-socket TLSv1.1 + live TLSv1.3 client vs TLSv1.2-only server)
+    const tlsPreMin11 = await expectCapabilityRefusal(["E_CAP_TLS_VERSION_INSECURE"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        minVersion: "TLSv1.1",
+        ca: tlsCertPem,
+      });
+    });
+    const tlsWireMismatch = await expectCapabilityRefusal(["E_CAP_TLS_VERSION_INSECURE"], async () => {
+      await capTlsExchange(
+        { ...tlsLoopPolicy, allowedLoopbackPorts: [tls12Port], minTlsVersion: "TLSv1.3" },
+        { host: "127.0.0.1", port: tls12Port, minVersion: "TLSv1.3", ca: tlsCertPem, timeoutMs: 3000 },
+      );
+    });
+    checks.push({
+      id: "async-io.neg.tls-version-mismatch-and-min12",
+      kind: "tls",
+      polarity: "negative",
+      ok: tlsPreMin11.matched && tlsWireMismatch.matched,
+      code: tlsPreMin11.code,
+      detailSha256: sha256Hex(`${tlsPreMin11.code}:${tlsWireMismatch.code}`),
+    });
+
+    // 22. Neg: TLS untrusted cert and rejectUnauthorized=false refused
+    const tlsNoDisable = await expectCapabilityRefusal(["E_CAP_TLS_HANDSHAKE_FAILED"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        rejectUnauthorized: false,
+      });
+    });
+    const tlsUntrustedCa = await expectCapabilityRefusal(["E_CAP_TLS_HANDSHAKE_FAILED"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        payload: "PING:untrusted",
+        timeoutMs: 3000,
+      });
+    });
+    checks.push({
+      id: "async-io.neg.tls-untrusted-cert-and-no-disable",
+      kind: "tls",
+      polarity: "negative",
+      ok: tlsNoDisable.matched && tlsUntrustedCa.matched,
+      code: tlsNoDisable.code,
+      detailSha256: sha256Hex(`${tlsNoDisable.code}:${tlsUntrustedCa.code}`),
+    });
+
+    // 23. Neg: TLS timeout & AbortController cancellation
+    const tlsTimeout = await expectCapabilityRefusal(["E_CAP_TIMEOUT"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        ca: tlsCertPem,
+        payload: "SLOW:",
+        timeoutMs: 60,
+      });
+    });
+    const abortCtrl = new AbortController();
+    setTimeout(() => abortCtrl.abort("cancelled-by-test"), 30);
+    const tlsAbort = await expectCapabilityRefusal(["E_CAP_ABORTED"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        ca: tlsCertPem,
+        payload: "SLOW:",
+        timeoutMs: 3000,
+        signal: abortCtrl.signal,
+      });
+    });
+    checks.push({
+      id: "async-io.neg.tls-timeout-and-abort",
+      kind: "tls",
+      polarity: "negative",
+      ok: tlsTimeout.matched && tlsAbort.matched,
+      code: tlsTimeout.code,
+      detailSha256: sha256Hex(`${tlsTimeout.code}:${tlsAbort.code}`),
+    });
+
+    // 24. Neg: TLS oversized outbound and oversized inbound payloads blocked
+    const tlsBigOut = await expectCapabilityRefusal(["E_CAP_BYTE_BUDGET_EXCEEDED"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        ca: tlsCertPem,
+        payload: "A".repeat(4097),
+      });
+    });
+    const tlsBigIn = await expectCapabilityRefusal(["E_CAP_BYTE_BUDGET_EXCEEDED"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        ca: tlsCertPem,
+        payload: "BIG:",
+        timeoutMs: 3000,
+      });
+    });
+    checks.push({
+      id: "async-io.neg.tls-oversized-payload",
+      kind: "tls",
+      polarity: "negative",
+      ok: tlsBigOut.matched && tlsBigIn.matched,
+      code: tlsBigOut.code,
+      detailSha256: sha256Hex(`${tlsBigOut.code}:${tlsBigIn.code}`),
+    });
+
+    // 25. Neg: ADR-0093 unredacted secret blocked before socket open + on response leak
+    const tlsHitsBeforeSec = tlsServerHits;
+    const syntheticGhFixture = ["ghp", "abcdefghijklmnopqrstuvwxyz123456"].join("_");
+    const tlsSecOut = await expectCapabilityRefusal(["E_CAP_SECRET_EXPOSURE"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        ca: tlsCertPem,
+        payload: `Authorization: Bearer ${syntheticGhFixture}\n`,
+      });
+    });
+    const tlsHitsAfterSecOut = tlsServerHits;
+    const tlsSecIn = await expectCapabilityRefusal(["E_CAP_SECRET_EXPOSURE"], async () => {
+      await capTlsExchange(tlsLoopPolicy, {
+        host: "127.0.0.1",
+        port: tlsPort,
+        ca: tlsCertPem,
+        payload: "LEAK_SECRET:",
+        timeoutMs: 3000,
+      });
+    });
+    checks.push({
+      id: "async-io.neg.tls-unredacted-secret-refused",
+      kind: "tls",
+      polarity: "negative",
+      ok: tlsSecOut.matched && tlsHitsAfterSecOut === tlsHitsBeforeSec && tlsSecIn.matched,
+      code: tlsSecOut.code,
+      detailSha256: sha256Hex(`${tlsSecOut.code}:${tlsSecIn.code}`),
+    });
   } finally {
+    for (const raw of rawTlsSockets) {
+      raw.destroy();
+    }
     await new Promise<void>((resolveClose) => {
       server.close(() => resolveClose());
+    });
+    await new Promise<void>((resolveClose) => {
+      tlsServer.close(() => resolveClose());
+    });
+    await new Promise<void>((resolveClose) => {
+      tls12OnlyServer.close(() => resolveClose());
     });
     await rm(sandboxRoot, { recursive: true, force: true });
     await rm(outsideRoot, { recursive: true, force: true });
