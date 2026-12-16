@@ -24,6 +24,7 @@ def main():
  refuse('aiueos_body',['en'],'aiueos-release.edn')
  refuse('aiueos_body',['fr'])
  refuse('article_page',['research','fr'])
+ refuse('article_page',['research-index','fr'])
  refuse('publication_json',[],'library-publication.edn')
  # Phase 3 direct S-form lang/claims.kotoba invariance & fail-closed refusal controls.
  claims_path=folder/'claims.kotoba';claims_orig=claims_path.read_bytes()
