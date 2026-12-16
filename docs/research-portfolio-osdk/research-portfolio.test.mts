@@ -41,7 +41,7 @@ describe("Research Portfolio OSDK — Positive Evaluation & 44/44 S-Form Parity"
     assert.equal(parity.bridgesMatched, 12);
   });
 
-  it("computes exact per-site counts (awai 4/9/9, kotoba 5/9/8), integer maturityBp, and separated TOC/Dijkstra rankings", () => {
+  it("computes exact per-site counts (awai 4/11/7, kotoba 5/9/8), integer maturityBp, and separated TOC/Dijkstra rankings", () => {
     const report = computeResearchPortfolioReport(RESEARCH_PORTFOLIO_DATASET, oacText);
 
     assert.equal(report.totals.sites, 2);
@@ -49,8 +49,8 @@ describe("Research Portfolio OSDK — Positive Evaluation & 44/44 S-Form Parity"
     assert.equal(report.totals.pillarWeightSumBp, 1000);
     assert.equal(report.totals.themes, 44);
     assert.equal(report.totals.sufficient, 9);
-    assert.equal(report.totals.insufficient, 18);
-    assert.equal(report.totals.missing, 17);
+    assert.equal(report.totals.insufficient, 20);
+    assert.equal(report.totals.missing, 15);
     assert.ok(Number.isInteger(report.totals.overallMaturityBp));
     assert.ok(report.totals.overallMaturityBp >= 0 && report.totals.overallMaturityBp <= 10000);
 
@@ -58,23 +58,44 @@ describe("Research Portfolio OSDK — Positive Evaluation & 44/44 S-Form Parity"
     const kotoba = report.perSite.find((s) => s.siteId === "site/kotoba-lang-org")!;
 
     assert.equal(awai.sufficient, 4);
-    assert.equal(awai.insufficient, 9);
-    assert.equal(awai.missing, 9);
+    assert.equal(awai.insufficient, 11);
+    assert.equal(awai.missing, 7);
     assert.equal(awai.total, 22);
     assert.equal(awai.hasResearchIndex, true);
-    assert.equal(awai.retiredPremiseDriftCount, 1);
+    assert.equal(awai.retiredPremiseDriftCount, 0);
 
     assert.equal(kotoba.sufficient, 5);
     assert.equal(kotoba.insufficient, 9);
     assert.equal(kotoba.missing, 8);
     assert.equal(kotoba.total, 22);
-    assert.equal(kotoba.hasResearchIndex, false);
+    assert.equal(kotoba.hasResearchIndex, true);
     assert.equal(kotoba.retiredPremiseDriftCount, 0);
 
     assert.equal(report.bridgeCoverage.totalBridges, 12);
     assert.equal(report.bridgeCoverage.linked, 0);
-    assert.equal(report.bridgeCoverage.partial, 3);
-    assert.equal(report.bridgeCoverage.disconnected, 9);
+    assert.equal(report.bridgeCoverage.partial, 6);
+    assert.equal(report.bridgeCoverage.disconnected, 6);
+
+    // Verify AWAI-4479 Track 1 network-protocol theme upgrade & KOTOBA-160 autonomous deploy separation
+    const netProto = RESEARCH_PORTFOLIO_DATASET.themes.find(
+      (t) => t.themeId === "theme/awai-overlay-networking-and-privacy-transport",
+    )!;
+    assert.equal(netProto.sufficiencyStatus, "insufficient");
+    assert.equal(netProto.evidenceTier, "e2");
+    assert.equal(netProto.hasPublicPage, true);
+    assert.equal(netProto.publicUrl, "https://awai.network/research/network-protocol/");
+
+    const autoPub = report.engineeringControllableRanking.find(
+      (g) => g.gapId === "gap/autonomous-reversible-owned-site-publications",
+    );
+    assert.ok(autoPub, "reversible owned-site publication gap must be engineering-controllable");
+    assert.equal(autoPub.requiresOwner, false);
+
+    const ownerAudit = report.requiresOwnerRanking.find(
+      (g) => g.gapId === "gap/owner-site-deploy-and-external-audit",
+    );
+    assert.ok(ownerAudit, "external audit / DNS cutover gap must remain owner-gated");
+    assert.equal(ownerAudit.requiresOwner, true);
 
     // Strict separation of engineering-controllable vs requiresOwner gaps
     assert.ok(report.engineeringControllableRanking.length > 0);
