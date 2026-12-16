@@ -11,6 +11,7 @@ def main():
  j=Job(build,'negative-controls');folder=j.folder;obs=[]
  def refuse(name,args,filename=None,replacement=None,partial=False):
   target=folder/filename if filename else None;old=target.read_bytes() if target else None
+  if replacement is not None and replacement==old:raise ValueError(('negative-control mutation did not change input',name,filename))
   try:
    if target:target.write_bytes(replacement if replacement is not None else old+b' ')
    data=native_run(program_image(build/name),folder,args,expected=7)
@@ -35,7 +36,7 @@ def main():
  finally:
   claims_path.write_bytes(claims_orig)
  refuse('home_evidence_template',['en'],'claims.kotoba',claims_orig.replace(b'(:tcb',b'(:missing-tcb',1))
- refuse('home_evidence_template',['en'],'claims.kotoba',claims_orig.replace(b'(:as-of "2026-12-14")',b'(:as-of #inst "2026-12-14")',1))
+ refuse('home_evidence_template',['en'],'claims.kotoba',claims_orig.replace(b'(:as-of "',b'(:as-of #inst "',1))
  refuse('home_opening_chapters',['opening','en'],'claims.kotoba',claims_orig.replace(b'(:evidence\n',b'(:missing-evidence\n',1))
  refuse('home_opening_chapters',['opening','en'],'claims.kotoba',claims_orig.replace(b'not an infinite-disk claim.',b'claims unlimited physical storage.',1))
  # The native article head is emitted before an invalid section is refused.
