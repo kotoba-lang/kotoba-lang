@@ -2,11 +2,16 @@
 
 The language's public static site. Small inline scripts filter the generated
 reference index in the browser and run the Play surface. Play fetches its
-digest-bound Wasm artifact from the same origin. For visits with a `bfcid` URL
-parameter or cookie, the page also loads the Freebuff tag from `freebuff.com`;
-after a successful Play run, the page queues a `trial_started` conversion when
-`window.freebuff` is present. The tag's own network behavior and data handling
-are outside the local generator code and are not established by this description.
+digest-bound Wasm artifact from the same origin. The site loads no third-party
+script and sends no analytics or attribution data: `_headers` allows scripts and
+connections from the same origin only.
+
+Consent scope (KOTOBA-164, owner-gates `computeConsentScope`, 2026-12-16): a page
+view needs no consent and Play needs a notice. A third-party analytics beacon or
+attribution tag sends pseudonymous data to an external service, which needs
+explicit consent for each operation. The site collects no such consent, so the
+policy denies those scripts. The inventory and receipts are in
+`docs/evidence/consent-scope-kotoba-lang-org-20261216.json`.
 
 ## Amu course Docs
 
