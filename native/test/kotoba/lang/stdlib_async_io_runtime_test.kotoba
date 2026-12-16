@@ -1,0 +1,137 @@
+;; Native Amu-selfhost test suite for kotoba.lang.stdlib-async-io-runtime
+;; (KOTOBA-989 / KOTOBA-1045 / ADR-2608130100).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.stdlib-async-io-runtime-test
+  (:require [kotoba.lang.stdlib-async-io-runtime :as aio]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- unwrap-doc [r [:result :document :keyword]] :document
+  (result-value-of [:result :document :keyword] r (document-null)))
+
+(defn- err-doc-is? [r [:result :document :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :document :keyword] r))
+       (= code (result-error-of [:result :document :keyword] r :none))))
+
+(defn- err-i64-is? [r [:result :i64 :keyword] code :keyword] :bool
+  (and (not (result-ok?-of [:result :i64 :keyword] r))
+       (= code (result-error-of [:result :i64 :keyword] r :none))))
+
+(defn- test-capability-admission [] :i64
+  (let [parent (+ (aio/cap-fs-read) (+ (aio/cap-net-loopback) (aio/cap-timer)))
+        req-ok (+ (aio/cap-fs-read) (aio/cap-timer))
+        req-denied (aio/cap-net-https)
+        req-write (aio/cap-fs-write)]
+    (+ (check (= 21 parent))
+       (check (= req-ok (aio/cap-intersect parent req-ok)))
+       (check (= 0 (aio/cap-intersect parent req-denied)))
+       (check (result-ok?-of [:result :i64 :keyword] (aio/cap-admit parent req-ok)))
+       (check (= req-ok (result-value-of [:result :i64 :keyword] (aio/cap-admit parent req-ok) 0)))
+       ;; Ungranted & unknown capability bits fail closed
+       (check (err-i64-is? (aio/cap-admit parent req-denied) :cap/capability-denied))
+       (check (err-i64-is? (aio/cap-admit parent req-write) :cap/capability-denied))
+       (check (err-i64-is? (aio/cap-admit parent 32) :cap/unknown-capability-bit))
+       (check (err-i64-is? (aio/cap-admit -1 (aio/cap-fs-read)) :cap/invalid-parent-mask)))))
+
+(defn- test-nursery-lifecycle-and-poll [] :i64
+  (let [grant (+ (aio/cap-fs-read) (+ (aio/cap-net-loopback) (aio/cap-timer)))
+        n0 (unwrap-doc (aio/make-nursery "n-main" grant 1000 4))
+        spawn-before-start (aio/nursery-spawn-task n0 "t0" (aio/cap-fs-read) 1 500)
+        n1 (unwrap-doc (aio/nursery-start n0))
+        ;; Positive task spawn & 2-tick poll -> :pending -> :ready -> :completed
+        n2 (unwrap-doc (aio/nursery-spawn-task n1 "t-fs" (aio/cap-fs-read) 2 500))
+        n3 (unwrap-doc (aio/nursery-spawn-task n2 "t-net" (aio/cap-net-loopback) 1 800))
+        ;; Negative spawn: ungranted https capability
+        spawn-cap-denied (aio/nursery-spawn-task n3 "t-https" (aio/cap-net-https) 1 500)
+        ;; Poll t-fs once -> :pending; poll t-fs again -> :ready; poll t-net -> :ready
+        p1 (unwrap-doc (aio/poll-task n3 "t-fs" 100))
+        p2 (unwrap-doc (aio/poll-task p1 "t-fs" 100))
+        ;; Try completing before t-net is ready -> fail-closed
+        early-complete (aio/nursery-drain-complete p2)
+        p3 (unwrap-doc (aio/poll-task p2 "t-net" 100))
+        done-n (unwrap-doc (aio/nursery-drain-complete p3))
+        ;; Terminal :completed refuses further transitions & cancel
+        cancel-after-done (aio/nursery-cancel done-n)
+        restart-after-done (aio/nursery-start done-n)]
+    (+ (check (= :init (aio/nursery-state n0)))
+       (check (err-doc-is? spawn-before-start :nursery/not-running))
+       (check (= :running (aio/nursery-state n1)))
+       (check (= :pending (aio/nursery-task-status n3 "t-fs")))
+       (check (err-doc-is? spawn-cap-denied :cap/capability-denied))
+       (check (= :pending (aio/nursery-task-status p1 "t-fs")))
+       (check (= :ready (aio/nursery-task-status p2 "t-fs")))
+       (check (err-doc-is? early-complete :nursery/tasks-still-pending))
+       (check (= :ready (aio/nursery-task-status p3 "t-net")))
+       (check (= :completed (aio/nursery-state done-n)))
+       (check (err-doc-is? cancel-after-done :nursery/already-completed))
+       (check (err-doc-is? restart-after-done :nursery/invalid-transition)))))
+
+(defn- test-nursery-cancel-timeout-and-cap-revoke [] :i64
+  (let [grant (+ (aio/cap-fs-read) (aio/cap-net-loopback))
+        n0 (unwrap-doc (aio/make-nursery "n-fail" grant 500 4))
+        n1 (unwrap-doc (aio/nursery-start n0))
+        n2 (unwrap-doc (aio/nursery-spawn-task n1 "t-slow" (aio/cap-fs-read) 5 300))
+        n3 (unwrap-doc (aio/nursery-spawn-task n2 "t-net" (aio/cap-net-loopback) 3 450))
+        ;; Advance past t-slow's deadline (300 ms) -> :timed-out
+        n-timeout (unwrap-doc (aio/poll-task n3 "t-slow" 350))
+        ;; Restrict nursery caps removing :net/loopback, then poll t-net -> :capability-denied
+        n-restrict (unwrap-doc (aio/nursery-restrict-caps n-timeout (aio/cap-fs-read)))
+        n-cap-den (unwrap-doc (aio/poll-task n-restrict "t-net" 10))
+        ;; Cancel cancels remaining :pending tasks
+        nc0 (unwrap-doc (aio/nursery-spawn-task n1 "t-pend" (aio/cap-fs-read) 2 400))
+        nc1 (unwrap-doc (aio/nursery-cancel nc0))
+        ;; poll-capability-check returns all 4 states cleanly
+        st-ready (aio/poll-capability-check n1 (aio/cap-fs-read))
+        st-denied (aio/poll-capability-check n1 (aio/cap-fs-write))
+        st-canc (aio/poll-capability-check nc1 (aio/cap-fs-read))
+        st-to (aio/poll-capability-check (unwrap-doc (aio/poll-task n2 "t-slow" 600)) (aio/cap-fs-read))]
+    (+ (check (= :timed-out (aio/nursery-task-status n-timeout "t-slow")))
+       (check (= :capability-denied (aio/nursery-task-status n-cap-den "t-net")))
+       (check (= :cancelled (aio/nursery-state nc1)))
+       (check (= :cancelled (aio/nursery-task-status nc1 "t-pend")))
+       (check (err-doc-is? (aio/nursery-drain-complete n-cap-den) :nursery/non-ready-tasks))
+       (check (err-doc-is? (aio/nursery-spawn-task n-timeout "t-late" (aio/cap-fs-read) 1 300) :nursery/deadline-exhausted))
+       (check (= :ready st-ready))
+       (check (= :capability-denied st-denied))
+       (check (= :cancelled st-canc))
+       (check (= :timed-out st-to)))))
+
+(defn- test-bounded-io-channel [] :i64
+  (let [ch0 (unwrap-doc (aio/make-io-chan 2 500))
+        ch1 (unwrap-doc (aio/io-chan-enqueue ch0 (document-string "msg-1") 100))
+        ch2 (unwrap-doc (aio/io-chan-enqueue ch1 (document-string "msg-2") 200))
+        full-err (aio/io-chan-enqueue ch2 (document-string "msg-3") 250)
+        dl-err (aio/io-chan-enqueue ch1 (document-string "late") 500)
+        deq1 (unwrap-doc (aio/io-chan-dequeue ch2 300))
+        ch3 (at deq1 :chan)
+        ch4 (unwrap-doc (aio/io-chan-enqueue ch3 (document-string "msg-3") 350))
+        ch-closed (unwrap-doc (aio/io-chan-close ch4))
+        send-closed (aio/io-chan-enqueue ch-closed (document-string "msg-4") 360)
+        deq2 (unwrap-doc (aio/io-chan-dequeue ch-closed 370))
+        deq3 (unwrap-doc (aio/io-chan-dequeue (at deq2 :chan) 380))
+        empty-closed (aio/io-chan-dequeue (at deq3 :chan) 390)]
+    (+ (check (= 0 (aio/io-chan-len ch0)))
+       (check (= 2 (aio/io-chan-len ch2)))
+       (check (err-doc-is? full-err :io-chan/backpressure-full))
+       (check (err-doc-is? dl-err :io-chan/deadline-exhausted))
+       (check (document-equal? (document-string "msg-1") (at deq1 :value)))
+       (check (aio/io-chan-closed? ch-closed))
+       (check (err-doc-is? send-closed :io-chan/closed))
+       (check (document-equal? (document-string "msg-2") (at deq2 :value)))
+       (check (document-equal? (document-string "msg-3") (at deq3 :value)))
+       (check (err-doc-is? empty-closed :io-chan/closed))
+       (check (err-doc-is? (aio/io-chan-dequeue ch0 100) :io-chan/empty))
+       (check (err-doc-is? (aio/make-io-chan 0 100) :io-chan/invalid-capacity))
+       (check (err-doc-is? (aio/make-io-chan 17 100) :io-chan/invalid-capacity))
+       (check (err-doc-is? (aio/make-io-chan 4 0) :io-chan/invalid-deadline)))))
+
+(defn main [] :i64
+  (+ (test-capability-admission)
+     (test-nursery-lifecycle-and-poll)
+     (test-nursery-cancel-timeout-and-cap-revoke)
+     (test-bounded-io-channel)))

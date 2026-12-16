@@ -1,0 +1,100 @@
+;; Native Amu-selfhost test suite for kotoba.lang.stdlib-capability-net-http
+;; (KOTOBA-989 / KOTOBA-1045 / ADR-2608130100 / ADR-0093).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.stdlib-capability-net-http-test
+  (:require [kotoba.lang.stdlib-capability-net-http :as cnet]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- verdict-is? [res :document v :keyword c :keyword] :bool
+  (and (= v (option-value-of [:option :keyword] (document-keyword-value (at res :verdict)) :none))
+       (= c (option-value-of [:option :keyword] (document-keyword-value (at res :code)) :none))))
+
+(defn- test-ssrf-classifiers [] :i64
+  (+ (check (= :ssrf/loopback-v4 (cnet/classify-host-ssrf "127.0.0.1")))
+     (check (= :ssrf/loopback-v4 (cnet/classify-host-ssrf "127.255.0.1")))
+     (check (= :ssrf/rfc1918-10 (cnet/classify-host-ssrf "10.1.2.3")))
+     (check (= :ssrf/rfc1918-172 (cnet/classify-host-ssrf "172.16.0.1")))
+     (check (= :ssrf/rfc1918-172 (cnet/classify-host-ssrf "172.31.255.254")))
+     ;; Boundary public 172.15/172.32 must NOT falsely classify as RFC1918
+     (check (= :ssrf/public-ok (cnet/classify-host-ssrf "172.15.255.254")))
+     (check (= :ssrf/public-ok (cnet/classify-host-ssrf "172.32.0.1")))
+     (check (= :ssrf/rfc1918-192 (cnet/classify-host-ssrf "192.168.1.10")))
+     (check (= :ssrf/link-local-metadata (cnet/classify-host-ssrf "169.254.169.254")))
+     (check (= :ssrf/loopback-v6 (cnet/classify-host-ssrf "::1")))
+     (check (= :ssrf/loopback-v6 (cnet/classify-host-ssrf "[::1]")))
+     (check (= :ssrf/ipv6-ula-fc00 (cnet/classify-host-ssrf "fc00::1")))
+     (check (= :ssrf/ipv6-ula-fc00 (cnet/classify-host-ssrf "[fd12:3456::1]")))
+     (check (= :ssrf/link-local-metadata (cnet/classify-host-ssrf "::ffff:169.254.169.254")))
+     (check (= :ssrf/forbidden-gftd-host (cnet/classify-host-ssrf "api.gftd.example")))
+     (check (cnet/forbidden-gftd-host? "sub.GFTD.io"))
+     (check (cnet/is-ssrf-blocked? "169.254.169.254"))
+     (check (not (cnet/is-ssrf-blocked? "registry.kotoba-lang.org")))))
+
+(defn- test-adr0093-header-redaction [] :i64
+  (let [raw-h (document-edn-read "{\"Authorization\" \"Bearer tok123\" \"Cookie\" \"sess=abc\" \"X-Api-Key\" \"key-123\" \"Accept\" \"application/json\"}")
+        red-res (cnet/redact-headers raw-h)
+        red-doc (result-value-of [:result :document :keyword] red-res (document-null))
+        red-h (at red-doc :headers)
+        inj-h (document-edn-read "{\"X-Test\" \"ok\\r\\nInjected: bad\"}")]
+    (+ (check (result-ok?-of [:result :document :keyword] red-res))
+       (check (= 3 (i64-of (at red-doc :redacted-count))))
+       (check (= 0 (i64-of (at red-doc :secrets-exposed))))
+       (check (= "[REDACTED:ADR-0093]" (str-of (option-value-of [:option :document] (document-get red-h (document-string "Authorization")) (document-null)))))
+       (check (= "[REDACTED:ADR-0093]" (str-of (option-value-of [:option :document] (document-get red-h (document-string "Cookie")) (document-null)))))
+       (check (= "[REDACTED:ADR-0093]" (str-of (option-value-of [:option :document] (document-get red-h (document-string "X-Api-Key")) (document-null)))))
+       (check (= "application/json" (str-of (option-value-of [:option :document] (document-get red-h (document-string "Accept")) (document-null)))))
+       (check (cnet/headers-redacted-clean? red-h))
+       (check (not (cnet/headers-redacted-clean? raw-h)))
+       (check (not (result-ok?-of [:result :document :keyword] (cnet/redact-headers inj-h))))
+       (check (= :http/header-injection (result-error-of [:result :document :keyword] (cnet/redact-headers inj-h) :none))))))
+
+(defn- test-green-cross-http-policy [] :i64
+  (let [def-pol (cnet/make-default-policy)
+        allow-https (cnet/make-allowlist-policy false (document-edn-read "[\"registry.kotoba-lang.org\"]") (document-edn-read "[443]"))
+        allow-loop (cnet/make-allowlist-policy true (document-edn-read "[\"127.0.0.1\"]") (document-edn-read "[18080]"))
+        wild-pol (cnet/make-allowlist-policy false (document-edn-read "[\"*\"]") (document-edn-read "[443]"))
+        req-https (document-edn-read "{:scheme \"https\" :host \"registry.kotoba-lang.org\" :port 443 :headers {\"Authorization\" \"Bearer tok123\" \"Accept\" \"application/cbor\"}}")
+        req-http-ext (document-edn-read "{:scheme \"http\" :host \"registry.kotoba-lang.org\" :port 443 :headers {}}")
+        req-file (document-edn-read "{:scheme \"file\" :host \"registry.kotoba-lang.org\" :port 443 :headers {}}")
+        req-loop (document-edn-read "{:scheme \"http\" :host \"127.0.0.1\" :port 18080 :headers {\"X-Api-Key\" \"key-1\"}}")
+        req-meta (document-edn-read "{:scheme \"https\" :host \"169.254.169.254\" :port 443 :headers {}}")
+        req-rfc (document-edn-read "{:scheme \"https\" :host \"10.0.0.1\" :port 443 :headers {}}")
+        req-ula (document-edn-read "{:scheme \"https\" :host \"fc00::1\" :port 443 :headers {}}")
+        req-gftd (document-edn-read "{:scheme \"https\" :host \"auth.gftd.org\" :port 443 :headers {}}")
+        req-8788 (document-edn-read "{:scheme \"https\" :host \"registry.kotoba-lang.org\" :port 8788 :headers {}}")
+        req-unlisted (document-edn-read "{:scheme \"https\" :host \"other.example.com\" :port 443 :headers {}}")
+        ok-https (cnet/evaluate-http-policy allow-https req-https)
+        ok-loop (cnet/evaluate-http-policy allow-loop req-loop)]
+    (+ ;; Default egress-off refuses even allowlisted-looking HTTPS request
+      (check (verdict-is? (cnet/evaluate-http-policy def-pol req-https) :deny :net/egress-denied))
+      ;; Positive allowlisted HTTPS with redacted headers
+      (check (verdict-is? ok-https :allow :net/admitted))
+      (check (= 0 (i64-of (at ok-https :secrets-exposed))))
+      (check (cnet/headers-redacted-clean? (at ok-https :redacted-headers)))
+      ;; Positive explicit loopback test flag
+      (check (verdict-is? ok-loop :allow :net/admitted))
+      (check (cnet/headers-redacted-clean? (at ok-loop :redacted-headers)))
+      ;; Fail-closed negative checks
+      (check (verdict-is? (cnet/evaluate-http-policy allow-https req-loop) :deny :net/insecure-http-refused))
+      (check (verdict-is? (cnet/evaluate-http-policy allow-https req-http-ext) :deny :net/insecure-http-refused))
+      (check (verdict-is? (cnet/evaluate-http-policy allow-https req-file) :deny :net/scheme-forbidden))
+      (check (verdict-is? (cnet/evaluate-http-policy (cnet/make-allowlist-policy false (document-edn-read "[\"169.254.169.254\"]") (document-edn-read "[443]")) req-meta) :deny :net/ssrf-blocked))
+      (check (verdict-is? (cnet/evaluate-http-policy (cnet/make-allowlist-policy false (document-edn-read "[\"10.0.0.1\"]") (document-edn-read "[443]")) req-rfc) :deny :net/ssrf-blocked))
+      (check (verdict-is? (cnet/evaluate-http-policy (cnet/make-allowlist-policy false (document-edn-read "[\"fc00::1\"]") (document-edn-read "[443]")) req-ula) :deny :net/ssrf-blocked))
+      (check (verdict-is? (cnet/evaluate-http-policy allow-https req-gftd) :deny :net/forbidden-gftd-host))
+      (check (verdict-is? (cnet/evaluate-http-policy allow-https req-8788) :deny :net/forbidden-port-8788))
+      (check (verdict-is? (cnet/evaluate-http-policy allow-https req-unlisted) :deny :net/host-not-allowlisted))
+      (check (verdict-is? (cnet/evaluate-http-policy wild-pol req-https) :deny :net/wildcard-forbidden)))))
+
+(defn main [] :i64
+  (+ (test-ssrf-classifiers)
+     (test-adr0093-header-redaction)
+     (test-green-cross-http-policy)))

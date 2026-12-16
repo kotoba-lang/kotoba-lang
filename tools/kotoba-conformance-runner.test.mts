@@ -35,26 +35,31 @@ describe("Kotoba Deterministic Conformance Matrix Runner", () => {
     assert.equal(b1[2], 0x61);
   });
 
-  it("runs full positive + negative conformance matrix and emits byte-identical DAG-CBOR/SHA-256 receipts", () => {
-    const r1 = runConformanceMatrix({ repoRoot: REPO_ROOT, mode: "dry-run", platform: "darwin-arm64" });
-    const r2 = runConformanceMatrix({ repoRoot: REPO_ROOT, mode: "dry-run", platform: "darwin-arm64" });
-    const rLinux = runConformanceMatrix({ repoRoot: REPO_ROOT, mode: "dry-run", platform: "x86_64-linux" });
+  it("runs full positive + negative conformance matrix and emits byte-identical DAG-CBOR/SHA-256 receipts", async () => {
+    const r1 = await runConformanceMatrix({ repoRoot: REPO_ROOT, mode: "dry-run", platform: "darwin-arm64" });
+    const r2 = await runConformanceMatrix({ repoRoot: REPO_ROOT, mode: "dry-run", platform: "darwin-arm64" });
+    const rLinux = await runConformanceMatrix({ repoRoot: REPO_ROOT, mode: "dry-run", platform: "x86_64-linux" });
 
     assert.equal(r1.schema, KOTOBA_CONFORMANCE_RECEIPT_SCHEMA);
     assert.equal(r1.ok, true);
     assert.equal(r1.totals.failedChecks, 0);
-    assert.ok(r1.totals.positiveChecks >= 7);
-    assert.ok(r1.totals.negativeChecks >= 7);
+    assert.ok(r1.totals.positiveChecks >= 9);
+    assert.ok(r1.totals.negativeChecks >= 10);
     assert.equal(r1.domains.pkgRegistry.ok, true);
     assert.equal(r1.domains.pkgRegistry.canonicalNegativeControlsPassed, 13);
     assert.equal(r1.domains.pkgRegistry.signedNegativeControlsPassed, 4);
     assert.equal(r1.domains.fmtLint.ok, true);
     assert.equal(r1.domains.fmtLint.errorCount, 0);
     assert.equal(r1.domains.fmtLint.warnCount, 0);
-    assert.ok(r1.domains.fmtLint.filesChecked >= 21);
+    assert.ok(r1.domains.fmtLint.filesChecked >= 24);
     assert.equal(r1.domains.nativeInventory.ok, true);
-    assert.ok(r1.domains.nativeInventory.registeredTestSuites >= 21);
+    assert.ok(r1.domains.nativeInventory.registeredTestSuites >= 24);
     assert.equal(r1.domains.nativeInventory.missingTestFiles.length, 0);
+    assert.equal(r1.domains.asyncIoHost.ok, true);
+    assert.equal(r1.domains.asyncIoHost.secretsExposed, 0);
+    assert.equal(r1.domains.asyncIoHost.cleanupVerified, true);
+    assert.ok(r1.domains.asyncIoHost.totalChecks >= 11);
+    assert.equal(r1.domains.asyncIoHost.passedChecks, r1.domains.asyncIoHost.totalChecks);
 
     // Byte-identical DAG-CBOR & SHA-256 determinism for same platform
     assert.equal(isValidSha256Hex(r1.digest.dagCborSha256), true);
@@ -69,12 +74,12 @@ describe("Kotoba Deterministic Conformance Matrix Runner", () => {
     assert.equal(verifyConformanceReceiptDigest(rLinux).ok, true);
   });
 
-  it("supports CLI --dry-run and --verify and fails closed on tampered receipt input", () => {
-    const dry = runCli(["--dry-run"], REPO_ROOT);
+  it("supports CLI --dry-run and --verify and fails closed on tampered receipt input", async () => {
+    const dry = await runCli(["--dry-run"], REPO_ROOT);
     assert.equal(dry.exitCode, 0);
     assert.equal(dry.receipt.ok, true);
 
-    const ver = runCli(["--verify"], REPO_ROOT);
+    const ver = await runCli(["--verify"], REPO_ROOT);
     assert.equal(ver.exitCode, 0);
     assert.equal(ver.receipt.ok, true);
 
@@ -82,7 +87,7 @@ describe("Kotoba Deterministic Conformance Matrix Runner", () => {
     try {
       const validPath = join(tmp, "valid-receipt.json");
       writeFileSync(validPath, JSON.stringify(dry.receipt, null, 2), "utf8");
-      const verValid = runCli(["--verify", "--input", validPath], REPO_ROOT);
+      const verValid = await runCli(["--verify", "--input", validPath], REPO_ROOT);
       assert.equal(verValid.exitCode, 0);
 
       const tampered: ConformanceReceipt = {
@@ -91,7 +96,7 @@ describe("Kotoba Deterministic Conformance Matrix Runner", () => {
       };
       const tamperedPath = join(tmp, "tampered-receipt.json");
       writeFileSync(tamperedPath, JSON.stringify(tampered, null, 2), "utf8");
-      const verTampered = runCli(["--verify", "--input", tamperedPath], REPO_ROOT);
+      const verTampered = await runCli(["--verify", "--input", tamperedPath], REPO_ROOT);
       assert.equal(verTampered.exitCode, 1);
       assert.equal(verTampered.receipt.ok, false);
     } finally {
