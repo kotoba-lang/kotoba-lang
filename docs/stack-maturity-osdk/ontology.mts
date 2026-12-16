@@ -1,14 +1,21 @@
+// Generated from lang/stack-maturity-ontology.kotoba (Ontology CID: bafyreic7i7oa5pym3llpspfj4zzzmxgx75ee6lpothhaqtmukamsrwevrm); DO NOT EDIT BY HAND.
+//
 // Palantir OSDK-aligned TypeScript Ontology for the Kotoba / Amu / AIUEOS
 // Stack Maturity 90+ Campaign (KOTOBA-1045, KOTOBA-987, KOTOBA-988, KOTOBA-989).
 //
 // Zero external runtime dependencies: runnable directly under Node 22/26 native
 // TypeScript stripping (`node docs/stack-maturity-osdk/compute.mts`).
-// Mirrors the ObjectType / LinkType / ActionType frame of docs/amu-constraints-osdk/ontology.mts
-// while enforcing fail-closed KOTOBA-296 anti-conflation and strict separation of
+// Enforces fail-closed KOTOBA-296 anti-conflation and strict separation of
 // Engineering Readiness (PR/CI/KVM controllable) vs Full World-Class Maturity
 // (including requiresOwner physical 7735HS boot + D6 external users + production SLOs).
 
-export type DomainId = "language" | "compiler" | "os";
+export const STACK_MATURITY_ONTOLOGY_SOURCE = "lang/stack-maturity-ontology.kotoba" as const;
+export const STACK_MATURITY_ONTOLOGY_CID = "bafyreic7i7oa5pym3llpspfj4zzzmxgx75ee6lpothhaqtmukamsrwevrm" as const;
+
+export type DomainId =
+  | "language"
+  | "compiler"
+  | "os";
 
 export type GateKind =
   | "engineering-controllable"
@@ -72,7 +79,13 @@ export interface BenchmarkSubject {
   readonly scores: Readonly<Record<string, number>>;
 }
 
-export type MaturityLevel = "L0" | "L1" | "L2" | "L3" | "L4" | "L5";
+export type MaturityLevel =
+  | "L0"
+  | "L1"
+  | "L2"
+  | "L3"
+  | "L4"
+  | "L5";
 
 export type TrlLevel =
   | "TRL 1"
@@ -146,7 +159,7 @@ const strArr = (description: string): OsdkPropertyDef => ({ type: "string[]", re
 export const STACK_MATURITY_OSDK_SCHEMA: StackMaturityOntologySchema = {
   schemaVersion: "kotoba.stack-maturity-osdk/v1",
   asOf: "2026-12-15",
-  trackingIssues: ["KOTOBA-1045", "KOTOBA-987", "KOTOBA-988", "KOTOBA-989"],
+  trackingIssues: ["KOTOBA-1045","KOTOBA-987","KOTOBA-988","KOTOBA-989"],
   objectTypes: {
     RubricDimension: {
       apiName: "RubricDimension",
@@ -259,7 +272,7 @@ export const STACK_MATURITY_OSDK_SCHEMA: StackMaturityOntologySchema = {
     {
       apiName: "promotePhysicalHardwareGate",
       displayName: "Promote Physical Hardware Gate (7735HS P5)",
-      modes: ["VALIDATE_ONLY", "VALIDATE_AND_EXECUTE"],
+      modes: ["VALIDATE_ONLY","VALIDATE_AND_EXECUTE"],
       authoritySource: "host-grant-intersection",
       receiptRequired: true,
       description: "Owner-gated promotion of strictHardwareVerified on AMD Ryzen 7 7735HS after real bare-metal P5 boot receipts are admitted (KOTOBA-296).",

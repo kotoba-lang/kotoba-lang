@@ -806,15 +806,15 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     );
   }
   if (
-    oacStrictCompatBp < 69 ||
+    oacStrictCompatBp < 85 ||
     oacStrictCompatBp > 1000 ||
-    oacFoundationQemuBp < 420 ||
+    oacFoundationQemuBp < 565 ||
     oacFoundationQemuBp > 1000 ||
     oacStrictCompatBp > oacFoundationQemuBp
   ) {
     throw new StackMaturityValidationError(
       "REPO_CONSISTENCY_MISMATCH",
-      `OaC compatibility scores out of expected bounds (strict=${oacStrictCompatBp}, qemu=${oacFoundationQemuBp}; require 69 <= strict <= qemu and 420 <= qemu <= 1000)`,
+      `OaC compatibility scores out of expected bounds (strict=${oacStrictCompatBp}, qemu=${oacFoundationQemuBp}; require 85 <= strict <= qemu and 565 <= qemu <= 1000)`,
     );
   }
   const oacRuntimeFallbackAllowed = !oacText.includes("(:runtime-fallback-allowed false)");

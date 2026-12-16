@@ -1,0 +1,830 @@
+;; Native Amu-selfhost Sonzai (kotoba.sonzai/v1) Typed S-Expr SDK & Guardrails
+;; (KOTOBA-985, KOTOBA-1046, KOTOBA-1045).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure values only: zero host I/O, zero ambient authority, zero KBB/JVM/C fallback.
+;;
+;; Implements:
+;;   - L0 pure Kotoba S-form purity delegation (kotoba.lang.ontology-as-code)
+;;   - 22 S-expr scalar/compound/effect tags + 10 disjoint :cid/* kind checks
+;;   - Recursive bounded Record / Union / Option / Result / Vector / Set / Map validation
+;;   - ObjectType & LinkType admission (including BoundedClaim & KOTOBA-296 checks)
+;;   - ObjectSet query filter & aggregations (:count, :sum, :min, :max, :weighted-bp)
+;;   - Deterministic computation (:sonzai.fn/toc-bottleneck-gap, dijkstra-min-cost, kotoba-296-ceiling)
+;;   - 2-phase VALIDATE_ONLY -> VALIDATE_AND_EXECUTE capability-gated action engine
+(ns kotoba.lang.sonzai
+  (:require [kotoba.lang.ontology-as-code :as oac])
+  (:export [sonzai-check-pure-form
+            sonzai-check-type-tag
+            sonzai-check-cid-kind
+            sonzai-check-sform-value
+            sonzai-check-record
+            sonzai-check-union
+            sonzai-check-option
+            sonzai-check-result
+            sonzai-admit-object
+            sonzai-admit-link
+            sonzai-object-set-filter
+            sonzai-object-set-aggregate
+            sonzai-compute
+            sonzai-validate-action
+            sonzai-execute-action]))
+
+;; ── Document Accessors ──────────────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- ok-doc [v :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] v))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- at-doc [m :document k :document] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m k) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- non-empty-str? [d :document] :bool
+  (and (kind? d :string) (> (string-byte-length (str-of d)) 0)))
+
+(defn- non-empty-str-vec? [v :document] :bool
+  (if (or (not (kind? v :vector)) (= 0 (document-count v)))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (if (non-empty-str? (nth-doc v i))
+            (recur (+ i 1))
+            false))))))
+
+(defn- set-to-vec [s :document] :document
+  (if (kind? s :set)
+    (let [t (document-edn-print s)]
+      (document-edn-read
+        (string-concat "[" (string-concat (string-substring t 2 (- (string-byte-length t) 1)) "]"))))
+    s))
+
+(defn- container-to-vec [c :document] :document
+  (if (kind? c :vector)
+    c
+    (if (kind? c :set)
+      (set-to-vec c)
+      (document-vector))))
+
+(defn- vec-has-doc? [v :document target :document] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (document-equal? (nth-doc v i) target)
+            true
+            (recur (+ i 1))))))))
+
+;; ── L0 Purity & Type Tag Registry ───────────────────────────────────────────
+
+(defn sonzai-check-pure-form [src :string] :keyword
+  (oac/pure-form-syntax-error src))
+
+(defn- scalar-tag? [tag :keyword] :bool
+  (or (= tag :sonzai/Nil)
+      (= tag :sonzai/Bool)
+      (= tag :sonzai/I64)
+      (= tag :sonzai/F64)
+      (= tag :sonzai/F32)
+      (= tag :sonzai/Decimal128)
+      (= tag :sonzai/String)
+      (= tag :sonzai/Bytes)
+      (= tag :sonzai/Keyword)
+      (= tag :sonzai/Symbol)
+      (= tag :sonzai/Iri)
+      (= tag :sonzai/Iso8601Date)))
+
+(defn- compound-tag? [tag :keyword] :bool
+  (or (= tag :sonzai/Call)
+      (= tag :sonzai/Vector)
+      (= tag :sonzai/FormSet)
+      (= tag :sonzai/FormMap)
+      (= tag :sonzai/Record)
+      (= tag :sonzai/Union)
+      (= tag :sonzai/Option)
+      (= tag :sonzai/Result)
+      (= tag :sonzai/EffectRow)
+      (= tag :sonzai/CapabilitySet)))
+
+(defn- cid-kind-tag? [tag :keyword] :bool
+  (or (= tag :cid/source-form)
+      (= tag :cid/ontology)
+      (= tag :cid/definition-v2)
+      (= tag :cid/admission)
+      (= tag :cid/value)
+      (= tag :cid/evidence)
+      (= tag :cid/rule-set)
+      (= tag :cid/data-root)
+      (= tag :cid/derivation)
+      (= tag :cid/receipt)))
+
+(defn sonzai-check-type-tag [tag :keyword] :bool
+  (or (scalar-tag? tag) (compound-tag? tag) (cid-kind-tag? tag)))
+
+;; ── Disjoint CID Kind Verification ──────────────────────────────────────────
+
+(defn- valid-cidv1-text? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (or (< n 50) (not (= 98 (string-code-point-at s 0))))
+      false
+      (loop [i 1]
+        (if (>= i n)
+          true
+          (let [c (string-code-point-at s i)]
+            (if (or (and (>= c 97) (<= c 122)) (and (>= c 50) (<= c 55)))
+              (recur (+ i 1))
+              false)))))))
+
+(defn sonzai-check-cid-kind [expected-kind :keyword cid-doc :document] :keyword
+  (if (or (not (cid-kind-tag? expected-kind)) (not (kind? cid-doc :map)))
+    :sonzai/cid-kind-conflation
+    (let [k (at cid-doc :cid-kind)
+          v (at cid-doc :cid)]
+      (if (not (document-equal? k (kw expected-kind)))
+        :sonzai/cid-kind-conflation
+        (if (and (kind? v :string) (valid-cidv1-text? (str-of v)))
+          :ok
+          :sonzai/cid-kind-conflation)))))
+
+;; ── Scalar Lexical Validators (IRI, ISO-8601, Bytes) ────────────────────────
+
+(defn- ascii-letter? [c :i64] :bool
+  (or (and (>= c 65) (<= c 90)) (and (>= c 97) (<= c 122))))
+
+(defn- ascii-digit? [c :i64] :bool
+  (and (>= c 48) (<= c 57)))
+
+(defn- scheme-char? [c :i64] :bool
+  (or (ascii-letter? c) (ascii-digit? c) (= c 43) (= c 45) (= c 46)))
+
+(defn- valid-iri-str? [s :string] :bool
+  (let [n (string-byte-length s)
+        colon (string-index-of s ":")]
+    (if (or (<= colon 0) (>= (+ colon 1) n) (not (ascii-letter? (string-code-point-at s 0))))
+      false
+      (let [scheme-ok
+            (loop [i 1]
+              (if (>= i colon)
+                true
+                (if (scheme-char? (string-code-point-at s i))
+                  (recur (+ i 1))
+                  false)))]
+        (if (not scheme-ok)
+          false
+          (loop [j 0]
+            (if (>= j n)
+              true
+              (let [ch (string-code-point-at s j)]
+                (if (or (<= ch 32) (= ch 127))
+                  false
+                  (recur (+ j 1)))))))))))
+
+(defn- valid-iso8601-str? [s :string] :bool
+  (let [n (string-byte-length s)]
+    (if (< n 10)
+      false
+      (and (ascii-digit? (string-code-point-at s 0))
+           (ascii-digit? (string-code-point-at s 1))
+           (ascii-digit? (string-code-point-at s 2))
+           (ascii-digit? (string-code-point-at s 3))
+           (= 45 (string-code-point-at s 4))
+           (ascii-digit? (string-code-point-at s 5))
+           (ascii-digit? (string-code-point-at s 6))
+           (= 45 (string-code-point-at s 7))
+           (ascii-digit? (string-code-point-at s 8))
+           (ascii-digit? (string-code-point-at s 9))))))
+
+(defn- byte-vec? [v :document exact-len :i64] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (if (or (> n 32) (and (>= exact-len 0) (not (= n exact-len))))
+        false
+        (loop [i 0]
+          (if (>= i n)
+            true
+            (let [el (nth-doc v i)
+                  b (i64-of el)]
+              (if (and (kind? el :i64) (>= b 0) (<= b 255))
+                (recur (+ i 1))
+                false))))))))
+
+(defn- check-bytes-val [val :document exact-len :i64] :keyword
+  (if (byte-vec? val exact-len)
+    :ok
+    :sonzai/type-mismatch))
+
+(defn- forbidden-cap-kw? [k :keyword] :bool
+  (or (= k :ambient)
+      (= k :ambient/all)
+      (= k :ambient/fs)
+      (= k :ambient/net)
+      (= k :ambient/io)
+      (= k :ambient/exec)
+      (= k :ambient/ipc)
+      (= k :cap/wildcard)
+      (= k :*)))
+
+(defn- check-kw-set [val :document forbid-ambient :bool] :keyword
+  (if (not (kind? val :set))
+    :sonzai/type-mismatch
+    (let [vec (set-to-vec val)
+          n (document-count vec)]
+      (if (> n 32)
+        :sonzai/bound-exceeded
+        (loop [i 0]
+          (if (>= i n)
+            :ok
+            (let [el (nth-doc vec i)]
+              (if (not (kind? el :keyword))
+                :sonzai/type-mismatch
+                (if (and forbid-ambient (forbidden-cap-kw? (kw-of el)))
+                  :sonzai/authority-mint-from-cid
+                  (recur (+ i 1)))))))))))
+
+(defn- check-primitive-tag [tag :keyword val :document] :keyword
+  (if (= tag :sonzai/Nil)
+    (if (kind? val :null) :ok :sonzai/type-mismatch)
+    (if (= tag :sonzai/Bool)
+      (if (kind? val :bool) :ok :sonzai/type-mismatch)
+      (if (= tag :sonzai/I64)
+        (if (kind? val :i64) :ok :sonzai/type-mismatch)
+        (if (= tag :sonzai/F64)
+          (if (kind? val :f64) :ok :sonzai/type-mismatch)
+          (if (= tag :sonzai/F32)
+            (check-bytes-val val 4)
+            (if (= tag :sonzai/Decimal128)
+              (check-bytes-val val 16)
+              (if (= tag :sonzai/Bytes)
+                (check-bytes-val val -1)
+                (if (= tag :sonzai/String)
+                  (if (kind? val :string) :ok :sonzai/type-mismatch)
+                  (if (= tag :sonzai/Keyword)
+                    (if (kind? val :keyword) :ok :sonzai/type-mismatch)
+                    (if (= tag :sonzai/Symbol)
+                      (if (kind? val :symbol) :ok :sonzai/type-mismatch)
+                      (if (= tag :sonzai/Iri)
+                        (if (and (kind? val :string) (valid-iri-str? (str-of val))) :ok :sonzai/invalid-iri)
+                        (if (= tag :sonzai/Iso8601Date)
+                          (if (and (kind? val :string) (valid-iso8601-str? (str-of val))) :ok :sonzai/invalid-date)
+                          :sonzai/unknown-type-tag)))))))))))))
+
+(defn- check-unparam-compound [tag :keyword val :document] :keyword
+  (if (= tag :sonzai/Call)
+    (if (kind? val :list) :ok :sonzai/type-mismatch)
+    (if (= tag :sonzai/Vector)
+      (if (and (kind? val :vector) (<= (document-count val) 32)) :ok :sonzai/type-mismatch)
+      (if (= tag :sonzai/FormSet)
+        (if (and (kind? val :set) (<= (document-count val) 32)) :ok :sonzai/type-mismatch)
+        (if (= tag :sonzai/FormMap)
+          (if (and (kind? val :map) (<= (document-count val) 32)) :ok :sonzai/type-mismatch)
+          (if (= tag :sonzai/Record)
+            (if (kind? val :map) :ok :sonzai/type-mismatch)
+            (if (= tag :sonzai/EffectRow)
+              (check-kw-set val false)
+              (if (= tag :sonzai/CapabilitySet)
+                (check-kw-set val true)
+                :sonzai/unknown-type-tag))))))))
+
+;; ── Recursive Bounded S-Expr Value Checker ──────────────────────────────────
+
+(defn- check-value-rec [spec :document val :document depth :i64] :keyword
+  (if (> depth 8)
+    :sonzai/depth-exceeded
+    (if (kind? spec :keyword)
+      (let [tag (kw-of spec)]
+        (if (cid-kind-tag? tag)
+          (sonzai-check-cid-kind tag val)
+          (if (scalar-tag? tag)
+            (check-primitive-tag tag val)
+            (check-unparam-compound tag val))))
+      (if (not (kind? spec :map))
+        :sonzai/invalid-type-spec
+        (let [skind (kw-of (at spec :kind))]
+          (if (= skind :sonzai/Vector)
+            (if (or (not (kind? val :vector)) (> (document-count val) 32))
+              :sonzai/type-mismatch
+              (if (not (document-contains spec :elem))
+                :ok
+                (let [elem-spec (at spec :elem)
+                      n (document-count val)]
+                  (loop [i 0]
+                    (if (>= i n)
+                      :ok
+                      (let [r (check-value-rec elem-spec (nth-doc val i) (+ depth 1))]
+                        (if (= r :ok) (recur (+ i 1)) r)))))))
+            (if (= skind :sonzai/FormSet)
+              (if (or (not (kind? val :set)) (> (document-count val) 32))
+                :sonzai/type-mismatch
+                (if (not (document-contains spec :elem))
+                  :ok
+                  (let [elem-spec (at spec :elem)
+                        svec (set-to-vec val)
+                        n (document-count svec)]
+                    (loop [i 0]
+                      (if (>= i n)
+                        :ok
+                        (let [r (check-value-rec elem-spec (nth-doc svec i) (+ depth 1))]
+                          (if (= r :ok) (recur (+ i 1)) r)))))))
+              (if (= skind :sonzai/FormMap)
+                (if (or (not (kind? val :map)) (> (document-count val) 32))
+                  :sonzai/type-mismatch
+                  (let [has-k (document-contains spec :key)
+                        has-v (document-contains spec :val)
+                        ks (at spec :key)
+                        vs (at spec :val)
+                        n (document-count val)]
+                    (loop [i 0]
+                      (if (>= i n)
+                        :ok
+                        (let [e (entry-at val i)
+                              rk (if has-k (check-value-rec ks (nth-doc e 0) (+ depth 1)) :ok)]
+                          (if (not (= rk :ok))
+                            rk
+                            (let [rv (if has-v (check-value-rec vs (nth-doc e 1) (+ depth 1)) :ok)]
+                              (if (= rv :ok) (recur (+ i 1)) rv))))))))
+                (if (= skind :sonzai/Record)
+                  (if (not (kind? val :map))
+                    :sonzai/type-mismatch
+                    (let [fields (at spec :fields)
+                          has-req (document-contains spec :required)
+                          req (at spec :required)
+                          closed? (if (document-contains spec :closed) (bool-of (at spec :closed)) true)]
+                      (if (or (not (kind? fields :map)) (> (document-count fields) 32))
+                        :sonzai/invalid-type-spec
+                        (let [nf (document-count fields)
+                              req-ok
+                              (if has-req
+                                (if (not (kind? req :vector))
+                                  false
+                                  (let [nr (document-count req)]
+                                    (loop [i 0]
+                                      (if (>= i nr)
+                                        true
+                                        (if (document-contains val (nth-doc req i))
+                                          (recur (+ i 1))
+                                          false)))))
+                                (loop [i 0]
+                                  (if (>= i nf)
+                                    true
+                                    (if (document-contains val (nth-doc (entry-at fields i) 0))
+                                      (recur (+ i 1))
+                                      false))))]
+                          (if (not req-ok)
+                            :sonzai/missing-required-field
+                            (let [nv (document-count val)]
+                              (loop [i 0]
+                                (if (>= i nv)
+                                  :ok
+                                  (let [e (entry-at val i)
+                                        fk (nth-doc e 0)
+                                        fv (nth-doc e 1)
+                                        in-schema (document-contains fields fk)]
+                                    (if (and closed? (not in-schema))
+                                      :sonzai/unexpected-record-field
+                                      (if (not in-schema)
+                                        (recur (+ i 1))
+                                        (let [r (check-value-rec (at-doc fields fk) fv (+ depth 1))]
+                                          (if (= r :ok) (recur (+ i 1)) r)))))))))))))
+                  (if (= skind :sonzai/Union)
+                    (let [members (at spec :members)]
+                      (if (or (not (kind? members :vector)) (= 0 (document-count members)) (> (document-count members) 32))
+                        :sonzai/invalid-type-spec
+                        (let [nm (document-count members)]
+                          (loop [i 0]
+                            (if (>= i nm)
+                              :sonzai/union-mismatch
+                              (if (= :ok (check-value-rec (nth-doc members i) val (+ depth 1)))
+                                :ok
+                                (recur (+ i 1))))))))
+                    (if (= skind :sonzai/Option)
+                      (let [inner (at spec :inner)]
+                        (if (or (kind? val :null) (document-equal? val (kw :none)))
+                          :ok
+                          (if (and (kind? val :map) (document-contains val (kw :some)))
+                            (if (= 1 (document-count val))
+                              (check-value-rec inner (at val :some) (+ depth 1))
+                              :sonzai/invalid-option)
+                            (check-value-rec inner val (+ depth 1)))))
+                      (if (= skind :sonzai/Result)
+                        (if (or (not (kind? val :map)) (not (= 1 (document-count val))))
+                          :sonzai/invalid-result
+                          (let [has-ok (document-contains val (kw :ok))
+                                has-err (document-contains val (kw :err))]
+                            (if has-ok
+                              (check-value-rec (at spec :ok) (at val :ok) (+ depth 1))
+                              (if has-err
+                                (check-value-rec (at spec :err) (at val :err) (+ depth 1))
+                                :sonzai/invalid-result))))
+                        :sonzai/unknown-type-tag))))))))))))
+
+(defn sonzai-check-sform-value [type-spec :document val :document] :keyword
+  (check-value-rec type-spec val 0))
+
+(defn sonzai-check-record [schema :document val :document] :keyword
+  (if (or (not (kind? schema :map)) (not (document-contains schema :fields)))
+    :sonzai/invalid-type-spec
+    (check-value-rec (document-assoc schema (kw :kind) (kw :sonzai/Record)) val 0)))
+
+(defn sonzai-check-union [members :document val :document] :keyword
+  (if (not (kind? members :vector))
+    :sonzai/invalid-type-spec
+    (check-value-rec (document-map (kw :kind) (kw :sonzai/Union) (kw :members) members) val 0)))
+
+(defn sonzai-check-option [inner-type :document val :document] :keyword
+  (check-value-rec (document-map (kw :kind) (kw :sonzai/Option) (kw :inner) inner-type) val 0))
+
+(defn sonzai-check-result [ok-type :document err-type :document val :document] :keyword
+  (check-value-rec
+    (document-map (kw :kind) (kw :sonzai/Result) (kw :ok) ok-type (kw :err) err-type)
+    val
+    0))
+
+;; ── KOTOBA-296 Anti-Conflation & Object/Link Admission ──────────────────────
+
+(defn- check-kotoba-296-ceiling [obj :document] :keyword
+  (if (not (kind? obj :map))
+    :ok
+    (let [has-hw-flag (document-contains obj (kw :strict-hardware-verified))
+          hw-verified (if has-hw-flag (bool-of (at obj :strict-hardware-verified)) false)]
+      (if (and has-hw-flag hw-verified)
+        :ok
+        (let [gate-score (i64-of (at obj :hardware-gate-score))
+              signoff (i64-of (at obj :hardware-validation-signoff))
+              drivers (i64-of (at obj :hardware-drivers))
+              drivers-score (i64-of (at obj :hardware-drivers-score))
+              p5-verified (bool-of (at obj :physical-p5-verified))]
+          (if (or (> gate-score 0)
+                  (> signoff 0)
+                  (> drivers 15)
+                  (> drivers-score 15)
+                  p5-verified)
+            :sonzai/kotoba-296-hardware-conflation
+            :ok))))))
+
+(defn- check-claim-boundaries [obj :document] :keyword
+  (if (or (document-contains obj (kw :tcb))
+          (document-contains obj (kw :residual-risk))
+          (document-equal? (at obj :kind) (kw :safety-claim))
+          (document-equal? (at obj :kind) (kw :product-claim)))
+    (if (and (non-empty-str-vec? (at obj :tcb))
+             (non-empty-str-vec? (at obj :residual-risk)))
+      :ok
+      :sonzai/claim-incomplete-boundary)
+    :ok))
+
+(defn- valid-pk-value? [pk :document] :bool
+  (or (non-empty-str? pk)
+      (kind? pk :keyword)
+      (kind? pk :i64)
+      (= :ok (sonzai-check-cid-kind (kw-of (at pk :cid-kind)) pk))))
+
+(defn sonzai-admit-object [object-type :document obj :document] :keyword
+  (if (or (not (kind? object-type :map)) (not (kind? obj :map)))
+    :sonzai/invalid-object-type
+    (let [api-name (at object-type :api-name)
+          pk-field (kw-of (at object-type :primary-key))]
+      (if (or (not (non-empty-str? api-name)) (= pk-field :none))
+        :sonzai/invalid-object-type
+        (if (not (document-equal? (at obj :type) api-name))
+          :sonzai/object-type-mismatch
+          (if (or (not (document-contains obj pk-field))
+                  (not (valid-pk-value? (at obj pk-field))))
+            :sonzai/missing-primary-key
+            (let [k296 (check-kotoba-296-ceiling obj)]
+              (if (not (= k296 :ok))
+                k296
+                (let [claim-res (check-claim-boundaries obj)]
+                  (if (not (= claim-res :ok))
+                    claim-res
+                    (if (document-contains object-type :schema)
+                      (sonzai-check-record (at object-type :schema) obj)
+                      :ok)))))))))))
+
+(defn sonzai-admit-link [link-type :document src-obj :document dst-obj :document] :keyword
+  (if (or (not (kind? link-type :map))
+          (not (kind? src-obj :map))
+          (not (kind? dst-obj :map)))
+    :sonzai/dangling-reference
+    (let [src-expected (at link-type :source-type)
+          dst-expected (at link-type :target-type)
+          src-actual (at src-obj :type)
+          dst-actual (at dst-obj :type)]
+      (if (or (not (non-empty-str? src-expected))
+              (not (non-empty-str? dst-expected))
+              (not (document-equal? src-actual src-expected))
+              (not (document-equal? dst-actual dst-expected)))
+        :sonzai/dangling-reference
+        (if (or (not (valid-pk-value? (at src-obj :id)))
+                (not (valid-pk-value? (at dst-obj :id))))
+          :sonzai/missing-primary-key
+          :ok)))))
+
+;; ── ObjectSet Query & Aggregation ───────────────────────────────────────────
+
+(defn- matches-filter? [row :document field :keyword op :keyword expected :document] :bool
+  (if (not (kind? row :map))
+    false
+    (let [v (at row field)]
+      (if (= op :eq)
+        (document-equal? v expected)
+        (if (= op :neq)
+          (not (document-equal? v expected))
+          (if (= op :in)
+            (vec-has-doc? (container-to-vec expected) v)
+            (if (or (not (kind? v :i64)) (not (kind? expected :i64)))
+              false
+              (let [x (i64-of v)
+                    y (i64-of expected)]
+                (if (= op :gt)
+                  (> x y)
+                  (if (= op :gte)
+                    (>= x y)
+                    (if (= op :lt)
+                      (< x y)
+                      (if (= op :lte) (<= x y) false))))))))))))
+
+(defn sonzai-object-set-filter
+  [objects :document field :keyword op :keyword expected :document] :document
+  (if (not (kind? objects :vector))
+    (document-vector)
+    (let [n (document-count objects)]
+      (loop [i 0 out (document-vector)]
+        (if (>= i n)
+          out
+          (let [row (nth-doc objects i)]
+            (if (matches-filter? row field op expected)
+              (recur (+ i 1) (document-vector-conj out row))
+              (recur (+ i 1) out))))))))
+
+(defn sonzai-object-set-aggregate
+  [objects :document op :keyword field :keyword weight-field :keyword] :i64
+  (if (not (kind? objects :vector))
+    0
+    (let [n (document-count objects)]
+      (if (= op :count)
+        n
+        (if (= n 0)
+          0
+          (if (= op :sum)
+            (loop [i 0 acc 0]
+              (if (>= i n)
+                acc
+                (recur (+ i 1) (+ acc (i64-of (at (nth-doc objects i) field))))))
+            (if (= op :min)
+              (loop [i 1 best (i64-of (at (nth-doc objects 0) field))]
+                (if (>= i n)
+                  best
+                  (let [x (i64-of (at (nth-doc objects i) field))]
+                    (recur (+ i 1) (if (< x best) x best)))))
+              (if (= op :max)
+                (loop [i 1 best (i64-of (at (nth-doc objects 0) field))]
+                  (if (>= i n)
+                    best
+                    (let [x (i64-of (at (nth-doc objects i) field))]
+                      (recur (+ i 1) (if (> x best) x best)))))
+                (if (= op :weighted-bp)
+                  (let [num
+                        (loop [i 0 acc 0]
+                          (if (>= i n)
+                            acc
+                            (let [row (nth-doc objects i)
+                                  v (i64-of (at row field))
+                                  w (i64-of (at row weight-field))]
+                              (recur (+ i 1) (+ acc (* v w))))))]
+                    (quot num 1000))
+                  0)))))))))
+
+;; ── Pure Deterministic Computation ──────────────────────────────────────────
+
+(defn- compute-toc-bottleneck [dims :document] [:result :document :keyword]
+  (if (or (not (kind? dims :vector)) (= 0 (document-count dims)) (> (document-count dims) 32))
+    (err-doc :sonzai/invalid-rubric)
+    (let [n (document-count dims)]
+      (loop [i 0 wsum 0 total-gap 0 top-id :none top-gap -1]
+        (if (>= i n)
+          (if (not (= wsum 1000))
+            (err-doc :sonzai/invalid-rubric)
+            (ok-doc
+              (document-map
+                (kw :top-dimension) (kw top-id)
+                (kw :top-gap-bp) (document-i64 top-gap)
+                (kw :total-gap-bp) (document-i64 total-gap))))
+          (let [d (nth-doc dims i)
+                did (kw-of (at d :dimension-id))
+                w (i64-of (at d :weight-bp))
+                s (i64-of (at d :score))]
+            (if (or (= did :none) (<= w 0) (< s 0) (> s 100))
+              (err-doc :sonzai/invalid-rubric)
+              (let [gap (quot (* (- 100 s) w) 100)
+                    new-top? (> gap top-gap)]
+                (recur (+ i 1)
+                       (+ wsum w)
+                       (+ total-gap gap)
+                       (if new-top? did top-id)
+                       (if new-top? gap top-gap))))))))))
+
+(defn- valid-positive-edges? [edges :document] :bool
+  (if (not (kind? edges :vector))
+    false
+    (let [n (document-count edges)]
+      (if (> n 32)
+        false
+        (loop [i 0]
+          (if (>= i n)
+            true
+            (let [e (nth-doc edges i)
+                  c (i64-of (at e :cost))]
+              (if (and (kind? e :map) (kind? (at e :from) :keyword) (kind? (at e :to) :keyword) (> c 0))
+                (recur (+ i 1))
+                false))))))))
+
+(defn- relax-dijkstra-pass [edges :document dist :document] :document
+  (let [ne (document-count edges)]
+    (loop [i 0 cur dist]
+      (if (>= i ne)
+        cur
+        (let [e (nth-doc edges i)
+              from-k (at e :from)
+              to-k (at e :to)
+              cost (i64-of (at e :cost))]
+          (if (not (document-contains cur from-k))
+            (recur (+ i 1) cur)
+            (let [alt (+ (i64-of (at-doc cur from-k)) cost)
+                  better? (if (document-contains cur to-k)
+                            (< alt (i64-of (at-doc cur to-k)))
+                            true)]
+              (if better?
+                (recur (+ i 1) (document-assoc cur to-k (document-i64 alt)))
+                (recur (+ i 1) cur)))))))))
+
+(defn- compute-dijkstra-cost [input :document] [:result :document :keyword]
+  (if (not (kind? input :map))
+    (err-doc :sonzai/invalid-graph)
+    (let [nodes (at input :nodes)
+          edges (at input :edges)
+          start (at input :start)
+          target (at input :target)]
+      (if (or (not (kind? nodes :vector))
+              (= 0 (document-count nodes))
+              (> (document-count nodes) 32)
+              (not (valid-positive-edges? edges))
+              (not (kind? start :keyword))
+              (not (kind? target :keyword)))
+        (err-doc :sonzai/non-positive-cost)
+        (let [nn (document-count nodes)
+              init-dist (document-map start (document-i64 0))
+              final-dist
+              (loop [step 0 d init-dist]
+                (if (>= step nn)
+                  d
+                  (recur (+ step 1) (relax-dijkstra-pass edges d))))]
+          (if (document-contains final-dist target)
+            (ok-doc
+              (document-map
+                (kw :reachable) (document-bool true)
+                (kw :min-cost) (at-doc final-dist target)))
+            (ok-doc
+              (document-map
+                (kw :reachable) (document-bool false)
+                (kw :min-cost) (document-i64 -1)))))))))
+
+(defn- compute-k296-eval [input :document] [:result :document :keyword]
+  (let [res (check-kotoba-296-ceiling input)]
+    (if (not (= res :ok))
+      (err-doc res)
+      (let [hw-ver (bool-of (at input :strict-hardware-verified))]
+        (ok-doc
+          (document-map
+            (kw :verified-status) (kw :ok)
+            (kw :ceiling-enforced) (document-bool (not hw-ver))
+            (kw :physical-p5-verified) (document-bool (bool-of (at input :physical-p5-verified)))))))))
+
+(defn sonzai-compute [fn-name :keyword input :document] [:result :document :keyword]
+  (if (= fn-name :sonzai.fn/toc-bottleneck-gap)
+    (compute-toc-bottleneck input)
+    (if (= fn-name :sonzai.fn/dijkstra-min-cost)
+      (compute-dijkstra-cost input)
+      (if (= fn-name :sonzai.fn/kotoba-296-ceiling)
+        (compute-k296-eval input)
+        (err-doc :sonzai/unknown-function)))))
+
+;; ── 2-Phase Capability-Gated Action Validation & Execution ──────────────────
+
+(defn- all-caps-granted? [req-vec :document granted-vec :document] :keyword
+  (let [n (document-count req-vec)]
+    (loop [i 0]
+      (if (>= i n)
+        :ok
+        (let [c (nth-doc req-vec i)
+              ck (kw-of c)]
+          (if (or (not (kind? c :keyword)) (forbidden-cap-kw? ck))
+            :sonzai/authority-mint-from-cid
+            (if (vec-has-doc? granted-vec c)
+              (recur (+ i 1))
+              :sonzai/missing-capability)))))))
+
+(defn sonzai-validate-action
+  [action-spec :document cap-grant :document params :document] [:result :document :keyword]
+  (if (or (not (kind? action-spec :map))
+          (not (kind? cap-grant :map))
+          (not (kind? params :map)))
+    (err-doc :sonzai/invalid-action-spec)
+    (let [auth (at action-spec :authority-source)
+          gsource (at cap-grant :grant-source)
+          modes (container-to-vec (at action-spec :modes))
+          eff (container-to-vec (at action-spec :effect-row))
+          req-caps (container-to-vec (at action-spec :capabilities))
+          granted-caps (container-to-vec (at cap-grant :granted-capabilities))
+          receipt-req (bool-of (at action-spec :receipt-required))
+          effectful? (> (document-count eff) 0)
+          valid-auth? (or (document-equal? auth (kw :host-grant-intersection))
+                          (document-equal? auth (kw :pure-no-authority)))]
+      (if (or (not valid-auth?)
+              (document-equal? gsource (kw :cid-possession))
+              (document-equal? gsource (kw :ambient))
+              (and effectful? (not (document-equal? auth (kw :host-grant-intersection))))
+              (and effectful? (not receipt-req)))
+        (err-doc :sonzai/authority-mint-from-cid)
+        (if (and (vec-has-doc? modes (kw :validate-and-execute))
+                 (not (vec-has-doc? modes (kw :validate-only))))
+          (err-doc :sonzai/missing-validate-only-mode)
+          (if (and effectful? (= 0 (document-count req-caps)))
+            (err-doc :sonzai/missing-capability)
+            (let [cap-res (all-caps-granted? req-caps granted-caps)]
+              (if (not (= cap-res :ok))
+                (err-doc cap-res)
+                (let [k296 (check-kotoba-296-ceiling params)]
+                  (if (not (= k296 :ok))
+                    (err-doc k296)
+                    (let [p-res (if (document-contains action-spec :param-schema)
+                                  (sonzai-check-record (at action-spec :param-schema) params)
+                                  :ok)]
+                      (if (not (= p-res :ok))
+                        (err-doc p-res)
+                        (ok-doc
+                          (document-map
+                            (kw :verdict) (kw :validated)
+                            (kw :phase) (kw :validate-only)
+                            (kw :ambient-authority-minted) (document-bool false)
+                            (kw :intersected-capabilities) req-caps))))))))))))))
+
+(defn sonzai-execute-action
+  [action-spec :document cap-grant :document params :document] [:result :document :keyword]
+  (if (not (kind? action-spec :map))
+    (err-doc :sonzai/invalid-action-spec)
+    (let [modes (container-to-vec (at action-spec :modes))]
+      (if (not (vec-has-doc? modes (kw :validate-and-execute)))
+        (err-doc :sonzai/execute-not-permitted)
+        (result-match-of [:result :document :keyword] (sonzai-validate-action action-spec cap-grant params)
+          val-res (let [rcid (at params :receipt-cid)
+                        cid-res (if (document-contains params :receipt-cid)
+                                  (sonzai-check-cid-kind :cid/receipt rcid)
+                                  :ok)]
+                    (if (not (= cid-res :ok))
+                      (err-doc cid-res)
+                      (ok-doc
+                        (document-map
+                          (kw :schema) (kw :sonzai/execution-receipt-v1)
+                          (kw :verdict) (kw :executed)
+                          (kw :phase) (kw :validate-and-execute)
+                          (kw :action) (at action-spec :api-name)
+                          (kw :intersected-capabilities) (at val-res :intersected-capabilities)
+                          (kw :ambient-authority-minted) (document-bool false)))))
+          e (err-doc e))))))

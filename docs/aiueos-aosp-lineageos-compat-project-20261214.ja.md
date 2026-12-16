@@ -391,3 +391,65 @@ Wave 3 時点で Merge Queue 待機中だった `kotoba#1410`–`#1413`（およ
 3. `bb scripts/check-aiueos-aosp-compat-oac.bb compute`: **exit 0**（`layers_exact_match: true`, `surfaces_exact_match: true (36 surfaces)`, 全 9 Amu ネイティブ計算関数一致確認）。
 4. `python3 -I scripts/native_check.py --work "/Volumes/Extreme SSD/261201-development/tmp/w4-oac/native-work"`: 全 Amu セルフホストネイティブスイート（`aiueos_aosp_gap_test` 含む）`check=ok`, `run=0` を確認（実行後一時ディレクトリ削除済み）。
 5. `node --test docs/stack-maturity-osdk/maturity.test.mts`: 全テスト通過（`52 <= strict (69) <= qemu (420) <= 1000` および KOTOBA-296 `hardwareGateScore === 0` 不変条件を維持）。
+
+---
+
+## 8. Wave 6 再計測・Amu 110/110・M3 14-Object KVM・10-Gate Suite 反映（2026-12-16）
+
+### 8.1 Wave 6 リモート観測スナップショットと KOTOBA-296 厳格分離
+
+`docs/stack-maturity-osdk`（Wave 6）との 2-Wave 乖離を解消するため、4 リポジトリの `origin/main` を実測し、`lang/aiueos-aosp-compat-ontology.kotoba`・`native/src/kotoba/lang/aiueos_aosp_gap.kotoba`・`native/test/kotoba/lang/aiueos_aosp_gap_test.kotoba`・`scripts/check-aiueos-aosp-compat-oac.bb`・`docs/stack-maturity-osdk/{compute.mts,maturity.test.mts}` を同期した。
+
+- **更新後の Ontology CIDv1 (`:cid/ontology`)**: `bafyreiepuy5t7cmtvtzpubun23sy27zk6qbbl5kfjpre5spe3sqcx4h5bu`（94,432 bytes DAG-CBOR, 150 decls）
+- **観測スナップショット**:
+  - `kotoba-lang/kotoba` `main` @ `75fe15e5f3d2dd2860309afdb11d0512f1772596`（`#1418` Amu provenance `110/110 = 1000 bp`・legacy object `0`、`#1419`/`#1420` M3 all-14 pure-Kotoba `KERNEL_M3_7735HS.ELF`・109 exports・`gad` KVM + macOS QEMU TCG ライブブート、`#1421`–`#1423`）
+  - `kotoba-lang/aiueos` `main` @ `2e76bff8137f3e5dc207f603e22ae7c638454546`（`#549`/`#550` 10-Gate Composite P5 Readiness Suite `Gates A-J`: `93/93`、`31` oracle/QEMU / `0` pre-hardware gap / `5` physical/3P readback、Gate H Cuttlefish GUI `3/3`、Gate I OVMF Secure Boot `3/3`、Gate J live Cuttlefish Zygote/ART/DEX `5/5`、`physicalScorePct = 0`、P5 evidence CID `bafyreiart5dqhvavcetvnbucltbndvvw3i3pzhgu2y2w5i2veo326rygx4`）
+  - `kotoba-lang/amu` `main` @ `f2ff59a2ecc1bf92befd1ca4ed64632f95fcd08d`（63-module `FULL-MANIFEST`、`#1929`–`#1935`）
+  - `network-awai/awai-os` `main` @ `0a47bdd3aa30c4d94dff3a47905f851422e9a336`（Otehon マニフェスト `1,264` プロジェクト）
+- **KOTOBA-296 / KOTOBA-1036 厳格保護不変条件（物理実機・CTS 水増しゼロ）**:
+  - `physical-p5-verified: false`、`physicalScorePct = 0`、`strictHardwareVerified = false`、`requires-owner-physical-gate: true`、`runtime-fallback-allowed: false` を維持。QEMU / Cuttlefish / 10-Gate Oracle の進展は `foundation-qemu-bp` のみに反映し、実機 Ryzen 7 7735HS / CTS strict 互換値へは合算しない。
+
+### 8.2 Wave 4 → Wave 6 スコア推移と L0–L9 内訳
+
+| 指標 | Wave 4 | Wave 6 | 差分 | 注記 |
+| --- | ---: | ---: | ---: | --- |
+| **Strict Compat (`strict_compat_bp`)** | 69 bp (6.9%) | **85 bp (8.5%)** | +16 bp | L0/L9 実証差分のみ加算 |
+| **Remaining Gap (`remaining_gap_bp`)** | 931 bp (93.1%) | **915 bp (91.5%)** | -16 bp | `1000 - strict` |
+| **Foundation / QEMU (`foundation_qemu_bp`)** | 420 bp (42.0%) | **565 bp (56.5%)** | +145 bp | M3 14-object KVM / 10-Gate Suite 反映（別軸管理） |
+| **Amu Provenance Purity** | 102/110 (927 bp) | **110/110 (1000 bp)** | +73 bp | legacy compiler1 オブジェクト `0` |
+| **Otehon Partition** | 1,264 / 36 | **1,264 / 36** | 0 | 36 サーフェスへ完全分割 |
+| **ISA Parity (`x86_64` vs `AArch64`)** | 256 vs 82 (Δ174) | **261 vs 82 (Δ179)** | x86 +5 | `x86_64` 34 非欠損 / `AArch64` 21 非欠損 |
+| **C-Free Ratio (`os/aiueos/`)** | 66,502 vs 62,392 (515 bp) | **67,496 vs 65,239 (508 bp)** | -7 bp | `.cljk` 25,031 LOC 含み全コード比 427 bp (`kernel/` 29,003 LOC) |
+
+| Layer | Weight (bp) | Strict (bp) | Foundation/QEMU (bp) | Remaining Gap (bp) | Otehon Projects | Surfaces |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| L0 | 100 | 70 | 89 | 30 | 82 | 4 |
+| L1 | 80 | 5 | 69 | 75 | 10 | 3 |
+| L2 | 120 | 5 | 88 | 115 | 78 | 4 |
+| L3 | 110 | 0 | 32 | 110 | 49 | 3 |
+| L4 | 100 | 3 | 52 | 97 | 56 | 4 |
+| L5 | 110 | 0 | 34 | 110 | 137 | 4 |
+| L6 | 90 | 0 | 50 | 90 | 36 | 3 |
+| L7 | 110 | 0 | 47 | 110 | 617 | 4 |
+| L8 | 100 | 0 | 52 | 100 | 174 | 4 |
+| L9 | 80 | 2 | 52 | 78 | 25 | 3 |
+
+### 8.3 TOC 上位ボトルネックと Dijkstra 最短閉包パス（Wave 6）
+
+- **TOC Top-5 ボトルネック**:
+  1. `:surface/l0-amu-x86-64-kernel-codegen`（direct `4` + transitive `911` = total `915 bp`, 35 downstream surfaces, `:track/t1-amu` / `KOTOBA-1047`)
+  2. `:surface/l0-amu-aarch64-kernel-codegen`（direct `7` + transitive `904` = total `911 bp`, 34 downstream, `:track/t1-amu` / `KOTOBA-1047`)
+  3. `:surface/l1-uefi-pe32-boot`（direct `25` + transitive `860` = total `885 bp`, 31 downstream, `:track/t2-kernel-abi` / `KOTOBA-1048`)
+  4. `:surface/l0-amu-smp-mmio-sysreg`（direct `11` + transitive `810` = total `821 bp`, 29 downstream, `:track/t1-amu` / `KOTOBA-1047`)
+  5. `:surface/l2-pmm-vmm-wx-paging`（direct `30` + transitive `780` = total `810 bp`, 28 downstream, `:track/t2-kernel-abi` / `KOTOBA-1048`)
+- **Dijkstra マイルストーン最短コスト・閉包工数（M1–M5）**:
+  - **M1**（目標 Strict `165 bp`, `:surface/l2-pmm-vmm-wx-paging`）: critical cost `40` / closure effort `62`（remaining `77 bp`, 5 surfaces）
+  - **M2**（目標 Strict `360 bp`, `:surface/l4-binder-ipc-driver`）: critical cost `117` / closure effort `234`（remaining `305 bp`, 13 surfaces）
+  - **M3**（目標 Strict `575 bp`, `:surface/l4-keystore-keymint-trusty`）: critical cost `156` / closure effort `377`（remaining `502 bp`, 20 surfaces）
+  - **M4**（目標 Strict `835 bp`, `:surface/l8-system-server-ams-wms-pms`）: critical cost `111` / closure effort `587`（remaining `722 bp`, 28 surfaces）
+  - **M5**（目標 Strict `1000 bp`, `:surface/l8-lineageos24-sdk-extensions`）: critical cost `125` / closure effort `688`（remaining `895 bp`, 35 surfaces, `physical-device-hardware`）
+
+### 8.4 Wave 6 整合検証
+
+1. `bb scripts/check-aiueos-aosp-compat-oac.bb check` および `bb scripts/check-aiueos-aosp-compat-oac.bb compute`: OaC 適合性検査（正事例 3 件 + 負事例 8 件）および Amu ネイティブ `aiueos_aosp_gap` 1:1 クロスチェック完全一致（`strict=85`, `foundation/qemu=565`, `remaining=915`, `1264` プロジェクト / `36` サーフェス）。
+2. `docs/stack-maturity-osdk/compute.mts`・`maturity.test.mts` 境界を `85 <= oacStrictCompatBp <= oacFoundationQemuBp`・`565 <= oacFoundationQemuBp <= 1000` へ引き上げ、`Repo Consistency: ok=true` および全テスト（`sonzai-sdk`, `sonzai-codegen`, `maturity`, `generated-conformance`）と Amu セルフホスト 25 スイートで整合検証を実施する。
