@@ -87,10 +87,9 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authorities = [ROOT/'site/benchmarks/embench-c-parity-20261015.json',ROOT/'lang/claims.kotoba',ROOT/'lang/docs-release.edn']
+    authorities = [ROOT/'site/benchmarks/embench-c-parity-20261015.json',ROOT/'lang/claims.kotoba',ROOT/'lang/site-registries.kotoba']
     pinned = {
         'embench-c-parity-20261015.json': '6352f6e90e7b456b77cbddc1edc2a91bfc3bd9f9a5f98dcc22fa788d51923411',
-        'docs-release.edn': 'db5581afe2799519a604f8e16fab40691dfb877246d26690c4bf85ed80d756f9',
     }
     if any(sha(x) != pinned[x.name] for x in authorities if x.name in pinned): raise ValueError('authority drift')
     tracked = [*authorities, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
@@ -105,7 +104,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
     shutil.copyfile(ROOT / 'site/generate.cljk', out / 'generator.cljk')
-    for authority,name in zip(authorities,('embench-parity.json','claims.kotoba','docs-release.edn')): shutil.copyfile(authority,out/name)
+    for authority,name in zip(authorities,('embench-parity.json','claims.kotoba','site-registries.kotoba')): shutil.copyfile(authority,out/name)
     lock = out / 'project.ksl'
     lock.write_text('KSL1\nentry /src/site/native/home_evidence_template_file.kotoba\nroot /src\n' +
                     ''.join('file ' + sha(out / path) + ' /' + path + '\n' for _, path in sorted(source, key=lambda x: x[1])))
@@ -143,7 +142,7 @@ def main():
             return {'tag':tag,'sha256':hashlib.sha256(r.stdout).hexdigest()}
         with ThreadPoolExecutor(max_workers=3) as pool: results = list(pool.map(check, selected))
         invoke(image, '../ja', expected=7)
-        for name in ('generator.cljk','embench-parity.json','claims.kotoba','docs-release.edn'):
+        for name in ('generator.cljk','embench-parity.json','claims.kotoba','site-registries.kotoba'):
             src=out/name; original=src.read_bytes()
             try:
                 if name == 'claims.kotoba':
@@ -153,7 +152,17 @@ def main():
                         raise ValueError('claims.kotoba whitespace/comment invariance failed')
                     for mutated in (
                         original.replace(b'(:tcb', b'(:missing-tcb', 1),
-                        original.replace(b'(:as-of "2026-12-14")', b'(:as-of #inst "2026-12-14")', 1),
+                        original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                    ):
+                        src.write_bytes(mutated); invoke(image, 'en', expected=7)
+                elif name == 'site-registries.kotoba':
+                    baseline = invoke(image, 'en', expected=42).stdout
+                    src.write_bytes(original + b'\n; Phase 4A harmless comment\n')
+                    if invoke(image, 'en', expected=42).stdout != baseline:
+                        raise ValueError('site-registries.kotoba whitespace/comment invariance failed')
+                    for mutated in (
+                        original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                        original.replace(b':registry/docs-release', b':registry/missing-docs-release', 1),
                     ):
                         src.write_bytes(mutated); invoke(image, 'en', expected=7)
                 else:

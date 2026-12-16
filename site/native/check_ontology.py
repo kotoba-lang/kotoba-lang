@@ -243,10 +243,18 @@ def parse_edn_or_sform(src: str):
         if c == '{':
             j = skip(i + 1)
             m = {}
+            def _hkey(x):
+                if isinstance(x, list):
+                    return ('vec', tuple(_hkey(e) for e in x))
+                if isinstance(x, tuple):
+                    return tuple(_hkey(e) for e in x)
+                if isinstance(x, dict):
+                    return ('map', tuple(sorted((_hkey(dk), _hkey(dv)) for dk, dv in x.items())))
+                return x
             while j < n and src[j] != '}':
                 k, j = read_one(j)
                 v, j = read_one(j)
-                m[k] = v
+                m[_hkey(k)] = v
                 j = skip(j)
             if j >= n:
                 raise ValueError('unterminated map')
@@ -337,6 +345,87 @@ def verify_legacy_edn_equivalence(claims_src: str):
     }
 
 
+def normalize_edn_value(v):
+    if isinstance(v, tuple) and len(v) == 2 and v[0] == 'set':
+        return frozenset(normalize_edn_value(x) for x in v[1])
+    if isinstance(v, tuple) and len(v) == 2 and v[0] == 'list':
+        return ('list', tuple(normalize_edn_value(x) for x in v[1]))
+    if isinstance(v, list):
+        return [normalize_edn_value(x) for x in v]
+    if isinstance(v, dict):
+        return {normalize_edn_value(k): normalize_edn_value(val) for k, val in v.items()}
+    return v
+
+
+def verify_site_registries_equivalence(site_reg_src: str):
+    """Fail-closed Phase 4A lossless parity check between lang/site-registries.kotoba and legacy .edn files."""
+    site_reg_cid = sform_to_dag_cbor_cid(site_reg_src)
+    root = parse_edn_or_sform(site_reg_src)
+    if not (isinstance(root, tuple) and root[0] == 'list' and len(root[1]) >= 2 and root[1][0] == 'ontology'):
+        raise ValueError('lang/site-registries.kotoba root is not (ontology ...)')
+    site_regs = []
+    surface_bounds = []
+    search_contract = None
+    for item in root[1][2:]:
+        if not (isinstance(item, tuple) and item[0] == 'list' and len(item[1]) >= 3 and item[1][0] == 'instance'):
+            continue
+        cls = item[1][1]
+        inst_id = item[1][2]
+        clauses = {}
+        for cl in item[1][3:]:
+            if isinstance(cl, tuple) and cl[0] == 'list' and len(cl[1]) == 2 and isinstance(cl[1][0], str):
+                clauses[cl[1][0]] = cl[1][1]
+        if cls == ':kotoba/SiteRegistry':
+            site_regs.append((inst_id, clauses))
+        elif cls == ':kotoba/SurfaceAbsentBoundary':
+            surface_bounds.append((inst_id, clauses))
+        elif cls == ':kotoba/SearchIndexContract':
+            search_contract = clauses
+
+    if len(site_regs) != 8:
+        raise ValueError(('expected 8 static SiteRegistry instances in lang/site-registries.kotoba', len(site_regs)))
+    for inst_id, clauses in site_regs:
+        legacy_path = clauses[':legacy-path']
+        legacy_val = parse_edn_or_sform((ROOT / legacy_path).read_text())
+        if normalize_edn_value(clauses[':payload']) != normalize_edn_value(legacy_val):
+            raise ValueError(('semantic drift between lang/site-registries.kotoba and legacy .edn', inst_id, legacy_path))
+
+    legacy_surface = parse_edn_or_sform((ROOT / 'lang/surface-status.edn').read_text())
+    legacy_invs = legacy_surface[':invariants']
+    if len(surface_bounds) != 6:
+        raise ValueError(('expected 6 SurfaceAbsentBoundary instances', len(surface_bounds)))
+    for inst_id, clauses in surface_bounds:
+        inv_key = clauses[':invariant-key']
+        inv = legacy_invs[inv_key]
+        for field in (':disposition', ':shielding-axis', ':reason'):
+            if clauses.get(field) != inv.get(field):
+                raise ValueError(('surface boundary field drift', inst_id, field))
+        if clauses.get(':enforcement') != inv.get(':enforcement'):
+            raise ValueError(('surface boundary enforcement drift', inst_id))
+        for set_field in (':surface', ':admitted-via-elaboration', ':admitted-via-pure-core-elaboration'):
+            expected_set = normalize_edn_value(inv.get(set_field, ('set', [])))
+            actual_set = normalize_edn_value(clauses.get(set_field, ('set', [])))
+            if actual_set != expected_set:
+                raise ValueError(('surface boundary set drift', inst_id, set_field))
+
+    if not search_contract:
+        raise ValueError('missing :kotoba/SearchIndexContract in lang/site-registries.kotoba')
+    search_idx = parse_edn_or_sform((ROOT / 'docs/search-index.edn').read_text())
+    kind_counts = {}
+    for entry in search_idx:
+        k = entry[':kind']
+        kind_counts[k] = kind_counts.get(k, 0) + 1
+    if search_contract[':entry-count'] != len(search_idx) or search_contract[':kind-counts'] != kind_counts:
+        raise ValueError(('search-index contract drift', search_contract, len(search_idx), kind_counts))
+
+    return {
+        'siteRegistriesCid': site_reg_cid,
+        'staticRegistriesVerified': len(site_regs),
+        'surfaceBoundariesVerified': len(surface_bounds),
+        'searchIndexEntriesVerified': len(search_idx),
+    }
+
+
 def observe_ontology(build: Path):
     candidate = build / 'candidate'
     receipt = json.loads((build / 'receipt.json').read_text())
@@ -366,6 +455,8 @@ def observe_ontology(build: Path):
     manifest = json.loads((candidate / '.well-known/kotoba-ontology.json').read_text())
     if manifest.get('schemaVersion') != 'kotoba/oac/v1':
         raise ValueError('unexpected ontology manifest schemaVersion')
+    if manifest.get('status') != 'accepted':
+        raise ValueError(('expected accepted ontology manifest status', manifest.get('status')))
     if manifest.get('iriBase') != 'https://kotoba-lang.org/ns/kotoba#':
         raise ValueError('unexpected ontology manifest iriBase')
     if manifest.get('ontologyCid') != expected_core_cid:
@@ -436,6 +527,7 @@ def observe_ontology(build: Path):
             raise ValueError('_headers missing ontology header rule: ' + needed)
 
     equiv = verify_legacy_edn_equivalence(claims_src)
+    reg_equiv = verify_site_registries_equivalence((ROOT / 'lang/site-registries.kotoba').read_text())
     home_obs = OntologyHtmlObserver()
     home_obs.feed((candidate / 'index.html').read_text())
     home_obs.close()
@@ -461,6 +553,7 @@ def observe_ontology(build: Path):
         'cidMatchesCanonicalDagCbor': True,
         'legacyEdnSemanticEquivalence': True,
         'homeClaimAnchorsVerified': equiv['safetyClaimsCount'] + equiv['productDefaultsCount'],
+        'siteRegistriesParity': reg_equiv,
     }
 
 

@@ -60,8 +60,7 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authority = ROOT / 'lang/stack-architecture.edn'
-    if sha(authority) != '17feb4c184cfe1f0225a4b8960efa11c0af4c3d91132470de3715432402e7d68': raise ValueError('authority drift')
+    authority = ROOT / 'lang/site-registries.kotoba'
     tracked = [authority, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -74,7 +73,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
     shutil.copyfile(ROOT / 'site/generate.cljk', out / 'generator.cljk')
-    shutil.copyfile(authority, out / 'stack-architecture.edn')
+    shutil.copyfile(authority, out / 'site-registries.kotoba')
     lock = out / 'project.ksl'
     lock.write_text('KSL1\nentry /src/site/native/home_section_file.kotoba\nroot /src\n' +
                     ''.join('file ' + sha(out / path) + ' /' + path + '\n' for _, path in sorted(source, key=lambda x: x[1])))
@@ -122,10 +121,18 @@ def main():
             invoke(image, 'en', 'architecture', expected=7)
         finally:
             src.write_bytes(original)
-        src = out / 'stack-architecture.edn'; original = src.read_bytes()
+        src = out / 'site-registries.kotoba'; original = src.read_bytes()
         try:
-            src.write_bytes(original + b' ')
-            invoke(image, 'en', 'architecture', expected=7)
+            baseline = invoke(image, 'en', 'architecture', expected=42).stdout
+            src.write_bytes(original + b'\n; Phase 4A harmless comment\n')
+            if invoke(image, 'en', 'architecture', expected=42).stdout != baseline:
+                raise ValueError('site-registries.kotoba comment invariance failed')
+            for mutated in (
+                original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                original.replace(b':registry/stack-architecture', b':registry/missing-stack-architecture', 1),
+            ):
+                src.write_bytes(mutated)
+                invoke(image, 'en', 'architecture', expected=7)
         finally:
             src.write_bytes(original)
     finally:

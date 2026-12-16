@@ -60,8 +60,7 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authorities = [(ROOT / 'lang/docs-release.edn', 'db5581afe2799519a604f8e16fab40691dfb877246d26690c4bf85ed80d756f9'), (ROOT / 'lang/wasm-component-platform.edn', '1ff6116f44f14ff054f672e793648e81f7963cb171051363868a14aee84006e3'), (ROOT / 'lang/elaboration-pipeline.edn', '723e35e594ca51985eea7f814c61e9a9fe8da1ee8407125fe58aa6cc46225624')]
-    if any(sha(p) != digest for p, digest in authorities): raise ValueError('authority drift')
+    authorities = [(ROOT / 'lang/site-registries.kotoba', None)]
     tracked = [*[p for p, _ in authorities], components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -125,8 +124,16 @@ def main():
         for p, _ in authorities:
             src = out / p.name; original = src.read_bytes()
             try:
-                src.write_bytes(original + b' ')
-                invoke(image, 'en', 'source', expected=7)
+                baseline = invoke(image, 'en', 'source', expected=42).stdout
+                src.write_bytes(original + b'\n; Phase 4A harmless comment\n')
+                if invoke(image, 'en', 'source', expected=42).stdout != baseline:
+                    raise ValueError('site-registries.kotoba comment invariance failed')
+                for mutated in (
+                    original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                    original.replace(b':registry/elaboration-pipeline', b':registry/missing-elaboration-pipeline', 1),
+                ):
+                    src.write_bytes(mutated)
+                    invoke(image, 'en', 'source', expected=7)
             finally:
                 src.write_bytes(original)
     finally:

@@ -101,13 +101,7 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba'), (dds_table, 'src/table.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authorities = [ROOT/'lang'/x for x in ('stack-architecture.edn','typed-eval.edn','claims.kotoba','surface-status.edn')]
-    pinned_edn = {
-        'stack-architecture.edn': '17feb4c184cfe1f0225a4b8960efa11c0af4c3d91132470de3715432402e7d68',
-        'typed-eval.edn': '694be2a33375a6e63dee64a31b3f59dad6c1595d7d860393eb30153002d7eba6',
-        'surface-status.edn': 'd38d1de34046f4ed434f2d11f31b4d451ba00474be6d41f216032918ae75509e',
-    }
-    if any(sha(x) != pinned_edn[x.name] for x in authorities if x.name in pinned_edn): raise ValueError('authority drift')
+    authorities = [ROOT/'lang'/x for x in ('claims.kotoba','site-registries.kotoba')]
     tracked = [*authorities, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -168,7 +162,17 @@ def main():
                         raise ValueError('claims.kotoba whitespace/comment invariance failed')
                     for mutated in (
                         original.replace(b'(:evidence\n', b'(:missing-evidence\n', 1),
-                        original.replace(b'(:as-of "2026-12-14")', b'(:as-of #inst "2026-12-14")', 1),
+                        original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                    ):
+                        src.write_bytes(mutated); invoke(image, 'opening', 'en', expected=7)
+                elif name == 'site-registries.kotoba':
+                    baseline = invoke(image, 'opening', 'en', expected=42).stdout
+                    src.write_bytes(original + b'\n; Phase 4A harmless comment\n')
+                    if invoke(image, 'opening', 'en', expected=42).stdout != baseline:
+                        raise ValueError('site-registries.kotoba whitespace/comment invariance failed')
+                    for mutated in (
+                        original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                        original.replace(b':registry/typed-eval', b':registry/missing-typed-eval', 1),
                     ):
                         src.write_bytes(mutated); invoke(image, 'opening', 'en', expected=7)
                 else:

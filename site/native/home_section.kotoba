@@ -1,5 +1,6 @@
 (ns site.native.home-section (:export [render render-section render-typed render-architecture render-proof render-defaults render-release render-sponsor render-source render-why-fast check-ratios evaluate
-                                       sform-skip-ws sform-form-end sform-list-nth-span sform-clause-val-span sform-unquote-opt sform-claims-root sform-kw-slug sform-kw-badge sform-string-vec-ok? sform-evidence-locators-ok? sform-forbids-set-ok? sform-forbidden-claim? sform-valid-qual?])
+                                       sform-skip-ws sform-form-end sform-list-nth-span sform-clause-val-span sform-unquote-opt sform-claims-root sform-kw-slug sform-kw-badge sform-string-vec-ok? sform-evidence-locators-ok? sform-forbids-set-ok? sform-forbidden-claim? sform-valid-qual?
+                                       sform-find-instance sform-registry-payload-span sform-map-val-span sform-seq-count])
  (:require [site.native.source-concat :as source] [site.native.locale-tree :as tree] [site.native.locale-rebase :as rebase]
            [multiformats.sha256 :as sha] [html-hiccup :as html] [components :as dds]))
 ;; Bounded interpreter for data-only homepage forms. Unknown calls fail closed.
@@ -8,7 +9,7 @@
 (defn- val [o [:option :document]] :document (option-value-of [:option :document] o (document-null)))
 (defn- at [d :document i :i64] :document (val (document-list-at d i)))
 (defn- vget [d :document i :i64] :document (val (document-vector-at d i)))
-(defn- field [d :document k :keyword] :document (val (document-get d k)))
+(defn- field [d :document k :keyword] :document (if (= (document-kind d) :map) (val (document-get d k)) (document-null)))
 (defn- text [d :document] :string (option-value-of [:option :string] (document-string-value d) ""))
 (defn- integer [d :document] :i64 (option-value-of [:option :i64] (document-i64-value d) 0))
 (defn- children [d :document i :i64 out :document list? :bool] [:option :document]
@@ -77,33 +78,29 @@
 (defn render [state [:ref :site/catalog] tag :string generator :string] [:option :string]
  (render-section state tag generator "why"))
 
-;; This section uses one numeric field from its separately pinned authority.
-;; Substitute only the exact source expression, then evaluate the bounded tree.
-(defn- digits-end [s :string i :i64] :i64
- (if (>= i (string-byte-length s)) i
-  (let [c (string-code-point-at s i)]
-   (if (and (>= c 48) (<= c 57)) (digits-end s (+ i 1)) i))))
+;; Phase 4A: Direct pure Kotoba S-form lookup from lang/site-registries.kotoba
+;; (zero hardcoded SHA-256 authority pin; fail-closed on non-pure syntax or missing registry).
 (defn render-typed [state [:ref :site/catalog] tag :string generator :string authority :string] [:option :string]
  (let [generator-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 generator))) "80006c170484dab4891a66ec451c40accff3a5a95b373c22c6aab2f0223e92e3"))
-       authority-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 authority))) "694be2a33375a6e63dee64a31b3f59dad6c1595d7d860393eb30153002d7eba6"))
-       field-marker ":compiler-wire-id " field-pos (string-index-of authority field-marker)
+       ps (sform-registry-payload-span authority ":registry/typed-eval")
+       ws (if (>= (vector-at ps 0) 0) (sform-map-val-span authority (vector-at ps 0) (vector-at ps 1) ":compiler-wire-id") (vector-i64 -1 -1))
+       w0 (vector-at ws 0) w1 (vector-at ws 1)
+       wire-doc (if (and (>= w0 0) (> w1 w0)) (document-edn-read (string-substring authority w0 w1)) (document-null))
        expr "(str (:compiler-wire-id typed-eval))" expr-pos (string-index-of generator expr)]
-  (if (or (not generator-ok) (not authority-ok) (< field-pos 0) (< expr-pos 0)) (option-none-of [:option :string])
-   (let [start (+ field-pos (string-byte-length field-marker)) end (digits-end authority start)]
-    (if (or (= start end) (> (- end start) 6)) (option-none-of [:option :string])
-     (let [number (string-substring authority start end) tail-start (+ expr-pos (string-byte-length expr))
-           tail (string-substring generator tail-start (string-byte-length generator))]
-      (if (>= (string-index-of tail expr) 0) (option-none-of [:option :string])
-       (let [updated (string-concat (string-substring generator 0 expr-pos) (string-concat "\"" (string-concat number (string-concat "\"" tail))))
-             data (source/data updated "(defn typed-eval-section []" 40 41)
-             node (if (option-some?-of [:option :document] data) (evaluate (val data)) (none))
-             localized (if (and (option-some?-of [:option :document] node) (not (string=? tag "en"))) (tree/map-indexed state (val node)) node)]
-        (if (option-some?-of [:option :document] localized)
-         (let [rebased (if (string=? tag "en") localized (rebase/rebase-links (val localized) tag "/"))]
-          (if (option-some?-of [:option :document] rebased) (html/render (val rebased) 0) (option-none-of [:option :string])))
-         (option-none-of [:option :string]))))))))))
+  (if (or (not generator-ok) (not (= (document-kind wire-doc) :i64)) (< expr-pos 0)) (option-none-of [:option :string])
+   (let [number (document-edn-print wire-doc) tail-start (+ expr-pos (string-byte-length expr))
+         tail (string-substring generator tail-start (string-byte-length generator))]
+    (if (or (> (string-byte-length number) 6) (>= (string-index-of tail expr) 0)) (option-none-of [:option :string])
+     (let [updated (string-concat (string-substring generator 0 expr-pos) (string-concat "\"" (string-concat number (string-concat "\"" tail))))
+           data (source/data updated "(defn typed-eval-section []" 40 41)
+           node (if (option-some?-of [:option :document] data) (evaluate (val data)) (none))
+           localized (if (and (option-some?-of [:option :document] node) (not (string=? tag "en"))) (tree/map-indexed state (val node)) node)]
+      (if (option-some?-of [:option :document] localized)
+       (let [rebased (if (string=? tag "en") localized (rebase/rebase-links (val localized) tag "/"))]
+        (if (option-some?-of [:option :document] rebased) (html/render (val rebased) 0) (option-none-of [:option :string])))
+       (option-none-of [:option :string]))))))))
 
-;; Expand the single pinned stack presentation comprehension from its owner data.
+;; Expand the stack presentation comprehension directly from lang/site-registries.kotoba (:registry/stack-architecture).
 (defn- stack-card [presentation :document key :keyword] [:option :string]
  (let [item (field presentation key) subject (field item :subject) label (field item :label) spelling (document-edn-print subject)]
   (if (or (not (= (document-kind item) :map)) (not (= (document-kind subject) :keyword)) (not (= (document-kind label) :string)) (< (string-byte-length spelling) 2))
@@ -113,12 +110,14 @@
      (string-concat "\") [:p " (string-concat (document-edn-print label) "])"))))))))
 (defn render-architecture [state [:ref :site/catalog] tag :string generator :string authority :string] [:option :string]
  (let [generator-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 generator))) "80006c170484dab4891a66ec451c40accff3a5a95b373c22c6aab2f0223e92e3"))
-       authority-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 authority))) "17feb4c184cfe1f0225a4b8960efa11c0af4c3d91132470de3715432402e7d68"))
-       presentation (source/data authority ":presentation" 123 125)
+       ps (sform-registry-payload-span authority ":registry/stack-architecture")
+       pr (if (>= (vector-at ps 0) 0) (sform-map-val-span authority (vector-at ps 0) (vector-at ps 1) ":presentation") (vector-i64 -1 -1))
+       p0 (vector-at pr 0) p1 (vector-at pr 1)
+       p (if (and (>= p0 0) (> p1 p0)) (document-edn-read (string-substring authority p0 p1)) (document-null))
        start-marker "(for [k [:primary :secondary :compiler]" end-marker "[:p label]))"
        start (string-index-of generator start-marker) stop (string-index-of generator end-marker)]
-  (if (or (not generator-ok) (not authority-ok) (not (option-some?-of [:option :document] presentation)) (< start 0) (< stop start)) (option-none-of [:option :string])
-   (let [p (val presentation) first (stack-card p :primary) second (stack-card p :secondary) third (stack-card p :compiler)]
+  (if (or (not generator-ok) (not (= (document-kind p) :map)) (< start 0) (< stop start)) (option-none-of [:option :string])
+   (let [first (stack-card p :primary) second (stack-card p :secondary) third (stack-card p :compiler)]
     (if (or (not (option-some?-of [:option :string] first)) (not (option-some?-of [:option :string] second)) (not (option-some?-of [:option :string] third))) (option-none-of [:option :string])
      (let [after (+ stop (string-byte-length end-marker))
            expanded (string-concat (string-substring generator 0 start) (string-concat (option-value-of [:option :string] first "")
@@ -277,6 +276,53 @@
               (option-some?-of [:option :string] sv)
               (string=? (option-value-of [:option :string] sv "") "kotoba/oac/v1"))
       (vector-i64 s e) (vector-i64 -1 -1)))))))
+
+(defn sform-find-instance [src :string cls-kw :string inst-id :string] :vector-i64
+ (let [root (sform-claims-root src) rs (vector-at root 0) re (vector-at root 1)]
+  (if (< rs 0) (vector-i64 -1 -1)
+   (let [limit (- re 1)]
+    (loop [p (sform-skip-ws src (+ rs 1)) idx 0]
+     (if (>= p limit) (vector-i64 -1 -1)
+      (let [e (sform-form-end src p)]
+       (if (or (< e 0) (> e limit)) (vector-i64 -1 -1)
+        (if (and (>= idx 2) (= (string-code-point-at src p) 40))
+         (let [h (sf-span-tok src (sform-list-nth-span src p e 0))
+               c (sf-span-tok src (sform-list-nth-span src p e 1))
+               id (sf-span-tok src (sform-list-nth-span src p e 2))]
+          (if (and (string=? h "instance") (string=? c cls-kw) (string=? id inst-id))
+           (vector-i64 p e)
+           (recur (sform-skip-ws src e) (+ idx 1))))
+         (recur (sform-skip-ws src e) (+ idx 1)))))))))))
+
+(defn sform-registry-payload-span [src :string reg-id :string] :vector-i64
+ (let [inst (sform-find-instance src ":kotoba/SiteRegistry" reg-id)
+       is (vector-at inst 0) ie (vector-at inst 1)]
+  (if (< is 0) (vector-i64 -1 -1)
+   (let [ps (sform-clause-val-span src is ie 3 ":payload")
+         s (vector-at ps 0) e (vector-at ps 1)]
+    (if (and (>= s 0) (> e s) (= (string-code-point-at src s) 123)) ps (vector-i64 -1 -1))))))
+
+(defn sform-map-val-span [src :string map-s :i64 map-e :i64 key :string] :vector-i64
+ (if (or (< map-s 0) (< (- map-e map-s) 2) (not (= (string-code-point-at src map-s) 123)))
+  (vector-i64 -1 -1)
+  (let [limit (- map-e 1)]
+   (loop [p (sform-skip-ws src (+ map-s 1))]
+    (if (>= p limit) (vector-i64 -1 -1)
+     (let [ke (sform-form-end src p)]
+      (if (or (< ke 0) (> ke limit)) (vector-i64 -1 -1)
+       (let [vs (sform-skip-ws src ke) ve (if (< vs limit) (sform-form-end src vs) -1)]
+        (if (or (< ve 0) (> ve limit)) (vector-i64 -1 -1)
+         (if (string=? (string-substring src p ke) key)
+          (vector-i64 vs ve)
+          (recur (sform-skip-ws src ve))))))))))))
+
+(defn sform-seq-count [src :string seq-s :i64 seq-e :i64] :i64
+ (if (or (< seq-s 0) (< (- seq-e seq-s) 2) (not (= (string-code-point-at src seq-s) 91))) -1
+  (let [limit (- seq-e 1)]
+   (loop [p (sform-skip-ws src (+ seq-s 1)) cnt 0]
+    (if (>= p limit) cnt
+     (let [e (sform-form-end src p)]
+      (if (or (< e 0) (> e limit)) -1 (recur (sform-skip-ws src e) (+ cnt 1)))))))))
 (defn sform-kw-slug [tok :string] :string
  (let [n (sf-size tok)]
   (if (or (<= n 1) (not (= (string-code-point-at tok 0) 58))) ""
@@ -456,19 +502,24 @@
    (let [tail (string-substring s (+ p (string-byte-length needle)) (string-byte-length s))]
     (if (>= (string-index-of tail needle) 0) (option-none-of [:option :string])
      (option-some-of [:option :string] (string-concat (string-substring s 0 p) (string-concat value tail))))))))
-(defn- line-value [s :string marker :string] :document
- (let [p (string-index-of s marker)]
-  (if (< p 0) (document-null)
-   (let [start (+ p (string-byte-length marker)) tail (string-substring s start (string-byte-length s)) end (string-index-of tail "\n")]
-    (if (< end 0) (document-null) (document-edn-read (string-substring tail 0 end)))))))
+(defn- span-edn-doc [src :string sp :vector-i64] :document
+ (let [s (vector-at sp 0) e (vector-at sp 1)]
+  (if (and (>= s 0) (> e s)) (document-edn-read (string-substring src s e)) (document-null))))
+
+;; Phase 4A: Direct pure Kotoba S-form lookup from lang/site-registries.kotoba (:registry/docs-release).
 (defn render-release [state [:ref :site/catalog] tag :string generator :string authority :string] [:option :string]
  (let [g-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 generator))) "80006c170484dab4891a66ec451c40accff3a5a95b373c22c6aab2f0223e92e3"))
-       a-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 authority))) "db5581afe2799519a604f8e16fab40691dfb877246d26690c4bf85ed80d756f9"))
-       contract-o (source/data authority ":contract" 123 125) public-o (source/data authority ":public-default" 123 125)
-       contract (val contract-o) public (val public-o) profile (field contract :language-profile) package (field contract :package-contract)
-       version (line-value authority "  :tag ") binding (line-value authority "  :language-profile-binding ")
+       ps (sform-registry-payload-span authority ":registry/docs-release")
+       p0 (vector-at ps 0) p1 (vector-at ps 1)
+       contract (if (>= p0 0) (span-edn-doc authority (sform-map-val-span authority p0 p1 ":contract")) (document-null))
+       public (if (>= p0 0) (span-edn-doc authority (sform-map-val-span authority p0 p1 ":public-default")) (document-null))
+       impl-sp (if (>= p0 0) (sform-map-val-span authority p0 p1 ":implementation-release") (vector-i64 -1 -1))
+       i0 (vector-at impl-sp 0) i1 (vector-at impl-sp 1)
+       version (if (>= i0 0) (span-edn-doc authority (sform-map-val-span authority i0 i1 ":tag")) (document-null))
+       binding (if (>= i0 0) (span-edn-doc authority (sform-map-val-span authority i0 i1 ":language-profile-binding")) (document-null))
+       profile (field contract :language-profile) package (field contract :package-contract)
        status (field public :status) code (field public :code) reason (field public :reason)]
-  (if (or (not g-ok) (not a-ok) (not (option-some?-of [:option :document] contract-o)) (not (option-some?-of [:option :document] public-o))
+  (if (or (not g-ok) (not (= (document-kind contract) :map)) (not (= (document-kind public) :map))
           (not (= (document-kind profile) :i64)) (not (= (document-kind package) :i64)) (not (= (document-kind version) :string))
           (not (string=? (document-edn-print binding) ":verified")) (not (string=? (document-edn-print status) ":released"))
           (not (= (document-kind code) :keyword)) (not (= (document-kind reason) :string))) (option-none-of [:option :string])
@@ -489,13 +540,16 @@
       (if (option-some?-of [:option :document] rebased) (html/render (val rebased) 0) (option-none-of [:option :string])))
      (option-none-of [:option :string]))))))
 
-;; Reject authority drift: a new sponsorship state requires a new review.
+;; Phase 4A: Direct pure Kotoba S-form lookup from lang/site-registries.kotoba (:registry/sponsorship).
+;; Still fails closed if sponsorship status leaves :preparing without a reviewed update.
 (defn render-sponsor [state [:ref :site/catalog] tag :string generator :string authority :string] [:option :string]
  (let [g-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 generator))) "80006c170484dab4891a66ec451c40accff3a5a95b373c22c6aab2f0223e92e3"))
-       a-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 authority))) "f7eed846369300609667cbfa3e0fa79150acd1f88f63bc742bde54ea46f6b380"))
-       status (line-value authority " :status ") checked (line-value authority " :checked-at ")
+       ps (sform-registry-payload-span authority ":registry/sponsorship")
+       p0 (vector-at ps 0) p1 (vector-at ps 1)
+       status (if (>= p0 0) (span-edn-doc authority (sform-map-val-span authority p0 p1 ":status")) (document-null))
+       checked (if (>= p0 0) (span-edn-doc authority (sform-map-val-span authority p0 p1 ":checked-at")) (document-null))
        start (string-index-of generator "(defn sponsor-section []") stop (string-index-of generator "(defn blog-cloud-section []")]
-  (if (or (not g-ok) (not a-ok) (not (string=? (document-edn-print status) ":preparing")) (not (= (document-kind checked) :string))
+  (if (or (not g-ok) (not (string=? (document-edn-print status) ":preparing")) (not (= (document-kind checked) :string))
           (< start 0) (<= stop start)) (option-none-of [:option :string])
    (let [section (string-substring generator start stop)
          a (replace-exact section "(if sponsorship-live?\n      \"GitHub Sponsors is open for people and organizations that want to sustain Kotoba's public language, tooling, qualification, and evidence.\"\n      \"The Kotoba GitHub Sponsors profile is being prepared. The project page is ready now and will expose a payment action only after GitHub approves the organization profile.\")" "\"The Kotoba GitHub Sponsors profile is being prepared. The project page is ready now and will expose a payment action only after GitHub approves the organization profile.\"")
@@ -512,24 +566,27 @@
       (if (option-some?-of [:option :document] rebased) (html/render (val rebased) 0) (option-none-of [:option :string])))
      (option-none-of [:option :string]))))))
 
-;; Source section derives its four displayed facts from pinned authorities.
+;; Phase 4A: Source section derives its four displayed facts directly from pure Kotoba S-form registries.
 (defn render-source [state [:ref :site/catalog] tag :string generator :string release :string platform :string pipeline :string] [:option :string]
  (let [g-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 generator))) "80006c170484dab4891a66ec451c40accff3a5a95b373c22c6aab2f0223e92e3"))
-       r-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 release))) "db5581afe2799519a604f8e16fab40691dfb877246d26690c4bf85ed80d756f9"))
-       w-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 platform))) "1ff6116f44f14ff054f672e793648e81f7963cb171051363868a14aee84006e3"))
-       p-ok (arena-scope (string=? (sha/digest-hex (vector-i64-from-bytes (string-to-utf8 pipeline))) "723e35e594ca51985eea7f814c61e9a9fe8da1ee8407125fe58aa6cc46225624"))
-       contract (source/data release ":contract" 123 125) public (source/data release ":public-default" 123 125)
-       wasi (source/data platform ":wasi" 123 125) stages (source/data pipeline ":pipeline" 91 93)
-       profile (field (val contract) :language-profile) status (field (val public) :status) version (field (val wasi) :version)]
-  (if (or (not g-ok) (not r-ok) (not w-ok) (not p-ok) (not (option-some?-of [:option :document] contract))
-          (not (option-some?-of [:option :document] public)) (not (option-some?-of [:option :document] wasi))
-          (not (option-some?-of [:option :document] stages)) (not (= (document-kind profile) :i64))
-          (not (string=? (document-edn-print status) ":released")) (not (= (document-kind version) :string))
-          (not (= (document-kind (val stages)) :vector))) (option-none-of [:option :string])
+       rp (sform-registry-payload-span release ":registry/docs-release") r0 (vector-at rp 0) r1 (vector-at rp 1)
+       wp (sform-registry-payload-span platform ":registry/wasm-component-platform") w0 (vector-at wp 0) w1 (vector-at wp 1)
+       pp (sform-registry-payload-span pipeline ":registry/elaboration-pipeline") p0 (vector-at pp 0) p1 (vector-at pp 1)
+       contract (if (>= r0 0) (span-edn-doc release (sform-map-val-span release r0 r1 ":contract")) (document-null))
+       public (if (>= r0 0) (span-edn-doc release (sform-map-val-span release r0 r1 ":public-default")) (document-null))
+       upstream-sp (if (>= w0 0) (sform-map-val-span platform w0 w1 ":upstream") (vector-i64 -1 -1))
+       wasi-sp (if (>= (vector-at upstream-sp 0) 0) (sform-map-val-span platform (vector-at upstream-sp 0) (vector-at upstream-sp 1) ":wasi") (vector-i64 -1 -1))
+       wasi (if (>= (vector-at wasi-sp 0) 0) (span-edn-doc platform wasi-sp) (document-null))
+       stages-sp (if (>= p0 0) (sform-map-val-span pipeline p0 p1 ":pipeline") (vector-i64 -1 -1))
+       stage-cnt (sform-seq-count pipeline (vector-at stages-sp 0) (vector-at stages-sp 1))
+       profile (field contract :language-profile) status (field public :status) version (field wasi :version)]
+  (if (or (not g-ok) (not (= (document-kind contract) :map)) (not (= (document-kind public) :map))
+          (not (= (document-kind wasi) :map)) (<= stage-cnt 0) (not (= (document-kind profile) :i64))
+          (not (string=? (document-edn-print status) ":released")) (not (= (document-kind version) :string))) (option-none-of [:option :string])
    (let [a (replace-exact generator "(get-in docs-release [:contract :language-profile])" (document-edn-print (document-string (document-edn-print profile))))
          b (replace-exact (option-value-of [:option :string] a "") "(str/upper (name (get-in docs-release [:public-default :status])))" "\"RELEASED\"")
          c (replace-exact (option-value-of [:option :string] b "") "(get-in platform [:upstream :wasi :version])" (document-edn-print version))
-         d (replace-exact (option-value-of [:option :string] c "") "(count (:pipeline elaboration))" (document-edn-print (document-string (document-edn-print (document-i64 (document-count (val stages)))))))
+         d (replace-exact (option-value-of [:option :string] c "") "(count (:pipeline elaboration))" (document-edn-print (document-string (document-edn-print (document-i64 stage-cnt)))))
          form (source/data (option-value-of [:option :string] d "") "(defn source-section []" 40 41)
          node (if (option-some?-of [:option :document] form) (evaluate (val form)) (none))
          localized (if (and (option-some?-of [:option :document] node) (not (string=? tag "en"))) (tree/map-indexed state (val node)) node)]

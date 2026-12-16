@@ -397,6 +397,9 @@
 
 (defn non-empty-str? [x] (and (string? x) (not (str/blank? x))))
 (defn non-empty-str-vec? [x] (and (vector? x) (seq x) (every? non-empty-str? x)))
+(defn valid-adr-key? [x]
+  (and (non-empty-str? x)
+       (boolean (re-matches #"^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+:[^\s]+$" x))))
 
 (defn validate-decl [env d]
   (cond
@@ -534,6 +537,8 @@
               bad-ph (first (remove #(contains? (:migration-phases env) %) (:migration-phases m)))
               proj (:projection m)]
           (cond
+            (and (contains? m :adr-key) (not (valid-adr-key? (:adr-key m))))
+            {:verdict :reject :reason :oac/invalid-adr-key :detail (str "spec-document " id " invalid repo:path :adr-key " (pr-str (:adr-key m)))}
             (not (non-empty-str? (:title m)))
             {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :title")}
             (not (non-empty-str? (:schema-version m)))
@@ -576,6 +581,8 @@
               bad-claim (first (remove #(contains? (:claims env) %) (:governed-claims m)))
               bad-inv (first (remove #(contains? (:invariants env) %) (:governed-invariants m)))]
           (cond
+            (and (contains? m :adr-key) (not (valid-adr-key? (:adr-key m))))
+            {:verdict :reject :reason :oac/invalid-adr-key :detail (str "decision-record " id " invalid repo:path :adr-key " (pr-str (:adr-key m)))}
             (not (contains? allowed-adr-statuses (:status m)))
             {:verdict :reject :reason :oac/invalid-decision-record :detail (str "decision-record " id " invalid :status " (:status m))}
             (not (non-empty-str? (:context m)))
@@ -752,6 +759,66 @@
       (report! locators-cid-ok?
                "claims evidence: every evidence-locator CID in lang/claims.kotoba matches canonical DAG-CBOR digest"
                {:locators (count all-locators)}))
+
+    ;; Validate Phase 4A canonical site registries ontology + 100% legacy EDN parity
+    (let [reg-path "lang/site-registries.kotoba"
+          reg-res (load-and-validate-module reg-path #{reg-path})
+          reg-with-comment (str "; Phase 4A comment control\n\n" (slurp reg-path) "\n; trailing\n")
+          rp2 (read-pure-forms reg-with-comment)
+          cid2 (when (= :ok (:verdict rp2)) (cid-of (encode-dag-cbor (form->ipld (first (:forms rp2))))))
+          raw-parsed (read-pure-forms (slurp reg-path))
+          root (first (:forms raw-parsed))
+          [_ decls] (split-header-and-decls (drop 2 root))
+          inst-decls (filter #(and (list? %) (= 'instance (first %))) decls)
+          site-regs (filter #(= :kotoba/SiteRegistry (second %)) inst-decls)
+          surface-bounds (filter #(= :kotoba/SurfaceAbsentBoundary (second %)) inst-decls)
+          search-contracts (filter #(= :kotoba/SearchIndexContract (second %)) inst-decls)]
+      (report! (= :accept (:verdict reg-res))
+               "site-registries: lang/site-registries.kotoba passes L0 + L1"
+               (select-keys reg-res [:verdict :module :cid :bytes :decls :reason :detail]))
+      (report! (and (= :accept (:verdict reg-res)) (= (:cid reg-res) cid2))
+               "site-registries L0: canonical DAG-CBOR CID is invariant under comments and whitespace"
+               {:cid (:cid reg-res)})
+      (report! (= 8 (count site-regs))
+               "site-registries count: all 8 static site registries declared in lang/site-registries.kotoba"
+               {:count (count site-regs)})
+      (doseq [d site-regs]
+        (let [rid (nth d 2)
+              m (clause-map (drop 3 d))
+              legacy-path (:legacy-path m)
+              legacy-val (edn/read-string (slurp legacy-path))]
+          (report! (= (:payload m) legacy-val)
+                   (str "site-registries parity: " rid " matches " legacy-path " losslessly")
+                   {:id rid :legacy-path legacy-path :consumer (:site-consumer m)})))
+      (let [legacy-invs (:invariants (edn/read-string (slurp "lang/surface-status.edn")))
+            bounds-ok?
+            (and (= 6 (count surface-bounds))
+                 (every? (fn [d]
+                           (let [m (clause-map (drop 3 d))
+                                 inv (get legacy-invs (:invariant-key m))]
+                             (and (some? inv)
+                                  (= (:disposition m) (:disposition inv))
+                                  (= (:shielding-axis m) (:shielding-axis inv))
+                                  (= (:enforcement m) (:enforcement inv))
+                                  (= (:surface m) (set (:surface inv)))
+                                  (= (:admitted-via-elaboration m) (set (or (:admitted-via-elaboration inv) #{})))
+                                  (= (:admitted-via-pure-core-elaboration m) (set (or (:admitted-via-pure-core-elaboration inv) #{})))
+                                  (= (:reason m) (:reason inv)))))
+                         surface-bounds))]
+        (report! bounds-ok?
+                 "site-registries parity: 6 :kotoba/SurfaceAbsentBoundary instances match lang/surface-status.edn :invariants exactly"
+                 {:count (count surface-bounds)}))
+      (let [sc (first search-contracts)
+            sm (when sc (clause-map (drop 3 sc)))
+            idx (edn/read-string (slurp "docs/search-index.edn"))
+            req-keys (:required-entry-keys sm)
+            sc-ok? (and (some? sm)
+                        (= (:entry-count sm) (count idx))
+                        (= (:kind-counts sm) (frequencies (map :kind idx)))
+                        (every? (fn [entry] (every? #(contains? entry %) req-keys)) idx))]
+        (report! sc-ok?
+                 "site-registries parity: :registry/search-index-contract matches docs/search-index.edn schema & counts"
+                 {:entries (count idx) :kinds (frequencies (map :kind idx))})))
 
     ;; Validate every conformance case
     (doseq [{:keys [id kind expected-reason file]} (:cases manifest)]

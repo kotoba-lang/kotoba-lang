@@ -124,6 +124,7 @@ def observe(build,reference=None,port_reference=None):
  if sha(build/'inputs.json')!=receipt['inputsSha256']:raise ValueError('input manifest drift')
  build_inputs=json.loads((build/'inputs.json').read_text())
  if not any(k.endswith('/lang/claims.kotoba') for k in build_inputs):raise ValueError('Phase 3 cutover missing lang/claims.kotoba in build inputs')
+ if not any(k.endswith('/lang/site-registries.kotoba') for k in build_inputs):raise ValueError('Phase 4A cutover missing lang/site-registries.kotoba in build inputs')
  if any(k.endswith('/lang/safety-claims.edn') or k.endswith('/lang/product-defaults.edn') for k in build_inputs):
   raise ValueError('Phase 3 cutover violation: legacy safety-claims.edn or product-defaults.edn staged in build inputs')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')

@@ -1,9 +1,10 @@
-<!-- Generated from lang/specs/ontology-as-code.kotoba (Ontology CID: bafyreifvlsyltbnn57nrjdc6k2unnyc4tk3iwnai36xskfr6xgeqfgrho4); DO NOT EDIT BY HAND. -->
+<!-- Generated from lang/specs/ontology-as-code.kotoba (Ontology CID: bafyreig7ua7s2v4lxagthzeveiyvr7gkhct4tqiyixgm2mw2c46jjujxp4); DO NOT EDIT BY HAND. -->
 # Kotoba Ontology-as-Code (OaC) Specification (`kotoba/oac/v1`)
 
-> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code.kotoba`](../../lang/specs/ontology-as-code.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreifvlsyltbnn57nrjdc6k2unnyc4tk3iwnai36xskfr6xgeqfgrho4`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
+> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code.kotoba`](../../lang/specs/ontology-as-code.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreig7ua7s2v4lxagthzeveiyvr7gkhct4tqiyixgm2mw2c46jjujxp4`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
 
-Status: **proposed normative specification** · Scope: **KOTOBA-985** · As of: **2026-12-14**  
+Status: **accepted normative specification** · Scope: **KOTOBA-985** · As of: **2026-12-16**  
+Canonical key (`repo:path`): `kotoba-lang/kotoba-lang:lang/specs/ontology-as-code.kotoba`  
 Authority repository: `kotoba-lang/kotoba-lang`
 
 Machine-checkable artifacts:
@@ -16,16 +17,18 @@ Machine-checkable artifacts:
 - Deterministic Markdown projector & drift gate: [`scripts/project-ontology-docs.bb`](../../scripts/project-ontology-docs.bb)
 - Hosted S-form conformance runner: [`scripts/check-ontology-as-code-conformance.bb`](../../scripts/check-ontology-as-code-conformance.bb)
 - Native Amu-checked validators & tests: [`native/src/kotoba/lang/ontology_as_code.kotoba`](../../native/src/kotoba/lang/ontology_as_code.kotoba), [`native/src/kotoba/lang/spec_markdown.kotoba`](../../native/src/kotoba/lang/spec_markdown.kotoba), [`native/test/kotoba/lang/ontology_as_code_test.kotoba`](../../native/test/kotoba/lang/ontology_as_code_test.kotoba), [`native/test/kotoba/lang/spec_markdown_test.kotoba`](../../native/test/kotoba/lang/spec_markdown_test.kotoba)
+- Canonical Kotoba S-form site registries SSOT (Phase 4A: 8 static registries + deliberately-absent surface boundaries + search-index contract): [`lang/site-registries.kotoba`](../../lang/site-registries.kotoba)
+- Awai VM / Awai OS CI plane specification (`awai-repo-ci.v1`): [`.awai/ci.json`](../../.awai/ci.json)
 - Companion KOTOBA-985 derivation/projection record (legacy EDN draft): [`lang/form-ontology.edn`](../../lang/form-ontology.edn), [`docs/lang/form-ontology-and-derivation.md`](./form-ontology-and-derivation.md)
 
 Verified Ontology DAG-CBOR Closure:
 
 | Module Path | Ontology Module | DAG-CBOR Bytes | Ontology CID (`:cid/ontology`) |
 | --- | --- | --- | --- |
-| `lang/ontology-as-code.kotoba` | `kotoba.ontology.core` | 41462 | `bafyreiemkeqic326xq3piqhwvhgvylx5guujy2okcmdkx6cy33crh2yflq` |
-| `lang/ontology-as-code-docs.kotoba` | `kotoba.ontology.docs` | 14837 | `bafyreie4ykxwgtkws33t6zfn7qptvtmleaoswqnswozrqemno3eqvlgam4` |
-| `lang/ontology-as-code-examples.kotoba` | `kotoba.ontology.examples` | 6346 | `bafyreibkkb5hn7wvak3hoe2qvi5zhs3m2oiwuvfnmidz56566byyi3w54q` |
-| `lang/specs/ontology-as-code.kotoba` | `kotoba.spec.ontology-as-code` | 47913 | `bafyreifvlsyltbnn57nrjdc6k2unnyc4tk3iwnai36xskfr6xgeqfgrho4` |
+| `lang/ontology-as-code.kotoba` | `kotoba.ontology.core` | 41777 | `bafyreihqdaakfajrcywllsd46mebjywx5d6mecwp62q5or2fru4hjagsmy` |
+| `lang/ontology-as-code-docs.kotoba` | `kotoba.ontology.docs` | 15530 | `bafyreicpsnvg3lrtznhph4xewpplwawheq4q5gb5dojlcrnpktszq5ikh4` |
+| `lang/ontology-as-code-examples.kotoba` | `kotoba.ontology.examples` | 6346 | `bafyreidh5si7kjfdw6m2g7zunsocwamyt5val7mat3ru26siqqfwx3rf5a` |
+| `lang/specs/ontology-as-code.kotoba` | `kotoba.spec.ontology-as-code` | 52700 | `bafyreig7ua7s2v4lxagthzeveiyvr7gkhct4tqiyixgm2mw2c46jjujxp4` |
 
 This specification defines **Kotoba Ontology-as-Code (OaC)** as a canonical **pure Kotoba S-form** vocabulary on the IPLD Data Model (`lang/pure-form.ipldsch`). It changes **no** `payload-v2` Definition CID, **no** existing `lang/*.edn` consumer, and **no** runtime authority boundary.
 
@@ -288,6 +291,7 @@ Declared maturity states controlling present-tense claim publication:
 | Qualification State | Present Tense Allowed | Requires Boundary | Meaning |
 | --- | --- | --- | --- |
 | `:default` | `true` | `true` | The boundary is active by default without an opt-in compatibility mode. |
+| `:accepted` | `true` | `true` | Specification or ontology contract accepted and enforced by fail-closed conformance and CI drift gates (KOTOBA-238 / KOTOBA-985). |
 | `:ready-bounded` | `true` | `true` | A bounded path is implemented and named; unsupported surfaces fail closed. |
 | `:implemented-partial` | `true` | `true` | Usable on at least one qualified backend/path with recorded semantic or parity limits. |
 | `:direction-measured` | `false` | `true` | Measured snapshots exist under named limits; universal present-tense claims or ranks stay withheld. |
@@ -352,6 +356,7 @@ Checkers evaluate L0 before L1, and L1 before L2, returning structured rejection
 | `:oac/spec-document-complete` | `:L1` | `:oac/invalid-spec-document` | Every spec-document MUST declare non-empty :title, :schema-version, valid :status, :authority, :target-path, :ontology-imports vector, and non-empty :sections vector. |
 | `:oac/non-goal-complete` | `:L1` | `:oac/invalid-non-goal` | Every non-goal MUST declare non-empty :statement and :rationale strings. |
 | `:oac/migration-phase-complete` | `:L1` | `:oac/invalid-migration-phase` | Every migration-phase MUST declare integer :order, non-empty :title, non-empty :preconditions and :deliverables vectors, and non-empty :exit-gate string. |
+| `:oac/valid-adr-key` | `:L1` | `:oac/invalid-adr-key` | When declared on a spec-document or decision-record, :adr-key MUST be a canonical repo:path key (<owner>/<repo>:<path>) per KOTOBA-238 with zero whitespace. |
 | `:oac/generated-doc-no-drift` | `:L2` | `:oac/generated-doc-drift` | Every Markdown target generated under :kotoba/spec-markdown MUST match the deterministic in-memory projection byte-for-byte, including the exact source Ontology DAG-CBOR CID banner and DO NOT EDIT BY HAND guard. |
 
 _Verified ontology references:_ `:oac/pure-form-only`, `:oac/closed-declaration-heads`, `:oac/cid-kind-separation`, `:oac/referential-integrity`, `:oac/spec-references-resolve`, `:oac/decision-record-complete`, `:oac/spec-document-complete`, `:oac/generated-doc-no-drift`, `:oac/derivation-pinned-inputs`, `:kotoba/core-derivation-v1`
@@ -360,7 +365,7 @@ _Verified ontology references:_ `:oac/pure-form-only`, `:oac/closed-declaration-
 
 ## 7. Web & Agent Publication / Dereferenceability Contract (`https://kotoba-lang.org/`)
 
-To make `kotoba-lang.org` a genuinely dereferenceable Ontology-as-Code authority and eliminate 404 namespace URLs and hardcoded site renderers, publication targets MUST satisfy the following contract once promoted from `:proposed` to site implementation.
+To make `kotoba-lang.org` a genuinely dereferenceable Ontology-as-Code authority and eliminate 404 namespace URLs and hardcoded site renderers, publication targets satisfy the following accepted contract (`kotoba/oac/v1`, `:status :accepted`).
 
 ### 7.1 Declared Normative Projections (Projected from Ontology Graph)
 
@@ -413,8 +418,8 @@ Existing `lang/*.edn` authorities and their hardcoded site SHA-256 pins MUST NOT
 | **Phase 0 (Core Spec & Generated Docs SSOT (This Spec))** | `lang/ontology-as-code.kotoba`, `lang/ontology-as-code-docs.kotoba`, `lang/specs/ontology-as-code.kotoba`, `lang/ontology-as-code-examples.kotoba`, `lang/ontology-as-code-conformance/` | lang/pure-form.ipldsch and lang/code-identity.edn pinned | Establish canonical S-form vocabulary, docs/ADR vocabulary, generated normative spec SSOT, positive/negative fixtures, Babashka projector/checker, and native Amu validators (native-typed CI); Zero changes to existing lang/*.edn files or payload-v2 | `bb scripts/project-ontology-docs.bb check`, `bb scripts/check-ontology-as-code-conformance.bb check`, `bb scripts/check-form-ontology-conformance.bb check`, and `python3 -I scripts/native_check.py` all green. |
 | **Phase 1 (Form Ontology Alignment)** | `lang/form-ontology.edn`, `lang/form-ontology.kotoba` | Phase 0 green on main | Express KOTOBA-985 AC1/AC2/AC3 vocabulary, projection rules, and conformance cases in canonical S-form; Derive lang/form-ontology.edn as a checked compatibility export while retaining existing blocks.edn DAG-CBOR bytes unchanged | Dual-check: S-form projection produces byte-identical AC1/AC2/AC3 fact sets and DAG-CBOR CIDs as `check-form-ontology-conformance.bb`. |
 | **Phase 2 (Claims & Product Defaults (Completed: Direct S-Form Cutover))** | `lang/claims.kotoba`, `lang/safety-claims.edn`, `lang/product-defaults.edn` | Phase 1 green on main | Author lang/claims.kotoba using (claim ...) and (evidence-locator ...); Verify zero-drift semantic equivalence between lang/claims.kotoba SSOT and retained legacy lang/safety-claims.edn / lang/product-defaults.edn; Cut over site/native/home_claims.kotoba and site/native/home_section.kotoba directly to lang/claims.kotoba with zero hardcoded SHA/count/slice and dereferenceable /ns/kotoba links | Semantic parity checks in check-ontology-as-code-conformance.bb and site/native/check_ontology.py prove zero drift with legacy .edn; native site build stages lang/claims.kotoba directly without legacy safety-claims.edn or product-defaults.edn. |
-| **Phase 3 (Taxonomy & Surface Catalogs)** | `site/library-taxonomy.edn`, `lang/capability-semantics.edn`, `lang/surface-status.edn` | Phase 2 green on main | Migrate taxonomy planes/domains, capability definitions, and surface invariants into S-form ontology modules with cross-module (:imports [...]) replacing duplicated keyword sets | Q2 capability catalog parity and surface-matrix generation pass with zero drift; legacy .edn marked derived/deprecated. |
-| **Phase 4 (Web Dereferenceability & .edn Retirement)** | `https://kotoba-lang.org/ns/kotoba*`, `/.well-known/kotoba-ontology.json`, `docs/search-index.edn` | Phase 3 green on main; Owner site deploy approval per AGENTS.md | Publish canonical S-form, JSON-LD, Turtle, and .well-known manifest during native site build; Generate search index from ontology projection; Retire hand-edited .edn sources after one full release cycle | Zero 404 authority links; `native-site-release-observation` and `native-typed` pass on pure S-form roots. |
+| **Phase 3 (Site Registries & Surface Boundaries (Phase 4A Completed))** | `lang/site-registries.kotoba`, `lang/docs-release.edn`, `lang/wasm-component-platform.edn`, `lang/typed-eval.edn`, `lang/stack-architecture.edn`, `lang/elaboration-pipeline.edn`, `lang/library-publication.edn`, `site/sponsorship.edn`, `security/cryptographic-boundaries.edn`, `lang/surface-status.edn` | Phase 2 green on main | Promote kotoba/oac/v1 from :proposed to :accepted with KOTOBA-238 repo:path primary keys; Author lang/site-registries.kotoba covering all 8 static site registries plus the 6 :deliberately-absent surface boundaries and search-index contract with automated 100% parity verification; Cut over all 6 homepage registry producers directly to lang/site-registries.kotoba with zero hardcoded SHA-256 pins; Wire OaC conformance, spec-markdown drift, research-portfolio, and native_check.py into .awai/ci.json | 100% semantic equivalence checks in check-ontology-as-code-conformance.bb and site/native/check_ontology.py pass; homepage producers pass comment/whitespace invariance and fail-closed refusal controls; full native site build and native_check.py pass with 0 drift. |
+| **Phase 4 (Web Dereferenceability (Live) & Phase 4B Full .edn Retirement)** | `https://kotoba-lang.org/ns/kotoba*`, `/.well-known/kotoba-ontology.json`, `docs/search-index.edn`, `lang/surface-status.edn` | Phase 4A green on main; Phase 4B standalone consumer cutover & external generator migration | /ns/kotoba/* and /.well-known/kotoba-ontology.json live with :status :accepted; Phase 4B: cut over remaining standalone non-homepage consumers (publication_json, library_status, sponsor_main, static cryptographic-boundaries.edn) and migrate full compiler surface-status.edn and docs/search-index.edn generator; Retire hand-edited .edn sources after one full release cycle; complete L2 derivation runtime and L3 Lean 4 proof linkage (KOTOBA-963..965) | Zero 404 authority links; `native-site-release-observation`, `native-typed`, and `.awai/ci.json` pass on pure S-form roots. |
 
 _Verified ontology references:_ `:kotoba/MigrationPhase`, `:oac/migration-phase-complete`
 
@@ -505,7 +510,7 @@ The following Architectural Decision Records are authored as pure Kotoba S-form 
 
 ### ADR: `:adr/oac-sform-over-edn` — Adopt Pure Kotoba S-Form on IPLD as Canonical Ontology Source over Standalone .edn
 
-- **Status:** `accepted` · **Date:** 2026-12-14
+- **Status:** `accepted` · **Date:** 2026-12-14 · **Canonical key:** `kotoba-lang/kotoba-lang:lang/specs/ontology-as-code.kotoba#adr/oac-sform-over-edn`
 - **Governed claims:** `:t3-confinement`, `:storage`
 - **Governed invariants:** `:oac/pure-form-only`, `:oac/closed-declaration-heads`, `:oac/referential-integrity`
 
@@ -521,7 +526,7 @@ The following Architectural Decision Records are authored as pure Kotoba S-form 
 
 ### ADR: `:adr/oac-data-neq-authority` — Enforce Data != Authority on Kinetic (action ...) Declarations
 
-- **Status:** `accepted` · **Date:** 2026-12-14
+- **Status:** `accepted` · **Date:** 2026-12-14 · **Canonical key:** `kotoba-lang/kotoba-lang:lang/specs/ontology-as-code.kotoba#adr/oac-data-neq-authority`
 - **Governed claims:** `:t3-confinement`, `:auth`
 - **Governed invariants:** `:oac/cid-is-not-authority`, `:oac/action-requires-capabilities`
 
@@ -537,7 +542,7 @@ The following Architectural Decision Records are authored as pure Kotoba S-form 
 
 ### ADR: `:adr/oac-generated-spec-markdown` — Generate Design Specifications & ADRs Deterministically from Canonical S-Form SSOT (:kotoba/spec-markdown)
 
-- **Status:** `accepted` · **Date:** 2026-12-14
+- **Status:** `accepted` · **Date:** 2026-12-14 · **Canonical key:** `kotoba-lang/kotoba-lang:lang/specs/ontology-as-code.kotoba#adr/oac-generated-spec-markdown`
 - **Governed claims:** `:t3-confinement`
 - **Governed invariants:** `:oac/spec-references-resolve`, `:oac/decision-record-complete`, `:oac/spec-document-complete`, `:oac/generated-doc-no-drift`
 
@@ -550,6 +555,22 @@ The following Architectural Decision Records are authored as pure Kotoba S-form 
 - Positive: Broken references to renamed or removed classes, relations, invariants, actions, projections, or claims fail closed at L1 (:oac/dangling-reference).
 - Positive: Ontology tables, normative S-form examples, and conformance fixture summaries stay synchronized automatically with zero manual copy-paste.
 - Tradeoff: Contributors edit the canonical .kotoba spec SSOT and run bb scripts/project-ontology-docs.bb generate instead of hand-editing generated Markdown files.
+
+### ADR: `:adr/oac-v1-accepted-and-site-registries` — Promote kotoba/oac/v1 to :accepted with repo:path Keys (KOTOBA-238) and Unify Site Registries in Pure S-Form (Phase 4A)
+
+- **Status:** `accepted` · **Date:** 2026-12-16 · **Canonical key:** `kotoba-lang/kotoba-lang:lang/specs/ontology-as-code.kotoba#adr/oac-v1-accepted-and-site-registries`
+- **Governed claims:** `:t3-confinement`
+- **Governed invariants:** `:oac/pure-form-only`, `:oac/valid-adr-key`, `:oac/referential-integrity`, `:oac/generated-doc-no-drift`
+
+**Context:** Following Phase 0-3 completion (PRs #945, #951, #952, #961), kotoba/oac/v1 is live on kotoba-lang.org/ns/kotoba/ and drives homepage safety claims and product defaults directly from lang/claims.kotoba. Under KOTOBA-238 and the 2026-12-16 owner ADR governance rules, accepted specifications and ADRs must be keyed by canonical repo:path without renumbering, remaining static site registries must migrate to pure S-form SSOT with lossless parity verification, and OaC/native-typed gates must be wired into .awai/ci.json.
+
+**Decision:** Promote kotoba/oac/v1 (:spec/ontology-as-code, core/docs/examples modules) from :proposed to :accepted with canonical repo:path :adr-key enforcement (:oac/valid-adr-key); consolidate the 8 static site registries (docs-release, wasm-component-platform, typed-eval, stack-architecture, elaboration-pipeline, library-publication, sponsorship, cryptographic-boundaries) plus the 6 :deliberately-absent surface boundaries and search-index contract into canonical lang/site-registries.kotoba with 100% lossless parity checks; cut over all 6 homepage registry producers directly to lang/site-registries.kotoba with zero hardcoded SHA-256 pins; and declare OaC conformance, spec-markdown drift, research-portfolio, and native_check.py gates in .awai/ci.json (awai-repo-ci.v1). Full 232 KB compiler surface-status.edn and generated search-index.edn retirement remain scoped to Phase 4B, while L2 derivation runtime and L3 Lean 4 linkage remain tracked under KOTOBA-985 / KOTOBA-963..965.
+
+**Consequences:**
+
+- Positive: kotoba/oac/v1 status is uniformly :accepted across core S-form modules, docs/lang/ontology-as-code.md, /ns/kotoba/* projections, and docs/authority-map.edn.
+- Positive: Zero hardcoded SHA-256 pins remain on homepage registry renderers (typed-eval, stack-architecture, docs-release, wasm-component-platform, elaboration-pipeline, sponsorship, deliberately-absent surface boundaries); every migrated registry has automated 100% structural equivalence verification against retained legacy .edn files.
+- Tradeoff: Standalone non-homepage consumers (publication_json, library_status, sponsor_main, static cryptographic-boundaries.edn) and external CLJK generators (surface-status.edn full compiler table, docs/search-index.edn) remain cleanly isolated in Phase 4B until their consumers migrate.
 
 _Verified ontology references:_ `:kotoba/DecisionRecord`, `:oac/decision-record-complete`, `:oac/spec-references-resolve`
 
