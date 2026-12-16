@@ -1,0 +1,549 @@
+;; Native Amu-selfhost Kotoba Standard Library: Bounded Polymorphic Containers,
+;; Sorted-KV merge-with Combinators, Typed-Set Reduce & Metadata Descriptor
+;; Contracts (KOTOBA-987 / KOTOBA-989 / KOTOBA-1045).
+;;
+;; HONEST SCOPE NOTE:
+;;   These definitions implement bounded (<= 32 items) Amu-native library
+;;   contracts compiled and verified on pinned Amu 82e89490 (`native-typed`).
+;;   They are distinct from compiler frontend syntax heads and type-variable
+;;   inference tracked as :not-yet-implemented in lang/surface-status.edn
+;;   (:merge-with-head, :reduce-over-typed-set, :declaration-metadata,
+;;    :element-type-polymorphism).
+;;
+;; Pure values only: zero host I/O, zero ambient authority, fail-closed via
+;; explicit [:result T :keyword] contracts.
+(ns kotoba.lang.stdlib-poly-merge-reduce
+  (:export [max-pmr-items
+            kv-validate-sorted map-to-sorted-kv kv-get kv-merge-with
+            make-typed-set typed-set-invariant-valid?
+            typed-set-union typed-set-intersection typed-set-difference
+            typed-set-reduce typed-set-reduce-join
+            validate-meta-descriptor
+            pair-make pair-fst pair-snd pair-swap pair-map-i64
+            seq-map-bounded seq-fold-bounded]))
+
+(defn max-pmr-items [] :i64 32)
+
+;; ── Document & Result Helpers ───────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- ok-doc [d :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] d))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- ok-i64 [v :i64] [:result :i64 :keyword]
+  (result-ok-of [:result :i64 :keyword] v))
+
+(defn- err-i64 [e :keyword] [:result :i64 :keyword]
+  (result-err-of [:result :i64 :keyword] e))
+
+(defn- ok-str [s :string] [:result :string :keyword]
+  (result-ok-of [:result :string :keyword] s))
+
+(defn- err-str [e :keyword] [:result :string :keyword]
+  (result-err-of [:result :string :keyword] e))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+;; Lexicographic UTF-8 byte comparison (-1, 0, 1).
+(defn- str-cmp [a :string b :string] :i64
+  (let [va (vector-i64-from-bytes (string-to-utf8 a))
+        vb (vector-i64-from-bytes (string-to-utf8 b))
+        la (vector-count va)
+        lb (vector-count vb)
+        limit (if (< la lb) la lb)]
+    (loop [i 0]
+      (if (>= i limit)
+        (if (< la lb) -1 (if (> la lb) 1 0))
+        (let [ca (vector-at va i)
+              cb (vector-at vb i)]
+          (if (< ca cb)
+            -1
+            (if (> ca cb) 1 (recur (+ i 1)))))))))
+
+;; ── Sorted-KV Pairs & merge-with Combinators ────────────────────────────────
+
+(defn- valid-kv-key? [k :document] :bool
+  (let [kd (document-kind k)]
+    (if (or (= kd :keyword) (= kd :i64))
+      true
+      (if (= kd :string)
+        (> (string-byte-length (str-of k)) 0)
+        false))))
+
+(defn- key-cmp [a :document b :document] :i64
+  (str-cmp (document-edn-print a) (document-edn-print b)))
+
+(defn kv-validate-sorted [kv :document] [:result :document :keyword]
+  (if (not (kind? kv :vector))
+    (err-doc :pmr/expected-kv-vector)
+    (let [n (document-count kv)]
+      (if (> n 32)
+        (err-doc :pmr/bound-exceeded)
+        (loop [i 0]
+          (if (>= i n)
+            (ok-doc kv)
+            (let [pair (nth-doc kv i)]
+              (if (or (not (kind? pair :vector)) (not (= 2 (document-count pair))))
+                (err-doc :pmr/expected-pair)
+                (let [k (nth-doc pair 0)]
+                  (if (not (valid-kv-key? k))
+                    (err-doc :pmr/invalid-key-shape)
+                    (if (and (> i 0) (>= (key-cmp (nth-doc (nth-doc kv (- i 1)) 0) k) 0))
+                      (err-doc :pmr/unsorted-or-duplicate-key)
+                      (recur (+ i 1)))))))))))))
+
+(defn- insert-kv-sorted [sorted :document k :document v :document] :document
+  (let [n (document-count sorted)
+        pair (document-vector k v)]
+    (loop [i 0 inserted false out (document-vector)]
+      (if (>= i n)
+        (if inserted out (document-vector-conj out pair))
+        (let [cur (nth-doc sorted i)
+              ck (nth-doc cur 0)]
+          (if (and (not inserted) (< (key-cmp k ck) 0))
+            (recur (+ i 1) true (document-vector-conj (document-vector-conj out pair) cur))
+            (recur (+ i 1) inserted (document-vector-conj out cur))))))))
+
+(defn map-to-sorted-kv [m :document] [:result :document :keyword]
+  (if (not (kind? m :map))
+    (err-doc :pmr/expected-map)
+    (let [n (document-count m)]
+      (if (> n 32)
+        (err-doc :pmr/bound-exceeded)
+        (loop [i 0 out (document-vector)]
+          (if (>= i n)
+            (ok-doc out)
+            (let [e (entry-at m i)
+                  k (nth-doc e 0)
+                  v (nth-doc e 1)]
+              (if (not (valid-kv-key? k))
+                (err-doc :pmr/invalid-key-shape)
+                (recur (+ i 1) (insert-kv-sorted out k v))))))))))
+
+(defn kv-get [kv :document key :document] :document
+  (if (not (kind? kv :vector))
+    (document-null)
+    (let [n (document-count kv)]
+      (loop [i 0]
+        (if (>= i n)
+          (document-null)
+          (let [pair (nth-doc kv i)]
+            (if (document-equal? (nth-doc pair 0) key)
+              (nth-doc pair 1)
+              (recur (+ i 1)))))))))
+
+(defn- valid-kv-merge-op? [op :keyword] :bool
+  (or (= op :add)
+      (or (= op :max)
+          (or (= op :right-wins)
+              (or (= op :left-wins) (= op :conflict-refuse))))))
+
+(defn- combine-kv-vals [op :keyword vl :document vr :document] [:result :document :keyword]
+  (if (= op :right-wins)
+    (ok-doc vr)
+    (if (= op :left-wins)
+      (ok-doc vl)
+      (if (= op :conflict-refuse)
+        (err-doc :pmr/merge-conflict)
+        (if (or (not (kind? vl :i64)) (not (kind? vr :i64)))
+          (err-doc :pmr/expected-i64)
+          (let [a (i64-of vl)
+                b (i64-of vr)]
+            (if (= op :add)
+              (ok-doc (document-i64 (+ a b)))
+              (ok-doc (document-i64 (if (> a b) a b))))))))))
+
+(defn- merge-kv-loop [op :keyword lv :document rv :document] [:result :document :keyword]
+  (let [nl (document-count lv)
+        nr (document-count rv)]
+    (loop [i 0 j 0 out (document-vector)]
+      (if (> (document-count out) 32)
+        (err-doc :pmr/bound-exceeded)
+        (if (and (>= i nl) (>= j nr))
+          (ok-doc out)
+          (if (>= i nl)
+            (recur i (+ j 1) (document-vector-conj out (nth-doc rv j)))
+            (if (>= j nr)
+              (recur (+ i 1) j (document-vector-conj out (nth-doc lv i)))
+              (let [pl (nth-doc lv i)
+                    pr (nth-doc rv j)
+                    c (key-cmp (nth-doc pl 0) (nth-doc pr 0))]
+                (if (< c 0)
+                  (recur (+ i 1) j (document-vector-conj out pl))
+                  (if (> c 0)
+                    (recur i (+ j 1) (document-vector-conj out pr))
+                    (result-match-of [:result :document :keyword]
+                      (combine-kv-vals op (nth-doc pl 1) (nth-doc pr 1))
+                      mv (recur (+ i 1) (+ j 1) (document-vector-conj out (document-vector (nth-doc pl 0) mv)))
+                      ce (err-doc ce))))))))))))
+
+(defn kv-merge-with [op :keyword left-kv :document right-kv :document] [:result :document :keyword]
+  (if (not (valid-kv-merge-op? op))
+    (err-doc :pmr/invalid-combiner)
+    (result-match-of [:result :document :keyword] (kv-validate-sorted left-kv)
+      lv (result-match-of [:result :document :keyword] (kv-validate-sorted right-kv)
+           rv (result-match-of [:result :document :keyword] (merge-kv-loop op lv rv)
+                merged (if (> (document-count merged) 32)
+                         (err-doc :pmr/bound-exceeded)
+                         (ok-doc merged))
+                me (err-doc me))
+           re (err-doc re))
+      le (err-doc le))))
+
+;; ── Bounded Typed-Set Algebra & Set Reduce ──────────────────────────────────
+
+(defn- supported-set-elem-type? [et :keyword] :bool
+  (or (= et :i64) (or (= et :string) (= et :keyword))))
+
+(defn- elem-matches-type? [et :keyword el :document] :bool
+  (kind? el et))
+
+(defn- elem-cmp [et :keyword a :document b :document] :i64
+  (if (= et :i64)
+    (let [x (i64-of a)
+          y (i64-of b)]
+      (if (< x y) -1 (if (> x y) 1 0)))
+    (if (= et :string)
+      (str-cmp (str-of a) (str-of b))
+      (str-cmp (document-edn-print a) (document-edn-print b)))))
+
+(defn- insert-sorted-unique-elem [et :keyword items :document el :document] :document
+  (let [n (document-count items)]
+    (loop [i 0 inserted false out (document-vector)]
+      (if (>= i n)
+        (if inserted out (document-vector-conj out el))
+        (let [cur (nth-doc items i)
+              c (elem-cmp et el cur)]
+          (if (= c 0)
+            (recur (+ i 1) true (document-vector-conj out cur))
+            (if (and (not inserted) (< c 0))
+              (recur (+ i 1) true (document-vector-conj (document-vector-conj out el) cur))
+              (recur (+ i 1) inserted (document-vector-conj out cur)))))))))
+
+(defn make-typed-set [elem-type :keyword raw-vec :document] [:result :document :keyword]
+  (if (not (supported-set-elem-type? elem-type))
+    (err-doc :pmr/unsupported-elem-type)
+    (if (not (kind? raw-vec :vector))
+      (err-doc :pmr/expected-vector)
+      (let [n (document-count raw-vec)]
+        (if (> n 32)
+          (err-doc :pmr/bound-exceeded)
+          (loop [i 0 acc (document-vector)]
+            (if (>= i n)
+              (ok-doc (document-map (kw :elem-type) (kw elem-type) (kw :items) acc))
+              (let [el (nth-doc raw-vec i)]
+                (if (not (elem-matches-type? elem-type el))
+                  (err-doc :pmr/elem-type-mismatch)
+                  (recur (+ i 1) (insert-sorted-unique-elem elem-type acc el)))))))))))
+
+(defn typed-set-invariant-valid? [ts :document] :bool
+  (if (not (kind? ts :map))
+    false
+    (let [et (kw-of (at ts :elem-type))
+          items (at ts :items)]
+      (if (or (not (supported-set-elem-type? et)) (not (kind? items :vector)))
+        false
+        (let [n (document-count items)]
+          (if (> n 32)
+            false
+            (loop [i 0]
+              (if (>= i n)
+                true
+                (let [el (nth-doc items i)]
+                  (if (not (elem-matches-type? et el))
+                    false
+                    (if (and (> i 0) (>= (elem-cmp et (nth-doc items (- i 1)) el) 0))
+                      false
+                      (recur (+ i 1)))))))))))))
+
+(defn- typed-set-contains? [et :keyword items :document target :document] :bool
+  (let [n (document-count items)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [c (elem-cmp et (nth-doc items i) target)]
+          (if (= c 0)
+            true
+            (if (> c 0) false (recur (+ i 1)))))))))
+
+(defn- validate-typed-set-pair [a :document b :document] [:result :keyword :keyword]
+  (if (or (not (typed-set-invariant-valid? a)) (not (typed-set-invariant-valid? b)))
+    (result-err-of [:result :keyword :keyword] :pmr/invalid-typed-set)
+    (let [eta (kw-of (at a :elem-type))
+          etb (kw-of (at b :elem-type))]
+      (if (not (= eta etb))
+        (result-err-of [:result :keyword :keyword] :pmr/elem-type-mismatch)
+        (result-ok-of [:result :keyword :keyword] eta)))))
+
+(defn typed-set-union [a :document b :document] [:result :document :keyword]
+  (result-match-of [:result :keyword :keyword] (validate-typed-set-pair a b)
+    et (let [ia (at a :items)
+             ib (at b :items)
+             nb (document-count ib)]
+         (loop [i 0 acc ia]
+           (if (>= i nb)
+             (if (> (document-count acc) 32)
+               (err-doc :pmr/bound-exceeded)
+               (ok-doc (document-map (kw :elem-type) (kw et) (kw :items) acc)))
+             (recur (+ i 1) (insert-sorted-unique-elem et acc (nth-doc ib i))))))
+    e (err-doc e)))
+
+(defn typed-set-intersection [a :document b :document] [:result :document :keyword]
+  (result-match-of [:result :keyword :keyword] (validate-typed-set-pair a b)
+    et (let [ia (at a :items)
+             ib (at b :items)
+             na (document-count ia)]
+         (loop [i 0 out (document-vector)]
+           (if (>= i na)
+             (ok-doc (document-map (kw :elem-type) (kw et) (kw :items) out))
+             (let [el (nth-doc ia i)]
+               (if (typed-set-contains? et ib el)
+                 (recur (+ i 1) (document-vector-conj out el))
+                 (recur (+ i 1) out))))))
+    e (err-doc e)))
+
+(defn typed-set-difference [a :document b :document] [:result :document :keyword]
+  (result-match-of [:result :keyword :keyword] (validate-typed-set-pair a b)
+    et (let [ia (at a :items)
+             ib (at b :items)
+             na (document-count ia)]
+         (loop [i 0 out (document-vector)]
+           (if (>= i na)
+             (ok-doc (document-map (kw :elem-type) (kw et) (kw :items) out))
+             (let [el (nth-doc ia i)]
+               (if (typed-set-contains? et ib el)
+                 (recur (+ i 1) out)
+                 (recur (+ i 1) (document-vector-conj out el)))))))
+    e (err-doc e)))
+
+(defn- valid-set-fold-op? [op :keyword] :bool
+  (or (= op :fold/add)
+      (or (= op :fold/mul)
+          (or (= op :fold/min)
+              (or (= op :fold/max) (= op :fold/count))))))
+
+(defn- step-i64-fold [op :keyword acc :i64 x :i64] :i64
+  (if (= op :fold/add)
+    (+ acc x)
+    (if (= op :fold/mul)
+      (* acc x)
+      (if (= op :fold/min)
+        (if (< x acc) x acc)
+        (if (= op :fold/max)
+          (if (> x acc) x acc)
+          (+ acc 1))))))
+
+(defn typed-set-reduce [op :keyword init :i64 ts :document] [:result :i64 :keyword]
+  (if (not (valid-set-fold-op? op))
+    (err-i64 :pmr/invalid-combiner)
+    (if (not (typed-set-invariant-valid? ts))
+      (err-i64 :pmr/invalid-typed-set)
+      (let [et (kw-of (at ts :elem-type))
+            items (at ts :items)
+            n (document-count items)]
+        (if (= op :fold/count)
+          (ok-i64 (+ init n))
+          (if (not (= et :i64))
+            (err-i64 :pmr/expected-i64-set)
+            (loop [i 0 acc init]
+              (if (>= i n)
+                (ok-i64 acc)
+                (recur (+ i 1) (step-i64-fold op acc (i64-of (nth-doc items i))))))))))))
+
+(defn typed-set-reduce-join [sep :string ts :document] [:result :string :keyword]
+  (if (not (typed-set-invariant-valid? ts))
+    (err-str :pmr/invalid-typed-set)
+    (if (not (= :string (kw-of (at ts :elem-type))))
+      (err-str :pmr/expected-string-set)
+      (let [items (at ts :items)
+            n (document-count items)]
+        (loop [i 0 acc ""]
+          (if (>= i n)
+            (ok-str acc)
+            (let [s (str-of (nth-doc items i))
+                  nxt (if (= i 0) s (string-concat (string-concat acc sep) s))]
+              (recur (+ i 1) nxt))))))))
+
+;; ── Deterministic Metadata Descriptor Envelope Validator ────────────────────
+
+(defn- allowed-meta-key? [k :document] :bool
+  (if (not (kind? k :keyword))
+    false
+    (let [kwk (kw-of k)]
+      (or (= kwk :doc)
+          (or (= kwk :since)
+              (or (= kwk :capability)
+                  (or (= kwk :pure?) (= kwk :deprecated?))))))))
+
+(defn- forbidden-meta-cap? [c :keyword] :bool
+  (or (= c :none-invalid)
+      (or (= c :ambient)
+          (or (= c :ambient/all)
+              (or (= c :*) (= c :all))))))
+
+(defn- check-meta-keys [meta :document] :keyword
+  (let [n (document-count meta)]
+    (loop [i 0]
+      (if (>= i n)
+        (if (= n 5) :ok :meta/missing-field)
+        (if (allowed-meta-key? (nth-doc (entry-at meta i) 0))
+          (recur (+ i 1))
+          :meta/unknown-key)))))
+
+(defn validate-meta-descriptor [meta :document] [:result :document :keyword]
+  (if (not (kind? meta :map))
+    (err-doc :meta/expected-map)
+    (let [kchk (check-meta-keys meta)]
+      (if (not (= kchk :ok))
+        (err-doc kchk)
+        (let [doc-d (at meta :doc)
+              since-d (at meta :since)
+              cap-d (at meta :capability)
+              pure-d (at meta :pure?)
+              dep-d (at meta :deprecated?)]
+          (if (or (not (kind? doc-d :string)) (= 0 (string-byte-length (str-of doc-d))))
+            (err-doc :meta/invalid-doc)
+            (if (or (not (kind? since-d :string)) (= 0 (string-byte-length (str-of since-d))))
+              (err-doc :meta/invalid-since)
+              (if (or (not (kind? cap-d :keyword)) (not (kind? pure-d :bool)) (not (kind? dep-d :bool)))
+                (err-doc :meta/invalid-field-type)
+                (let [cap-k (kw-of cap-d)
+                      pure? (bool-of pure-d)]
+                  (if (forbidden-meta-cap? cap-k)
+                    (err-doc :meta/forbidden-capability)
+                    (if (and pure? (not (= cap-k :none)))
+                      (err-doc :meta/pure-with-capability)
+                      (if (and (not pure?) (= cap-k :none))
+                        (err-doc :meta/impure-missing-capability)
+                        (ok-doc meta)))))))))))))
+
+;; ── Bounded Polymorphic Pair & Sequence Helpers ─────────────────────────────
+
+(defn pair-make [fst :document snd :document] :document
+  (document-vector fst snd))
+
+(defn pair-fst [p :document] [:result :document :keyword]
+  (if (or (not (kind? p :vector)) (not (= 2 (document-count p))))
+    (err-doc :pmr/expected-pair)
+    (ok-doc (nth-doc p 0))))
+
+(defn pair-snd [p :document] [:result :document :keyword]
+  (if (or (not (kind? p :vector)) (not (= 2 (document-count p))))
+    (err-doc :pmr/expected-pair)
+    (ok-doc (nth-doc p 1))))
+
+(defn pair-swap [p :document] [:result :document :keyword]
+  (if (or (not (kind? p :vector)) (not (= 2 (document-count p))))
+    (err-doc :pmr/expected-pair)
+    (ok-doc (document-vector (nth-doc p 1) (nth-doc p 0)))))
+
+(defn- apply-i64-unary [op :keyword arg :i64 x :i64] [:result :i64 :keyword]
+  (if (= op :inc)
+    (ok-i64 (+ x 1))
+    (if (= op :add)
+      (ok-i64 (+ x arg))
+      (if (= op :mul)
+        (ok-i64 (* x arg))
+        (if (= op :neg)
+          (ok-i64 (- 0 x))
+          (if (= op :clamp-nonneg)
+            (ok-i64 (if (< x 0) 0 x))
+            (err-i64 :pmr/invalid-combiner)))))))
+
+(defn pair-map-i64 [op :keyword arg :i64 p :document] [:result :document :keyword]
+  (if (or (not (kind? p :vector)) (not (= 2 (document-count p))))
+    (err-doc :pmr/expected-pair)
+    (let [a (nth-doc p 0)
+          b (nth-doc p 1)]
+      (if (or (not (kind? a :i64)) (not (kind? b :i64)))
+        (err-doc :pmr/expected-i64)
+        (result-match-of [:result :i64 :keyword] (apply-i64-unary op arg (i64-of a))
+          na (result-match-of [:result :i64 :keyword] (apply-i64-unary op arg (i64-of b))
+               nb (ok-doc (document-vector (document-i64 na) (document-i64 nb)))
+               eb (err-doc eb))
+          ea (err-doc ea))))))
+
+(defn- map-one-item [op :keyword arg :i64 el :document] [:result :document :keyword]
+  (if (= op :doc/kind)
+    (ok-doc (kw (document-kind el)))
+    (if (= op :pair/swap)
+      (pair-swap el)
+      (if (or (= op :i64/add) (= op :i64/mul))
+        (if (not (kind? el :i64))
+          (err-doc :pmr/expected-i64)
+          (let [v (i64-of el)]
+            (ok-doc (document-i64 (if (= op :i64/add) (+ v arg) (* v arg))))))
+        (err-doc :pmr/invalid-combiner)))))
+
+(defn seq-map-bounded [op :keyword arg :i64 xs :document] [:result :document :keyword]
+  (if (not (kind? xs :vector))
+    (err-doc :pmr/expected-vector)
+    (let [n (document-count xs)]
+      (if (> n 32)
+        (err-doc :pmr/bound-exceeded)
+        (loop [i 0 out (document-vector)]
+          (if (>= i n)
+            (ok-doc out)
+            (result-match-of [:result :document :keyword] (map-one-item op arg (nth-doc xs i))
+              mapped (recur (+ i 1) (document-vector-conj out mapped))
+              e (err-doc e))))))))
+
+(defn- fold-one-item [op :keyword acc :document el :document] [:result :document :keyword]
+  (if (= op :fold/count)
+    (ok-doc (document-i64 (+ 1 (i64-of acc))))
+    (if (or (= op :fold/add-i64) (= op :fold/max-i64))
+      (if (or (not (kind? acc :i64)) (not (kind? el :i64)))
+        (err-doc :pmr/expected-i64)
+        (let [a (i64-of acc)
+              x (i64-of el)]
+          (ok-doc (document-i64 (if (= op :fold/add-i64) (+ a x) (if (> x a) x a))))))
+      (if (= op :fold/concat-str)
+        (if (or (not (kind? acc :string)) (not (kind? el :string)))
+          (err-doc :pmr/expected-string)
+          (ok-doc (document-string (string-concat (str-of acc) (str-of el)))))
+        (if (= op :fold/pair-sum-second)
+          (if (or (not (kind? acc :i64)) (not (kind? el :vector)) (not (= 2 (document-count el))) (not (kind? (nth-doc el 1) :i64)))
+            (err-doc :pmr/expected-pair)
+            (ok-doc (document-i64 (+ (i64-of acc) (i64-of (nth-doc el 1))))))
+          (err-doc :pmr/invalid-combiner))))))
+
+(defn seq-fold-bounded [op :keyword init :document xs :document] [:result :document :keyword]
+  (if (not (kind? xs :vector))
+    (err-doc :pmr/expected-vector)
+    (let [n (document-count xs)]
+      (if (> n 32)
+        (err-doc :pmr/bound-exceeded)
+        (loop [i 0 acc init]
+          (if (>= i n)
+            (ok-doc acc)
+            (result-match-of [:result :document :keyword] (fold-one-item op acc (nth-doc xs i))
+              nxt (recur (+ i 1) nxt)
+              e (err-doc e))))))))

@@ -1,0 +1,430 @@
+;; Native Amu-selfhost Kotoba Standard Library: Capability-Scoped Async I/O
+;; Runtime Model (KOTOBA-989 / KOTOBA-1045 / ADR-2608130100).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure state-transition values only: zero host I/O, zero ambient authority,
+;; zero unbounded concurrency (`<= 16` bounded tasks & channel capacity).
+;;
+;; Covers:
+;;   1. Capability bitmask intersection & fail-closed admission
+;;      (:fs/read, :fs/write, :net/loopback, :net/https, :timer)
+;;   2. Structured-concurrency nursery FSM (:init -> :running -> :draining -> :cancelled | :completed)
+;;   3. Non-blocking task poll lifecycle (:pending, :ready, :cancelled, :timed-out, :capability-denied)
+;;   4. Deterministic deadline budget & backpressure bounded-channel enqueue/dequeue/close
+(ns kotoba.lang.stdlib-async-io-runtime
+  (:export [cap-fs-read cap-fs-write cap-net-loopback cap-net-https cap-timer cap-all-known-mask
+            max-nursery-tasks max-io-chan-capacity
+            cap-intersect cap-admit
+            make-nursery nursery-state nursery-start nursery-transition
+            nursery-spawn-task nursery-restrict-caps
+            poll-capability-check poll-task poll-task-with-cap nursery-task-status
+            nursery-cancel nursery-drain-complete
+            make-io-chan io-chan-len io-chan-closed?
+            io-chan-enqueue io-chan-dequeue io-chan-close]))
+
+;; ── Capability Bitmasks & Bounded Limits ────────────────────────────────────
+
+(defn cap-fs-read [] :i64 1)
+(defn cap-fs-write [] :i64 2)
+(defn cap-net-loopback [] :i64 4)
+(defn cap-net-https [] :i64 8)
+(defn cap-timer [] :i64 16)
+(defn cap-all-known-mask [] :i64 31)
+
+(defn max-nursery-tasks [] :i64 16)
+(defn max-io-chan-capacity [] :i64 16)
+
+;; ── Document & Result Helpers ───────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- ok-doc [d :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] d))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- ok-i64 [v :i64] [:result :i64 :keyword]
+  (result-ok-of [:result :i64 :keyword] v))
+
+(defn- err-i64 [e :keyword] [:result :i64 :keyword]
+  (result-err-of [:result :i64 :keyword] e))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- vec-set-at [v :document idx :i64 val :document] :document
+  (let [n (document-count v)]
+    (loop [i 0 out (document-vector)]
+      (if (>= i n)
+        out
+        (recur (+ i 1)
+               (document-vector-conj out (if (= i idx) val (nth-doc v i))))))))
+
+;; ── Capability Token Intersection & Fail-Closed Admission ───────────────────
+
+(defn cap-intersect [parent-mask :i64 requested-mask :i64] :i64
+  (bit-and (bit-and parent-mask 31) (bit-and requested-mask 31)))
+
+(defn cap-admit [parent-mask :i64 requested-mask :i64] [:result :i64 :keyword]
+  (if (or (< parent-mask 0) (> parent-mask 31))
+    (err-i64 :cap/invalid-parent-mask)
+    (if (or (<= requested-mask 0) (> requested-mask 31))
+      (err-i64 :cap/unknown-capability-bit)
+      (if (= (bit-and parent-mask requested-mask) requested-mask)
+        (ok-i64 requested-mask)
+        (err-i64 :cap/capability-denied)))))
+
+;; ── Structured-Concurrency Nursery State Machine & Task Poll Lifecycle ──────
+
+(defn- make-task-record
+  [id :string cap-mask :i64 status :keyword work-remaining :i64 deadline-ms :i64 polls :i64] :document
+  (document-map
+    (kw :id) (document-string id)
+    (kw :cap-mask) (document-i64 cap-mask)
+    (kw :status) (kw status)
+    (kw :work-remaining) (document-i64 work-remaining)
+    (kw :deadline-ms) (document-i64 deadline-ms)
+    (kw :polls) (document-i64 polls)))
+
+(defn- find-task-idx [tasks :document task-id :string] :i64
+  (let [n (document-count tasks)]
+    (loop [i 0]
+      (if (>= i n)
+        -1
+        (if (= task-id (str-of (at (nth-doc tasks i) :id)))
+          i
+          (recur (+ i 1)))))))
+
+(defn- count-tasks-with-status [tasks :document target-status :keyword] :i64
+  (let [n (document-count tasks)]
+    (loop [i 0 c 0]
+      (if (>= i n)
+        c
+        (let [st (kw-of (at (nth-doc tasks i) :status))]
+          (recur (+ i 1) (if (= st target-status) (+ c 1) c)))))))
+
+(defn- has-non-ready-task? [tasks :document] :bool
+  (let [n (document-count tasks)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [st (kw-of (at (nth-doc tasks i) :status))]
+          (if (not (= st :ready))
+            true
+            (recur (+ i 1))))))))
+
+(defn- valid-fsm-edge? [from-state :keyword to-state :keyword] :bool
+  (if (= from-state :init)
+    (or (= to-state :running) (= to-state :cancelled))
+    (if (= from-state :running)
+      (or (= to-state :draining) (= to-state :cancelled))
+      (if (= from-state :draining)
+        (or (= to-state :completed) (= to-state :cancelled))
+        false))))
+
+(defn- cancel-pending-tasks [tasks :document] :document
+  (let [n (document-count tasks)]
+    (loop [i 0 out (document-vector)]
+      (if (>= i n)
+        out
+        (let [t (nth-doc tasks i)
+              st (kw-of (at t :status))]
+          (if (= st :pending)
+            (recur (+ i 1) (document-vector-conj out (document-assoc t (kw :status) (kw :cancelled))))
+            (recur (+ i 1) (document-vector-conj out t))))))))
+
+(defn make-nursery
+  [nursery-id :string parent-cap-mask :i64 deadline-ms :i64 max-tasks :i64] [:result :document :keyword]
+  (if (= 0 (string-byte-length nursery-id))
+    (err-doc :nursery/invalid-id)
+    (if (or (< parent-cap-mask 0) (> parent-cap-mask 31))
+      (err-doc :cap/invalid-parent-mask)
+      (if (<= deadline-ms 0)
+        (err-doc :nursery/invalid-deadline)
+        (if (or (< max-tasks 1) (> max-tasks 16))
+          (err-doc :nursery/bound-exceeded)
+          (ok-doc
+            (document-map
+              (kw :id) (document-string nursery-id)
+              (kw :state) (kw :init)
+              (kw :cap-mask) (document-i64 parent-cap-mask)
+              (kw :now-ms) (document-i64 0)
+              (kw :deadline-ms) (document-i64 deadline-ms)
+              (kw :max-tasks) (document-i64 max-tasks)
+              (kw :tasks) (document-vector))))))))
+
+(defn nursery-state [nursery :document] :keyword
+  (if (kind? nursery :map)
+    (kw-of (at nursery :state))
+    :none))
+
+(defn nursery-transition [nursery :document next-state :keyword] [:result :document :keyword]
+  (if (not (kind? nursery :map))
+    (err-doc :nursery/invalid)
+    (let [cur (kw-of (at nursery :state))
+          tasks (at nursery :tasks)]
+      (if (not (valid-fsm-edge? cur next-state))
+        (err-doc :nursery/invalid-transition)
+        (if (= next-state :cancelled)
+          (ok-doc
+            (document-assoc
+              (document-assoc nursery (kw :state) (kw :cancelled))
+              (kw :tasks) (cancel-pending-tasks tasks)))
+          (if (= next-state :completed)
+            (if (> (count-tasks-with-status tasks :pending) 0)
+              (err-doc :nursery/tasks-still-pending)
+              (if (has-non-ready-task? tasks)
+                (err-doc :nursery/non-ready-tasks)
+                (ok-doc (document-assoc nursery (kw :state) (kw :completed)))))
+            (ok-doc (document-assoc nursery (kw :state) (kw next-state)))))))))
+
+(defn nursery-start [nursery :document] [:result :document :keyword]
+  (nursery-transition nursery :running))
+
+(defn- spawn-task-validated
+  [nursery :document task-id :string granted-mask :i64 work-ticks :i64 task-deadline-ms :i64] [:result :document :keyword]
+  (let [tasks (at nursery :tasks)
+        max-t (i64-of (at nursery :max-tasks))
+        now-ms (i64-of (at nursery :now-ms))
+        n-dl (i64-of (at nursery :deadline-ms))
+        eff-dl (if (< task-deadline-ms n-dl) task-deadline-ms n-dl)]
+    (if (or (>= (document-count tasks) max-t) (>= (document-count tasks) 16))
+      (err-doc :nursery/bound-exceeded)
+      (if (>= (find-task-idx tasks task-id) 0)
+        (err-doc :nursery/duplicate-task-id)
+        (if (or (<= task-deadline-ms now-ms) (<= n-dl now-ms))
+          (err-doc :nursery/deadline-exhausted)
+          (let [rec (make-task-record task-id granted-mask :pending work-ticks eff-dl 0)]
+            (ok-doc (document-assoc nursery (kw :tasks) (document-vector-conj tasks rec)))))))))
+
+(defn nursery-spawn-task
+  [nursery :document task-id :string req-cap-mask :i64 work-ticks :i64 task-deadline-ms :i64] [:result :document :keyword]
+  (if (not (kind? nursery :map))
+    (err-doc :nursery/invalid)
+    (if (not (= :running (kw-of (at nursery :state))))
+      (err-doc :nursery/not-running)
+      (if (= 0 (string-byte-length task-id))
+        (err-doc :nursery/invalid-task-id)
+        (if (<= work-ticks 0)
+          (err-doc :nursery/invalid-work)
+          (result-match-of [:result :i64 :keyword] (cap-admit (i64-of (at nursery :cap-mask)) req-cap-mask)
+            granted (spawn-task-validated nursery task-id granted work-ticks task-deadline-ms)
+            cap-err (err-doc cap-err)))))))
+
+(defn nursery-restrict-caps [nursery :document next-mask :i64] [:result :document :keyword]
+  (if (not (kind? nursery :map))
+    (err-doc :nursery/invalid)
+    (if (or (< next-mask 0) (> next-mask 31))
+      (err-doc :cap/invalid-parent-mask)
+      (let [cur-mask (i64-of (at nursery :cap-mask))]
+        (ok-doc (document-assoc nursery (kw :cap-mask) (document-i64 (cap-intersect cur-mask next-mask))))))))
+
+(defn poll-capability-check [nursery :document req-cap-mask :i64] :keyword
+  (if (not (kind? nursery :map))
+    :capability-denied
+    (let [st (kw-of (at nursery :state))
+          now-ms (i64-of (at nursery :now-ms))
+          dl (i64-of (at nursery :deadline-ms))
+          mask (i64-of (at nursery :cap-mask))]
+      (if (= st :cancelled)
+        :cancelled
+        (if (>= now-ms dl)
+          :timed-out
+          (if (result-ok?-of [:result :i64 :keyword] (cap-admit mask req-cap-mask))
+            :ready
+            :capability-denied))))))
+
+(defn- step-task-record
+  [t :document parent-mask :i64 req-cap-mask :i64 new-now :i64 n-state :keyword n-dl :i64] :document
+  (let [cur-st (kw-of (at t :status))
+        rem-w (i64-of (at t :work-remaining))
+        t-dl (i64-of (at t :deadline-ms))
+        polls (+ 1 (i64-of (at t :polls)))]
+    (if (not (= cur-st :pending))
+      t
+      (if (= n-state :cancelled)
+        (document-assoc (document-assoc t (kw :status) (kw :cancelled)) (kw :polls) (document-i64 polls))
+        (if (or (>= new-now t-dl) (>= new-now n-dl))
+          (document-assoc (document-assoc t (kw :status) (kw :timed-out)) (kw :polls) (document-i64 polls))
+          (if (not (result-ok?-of [:result :i64 :keyword] (cap-admit parent-mask req-cap-mask)))
+            (document-assoc (document-assoc t (kw :status) (kw :capability-denied)) (kw :polls) (document-i64 polls))
+            (let [next-w (if (> rem-w 0) (- rem-w 1) 0)
+                  next-st (if (= next-w 0) :ready :pending)]
+              (make-task-record
+                (str-of (at t :id))
+                (i64-of (at t :cap-mask))
+                next-st
+                next-w
+                t-dl
+                polls))))))))
+
+(defn poll-task-with-cap
+  [nursery :document task-id :string req-cap-mask :i64 advance-ms :i64] [:result :document :keyword]
+  (if (not (kind? nursery :map))
+    (err-doc :nursery/invalid)
+    (if (< advance-ms 0)
+      (err-doc :clock/monotonic-regression)
+      (let [n-state (kw-of (at nursery :state))]
+        (if (or (= n-state :init) (= n-state :completed))
+          (err-doc :nursery/not-running)
+          (let [tasks (at nursery :tasks)
+                idx (find-task-idx tasks task-id)]
+            (if (< idx 0)
+              (err-doc :nursery/task-not-found)
+              (let [new-now (+ (i64-of (at nursery :now-ms)) advance-ms)
+                    parent-mask (i64-of (at nursery :cap-mask))
+                    n-dl (i64-of (at nursery :deadline-ms))
+                    updated-t (step-task-record (nth-doc tasks idx) parent-mask req-cap-mask new-now n-state n-dl)
+                    updated-tasks (vec-set-at tasks idx updated-t)]
+                (ok-doc
+                  (document-assoc
+                    (document-assoc nursery (kw :now-ms) (document-i64 new-now))
+                    (kw :tasks) updated-tasks))))))))))
+
+(defn poll-task [nursery :document task-id :string advance-ms :i64] [:result :document :keyword]
+  (if (not (kind? nursery :map))
+    (err-doc :nursery/invalid)
+    (let [tasks (at nursery :tasks)
+          idx (find-task-idx tasks task-id)]
+      (if (< idx 0)
+        (err-doc :nursery/task-not-found)
+        (poll-task-with-cap nursery task-id (i64-of (at (nth-doc tasks idx) :cap-mask)) advance-ms)))))
+
+(defn nursery-task-status [nursery :document task-id :string] :keyword
+  (if (not (kind? nursery :map))
+    :none
+    (let [tasks (at nursery :tasks)
+          idx (find-task-idx tasks task-id)]
+      (if (< idx 0)
+        :none
+        (kw-of (at (nth-doc tasks idx) :status))))))
+
+(defn nursery-cancel [nursery :document] [:result :document :keyword]
+  (if (not (kind? nursery :map))
+    (err-doc :nursery/invalid)
+    (let [st (kw-of (at nursery :state))]
+      (if (= st :completed)
+        (err-doc :nursery/already-completed)
+        (if (= st :cancelled)
+          (ok-doc nursery)
+          (nursery-transition nursery :cancelled))))))
+
+(defn nursery-drain-complete [nursery :document] [:result :document :keyword]
+  (if (not (kind? nursery :map))
+    (err-doc :nursery/invalid)
+    (let [st (kw-of (at nursery :state))]
+      (if (= st :running)
+        (result-match-of [:result :document :keyword] (nursery-transition nursery :draining)
+          draining (nursery-transition draining :completed)
+          e (err-doc e))
+        (if (= st :draining)
+          (nursery-transition nursery :completed)
+          (err-doc :nursery/invalid-transition))))))
+
+;; ── Deadline-Budgeted Backpressure Bounded Ring-Buffer Channel ──────────────
+
+(defn- make-null-slots [cap :i64] :document
+  (loop [i 0 out (document-vector)]
+    (if (>= i cap)
+      out
+      (recur (+ i 1) (document-vector-conj out (document-null))))))
+
+(defn make-io-chan [capacity :i64 deadline-ms :i64] [:result :document :keyword]
+  (if (or (< capacity 1) (> capacity 16))
+    (err-doc :io-chan/invalid-capacity)
+    (if (<= deadline-ms 0)
+      (err-doc :io-chan/invalid-deadline)
+      (ok-doc
+        (document-map
+          (kw :capacity) (document-i64 capacity)
+          (kw :deadline-ms) (document-i64 deadline-ms)
+          (kw :closed) (document-bool false)
+          (kw :head) (document-i64 0)
+          (kw :len) (document-i64 0)
+          (kw :slots) (make-null-slots capacity))))))
+
+(defn io-chan-len [ch :document] :i64
+  (if (kind? ch :map) (i64-of (at ch :len)) 0))
+
+(defn io-chan-closed? [ch :document] :bool
+  (if (kind? ch :map) (bool-of (at ch :closed)) true))
+
+(defn io-chan-enqueue [ch :document item :document now-ms :i64] [:result :document :keyword]
+  (if (not (kind? ch :map))
+    (err-doc :io-chan/invalid)
+    (if (< now-ms 0)
+      (err-doc :clock/monotonic-regression)
+      (if (bool-of (at ch :closed))
+        (err-doc :io-chan/closed)
+        (if (>= now-ms (i64-of (at ch :deadline-ms)))
+          (err-doc :io-chan/deadline-exhausted)
+          (let [cap (i64-of (at ch :capacity))
+                head (i64-of (at ch :head))
+                len (i64-of (at ch :len))
+                slots (at ch :slots)]
+            (if (>= len cap)
+              (err-doc :io-chan/backpressure-full)
+              (let [tail-idx (rem (+ head len) cap)
+                    new-slots (vec-set-at slots tail-idx item)]
+                (ok-doc
+                  (document-assoc
+                    (document-assoc ch (kw :len) (document-i64 (+ len 1)))
+                    (kw :slots) new-slots))))))))))
+
+(defn io-chan-dequeue [ch :document now-ms :i64] [:result :document :keyword]
+  (if (not (kind? ch :map))
+    (err-doc :io-chan/invalid)
+    (if (< now-ms 0)
+      (err-doc :clock/monotonic-regression)
+      (if (>= now-ms (i64-of (at ch :deadline-ms)))
+        (err-doc :io-chan/deadline-exhausted)
+        (let [cap (i64-of (at ch :capacity))
+              closed (bool-of (at ch :closed))
+              head (i64-of (at ch :head))
+              len (i64-of (at ch :len))
+              slots (at ch :slots)]
+          (if (= len 0)
+            (if closed
+              (err-doc :io-chan/closed)
+              (err-doc :io-chan/empty))
+            (let [val (nth-doc slots head)
+                  new-slots (vec-set-at slots head (document-null))
+                  new-head (rem (+ head 1) cap)
+                  next-ch (document-map
+                            (kw :capacity) (document-i64 cap)
+                            (kw :deadline-ms) (at ch :deadline-ms)
+                            (kw :closed) (document-bool closed)
+                            (kw :head) (document-i64 new-head)
+                            (kw :len) (document-i64 (- len 1))
+                            (kw :slots) new-slots)]
+              (ok-doc
+                (document-map
+                  (kw :value) val
+                  (kw :chan) next-ch)))))))))
+
+(defn io-chan-close [ch :document] [:result :document :keyword]
+  (if (not (kind? ch :map))
+    (err-doc :io-chan/invalid)
+    (ok-doc (document-assoc ch (kw :closed) (document-bool true)))))

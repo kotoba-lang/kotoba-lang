@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic Kotoba Wave 5 Conformance Matrix Runner (KOTOBA-1045, KOTOBA-989).
+// Deterministic Kotoba Wave 6 Conformance Matrix Runner (KOTOBA-1045, KOTOBA-987, KOTOBA-989).
 //
 // Runs positive + negative conformance suites across:
 //   1. DefCID / KSL2 Package Registry (--dry-run, 13 canonical negative controls,
@@ -7,7 +7,10 @@
 //      tamper controls, CycloneDX/SLSA SBOM provenance ledger)
 //   2. Canonical Formatter & Static Linter across all native/src/kotoba/lang/*.kotoba
 //      plus negative lint refusal controls (KTB-L001/L003/L004/L007)
-//   3. native/native.json inventory & SHA-256 pin verification
+//   3. native/native.json inventory & SHA-256 pin verification (24/24 native suites)
+//   4. Live Non-Blocking Capability-Scoped Async Host I/O self-test (real temp FS,
+//      real ephemeral loopback HTTP, Green-Cross egress-off/SSRF/symlink-escape/
+//      nursery fail-fast negative controls, ADR-0093 header redaction)
 //
 // Emits a deterministic DAG-CBOR + SHA-256 + CIDv1 receipt tagged with the host
 // platform (`darwin-arm64` / `x86_64-linux`). Pure Node 26 native TypeScript (.mts),
@@ -45,6 +48,7 @@ import {
   type SignedPackageBundle,
 } from "./kotoba-pkg-registry.mts";
 import { lintKotoba } from "./kotoba-fmt-lint.mts";
+import { runAsyncIoSelfTest } from "./kotoba-async-io-host.mts";
 
 export const KOTOBA_CONFORMANCE_RECEIPT_SCHEMA = "kotoba.conformance-matrix.receipt.v1";
 
@@ -52,7 +56,7 @@ export type PlatformTag = "darwin-arm64" | "x86_64-linux" | string;
 
 export interface ConformanceCheckRow {
   readonly id: string;
-  readonly domain: "pkg-registry" | "fmt-lint" | "native-inventory";
+  readonly domain: "pkg-registry" | "fmt-lint" | "native-inventory" | "async-io-host";
   readonly polarity: "positive" | "negative";
   readonly ok: boolean;
   readonly detail: string;
@@ -104,6 +108,17 @@ export interface ConformanceReceiptBody {
       readonly missingTestFiles: readonly string[];
       readonly allPinsValidSha256: boolean;
       readonly testsDigestSha256: string;
+    };
+    readonly asyncIoHost: {
+      readonly ok: boolean;
+      readonly selfTestReceiptSha256: string;
+      readonly selfTestReceiptCid: string;
+      readonly totalChecks: number;
+      readonly positiveChecks: number;
+      readonly negativeChecks: number;
+      readonly passedChecks: number;
+      readonly secretsExposed: number;
+      readonly cleanupVerified: boolean;
     };
   };
   readonly checks: readonly ConformanceCheckRow[];
@@ -498,8 +513,24 @@ function runNativeInventoryDomain(repoRoot: string): {
     id: "native-inventory.pos.registered-tests-present",
     domain: "native-inventory",
     polarity: "positive",
-    ok: tests.length >= 21 && missingTestFiles.length === 0,
+    ok: tests.length >= 24 && missingTestFiles.length === 0,
     detail: `registered=${tests.length} missing=${missingTestFiles.length}`,
+  });
+
+  const wave6Suites = [
+    "native/test/kotoba/lang/stdlib_async_io_runtime_test.kotoba",
+    "native/test/kotoba/lang/stdlib_poly_merge_reduce_test.kotoba",
+    "native/test/kotoba/lang/stdlib_capability_net_http_test.kotoba",
+  ];
+  const wave6Present = wave6Suites.every(
+    (s) => tests.includes(s) && existsSync(join(repoRoot, s)),
+  );
+  checks.push({
+    id: "native-inventory.pos.wave6-24-suites-present",
+    domain: "native-inventory",
+    polarity: "positive",
+    ok: wave6Present,
+    detail: `wave6Suites=${wave6Suites.length} present=${wave6Present}`,
   });
 
   // Negative control: verify tampered receipt digest detection fails closed
@@ -543,24 +574,110 @@ function runNativeInventoryDomain(repoRoot: string): {
   };
 }
 
+async function runAsyncIoHostDomain(): Promise<{
+  summary: ConformanceReceiptBody["domains"]["asyncIoHost"];
+  checks: ConformanceCheckRow[];
+}> {
+  const st = await runAsyncIoSelfTest();
+  const byId = new Map(st.checks.map((c) => [c.id, c]));
+  const checks: ConformanceCheckRow[] = [];
+
+  const posChecks = st.checks.filter((c) => c.polarity === "positive");
+  const posOk =
+    st.ok &&
+    st.secretsExposed === 0 &&
+    st.cleanupVerified &&
+    posChecks.length >= 3 &&
+    posChecks.every((c) => c.ok);
+  checks.push({
+    id: "async-io-host.pos.live-self-test-receipt",
+    domain: "async-io-host",
+    polarity: "positive",
+    ok: posOk,
+    detail: `passed=${st.totals.passedChecks}/${st.totals.totalChecks} secretsExposed=${st.secretsExposed} cid=${st.digest.dagCborCid}`,
+  });
+
+  const netNegIds = [
+    "async-io.neg.egress-off-default-no-socket",
+    "async-io.neg.ssrf-metadata-169-254",
+    "async-io.neg.ssrf-rfc1918-and-ipv6-ula",
+    "async-io.neg.scheme-and-unallowed-loopback",
+    "async-io.neg.forbidden-gftd-and-port-8788",
+  ];
+  const netNegPassed = netNegIds.filter((id) => byId.get(id)?.ok === true).length;
+  checks.push({
+    id: "async-io-host.neg.egress-ssrf-forbidden-controls",
+    domain: "async-io-host",
+    polarity: "negative",
+    ok: netNegPassed === netNegIds.length,
+    detail: `matched=${netNegPassed}/${netNegIds.length}`,
+  });
+
+  const fsNegIds = ["async-io.neg.fs-dotdot-traversal", "async-io.neg.fs-symlink-escape"];
+  const fsNegPassed = fsNegIds.filter((id) => byId.get(id)?.ok === true).length;
+  checks.push({
+    id: "async-io-host.neg.fs-path-and-symlink-escape",
+    domain: "async-io-host",
+    polarity: "negative",
+    ok: fsNegPassed === fsNegIds.length,
+    detail: `matched=${fsNegPassed}/${fsNegIds.length}`,
+  });
+
+  const nurseryNegOk = byId.get("async-io.neg.nursery-fail-fast-cancels-sibling")?.ok === true;
+  checks.push({
+    id: "async-io-host.neg.nursery-fail-fast-cancel",
+    domain: "async-io-host",
+    polarity: "negative",
+    ok: nurseryNegOk,
+    detail: nurseryNegOk ? "aborted=1 cancelledByFailure=true" : "unexpected-nursery-result",
+  });
+
+  const ok = checks.every((c) => c.ok) && st.ok && st.secretsExposed === 0 && st.cleanupVerified;
+  return {
+    summary: {
+      ok,
+      selfTestReceiptSha256: st.digest.dagCborSha256,
+      selfTestReceiptCid: st.digest.dagCborCid,
+      totalChecks: st.totals.totalChecks,
+      positiveChecks: st.totals.positiveChecks,
+      negativeChecks: st.totals.negativeChecks,
+      passedChecks: st.totals.passedChecks,
+      secretsExposed: st.secretsExposed,
+      cleanupVerified: st.cleanupVerified,
+    },
+    checks,
+  };
+}
+
 // ── Public Matrix Runner & CLI ──────────────────────────────────────────────
 
-export function runConformanceMatrix(options: {
+export async function runConformanceMatrix(options: {
   readonly repoRoot: string;
   readonly mode: "dry-run" | "verify";
   readonly platform?: PlatformTag;
-}): ConformanceReceipt {
+}): Promise<ConformanceReceipt> {
   const platform = options.platform ?? detectPlatformTag();
   const pkg = runPkgRegistryDomain(options.repoRoot);
   const lint = runFmtLintDomain(options.repoRoot);
   const inv = runNativeInventoryDomain(options.repoRoot);
+  const asyncIo = await runAsyncIoHostDomain();
 
-  const checks: ConformanceCheckRow[] = [...pkg.checks, ...lint.checks, ...inv.checks];
+  const checks: ConformanceCheckRow[] = [
+    ...pkg.checks,
+    ...lint.checks,
+    ...inv.checks,
+    ...asyncIo.checks,
+  ];
   const positiveChecks = checks.filter((c) => c.polarity === "positive").length;
   const negativeChecks = checks.filter((c) => c.polarity === "negative").length;
   const passedChecks = checks.filter((c) => c.ok).length;
   const failedChecks = checks.length - passedChecks;
-  const ok = failedChecks === 0 && pkg.summary.ok && lint.summary.ok && inv.summary.ok;
+  const ok =
+    failedChecks === 0 &&
+    pkg.summary.ok &&
+    lint.summary.ok &&
+    inv.summary.ok &&
+    asyncIo.summary.ok;
 
   const body: ConformanceReceiptBody = {
     schema: KOTOBA_CONFORMANCE_RECEIPT_SCHEMA,
@@ -578,6 +695,7 @@ export function runConformanceMatrix(options: {
       pkgRegistry: pkg.summary,
       fmtLint: lint.summary,
       nativeInventory: inv.summary,
+      asyncIoHost: asyncIo.summary,
     },
     checks,
   };
@@ -585,10 +703,13 @@ export function runConformanceMatrix(options: {
   return sealConformanceReceipt(body);
 }
 
-export function runCli(
+export async function runCli(
   argv: readonly string[],
   repoRoot: string,
-): { readonly exitCode: number; readonly receipt: ConformanceReceipt | { readonly ok: false; readonly reason: string } } {
+): Promise<{
+  readonly exitCode: number;
+  readonly receipt: ConformanceReceipt | { readonly ok: false; readonly reason: string };
+}> {
   const dryRun = argv.includes("--dry-run");
   const verify = argv.includes("--verify");
   const platIdx = argv.indexOf("--platform");
@@ -614,7 +735,7 @@ export function runCli(
     return { exitCode: 0, receipt: parsed };
   }
 
-  const receipt = runConformanceMatrix({
+  const receipt = await runConformanceMatrix({
     repoRoot,
     mode: dryRun ? "dry-run" : "verify",
     platform,
@@ -628,9 +749,11 @@ const isDirectRun =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (isDirectRun) {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const repoRoot = resolve(here, "..");
-  const { exitCode, receipt } = runCli(process.argv.slice(2), repoRoot);
-  process.stdout.write(JSON.stringify(receipt, null, 2) + "\n");
-  process.exitCode = exitCode;
+  void (async () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const repoRoot = resolve(here, "..");
+    const { exitCode, receipt } = await runCli(process.argv.slice(2), repoRoot);
+    process.stdout.write(JSON.stringify(receipt, null, 2) + "\n");
+    process.exitCode = exitCode;
+  })();
 }

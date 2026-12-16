@@ -1,0 +1,352 @@
+;; Native Amu-selfhost Kotoba Standard Library: Green-Cross Fail-Closed
+;; HTTP/HTTPS Policy Engine, SSRF IPv4/IPv6 Classifier & ADR-0093 Secret
+;; Header Redaction (KOTOBA-989 / KOTOBA-1045 / ADR-2608130100 / ADR-0093).
+;;
+;; Checked and executed natively by the pinned Amu selfhost compiler
+;; (`native-typed` CI via scripts/native_check.py).
+;; Pure policy evaluation only: zero host I/O, egress off by default,
+;; zero unreviewed fallback.
+(ns kotoba.lang.stdlib-capability-net-http
+  (:export [make-default-policy make-allowlist-policy
+            ascii-lower forbidden-gftd-host?
+            classify-host-ssrf is-ssrf-blocked?
+            sensitive-header-name? redact-headers headers-redacted-clean?
+            evaluate-http-policy]))
+
+;; ── Document & Result Helpers ───────────────────────────────────────────────
+
+(defn- kw [k :keyword] :document (document-keyword k))
+(defn- kind? [d :document k :keyword] :bool (= k (document-kind d)))
+
+(defn- ok-doc [d :document] [:result :document :keyword]
+  (result-ok-of [:result :document :keyword] d))
+
+(defn- err-doc [e :keyword] [:result :document :keyword]
+  (result-err-of [:result :document :keyword] e))
+
+(defn- at [m :document k :keyword] :document
+  (if (kind? m :map)
+    (option-value-of [:option :document] (document-get m (kw k)) (document-null))
+    (document-null)))
+
+(defn- nth-doc [v :document i :i64] :document
+  (if (kind? v :vector)
+    (option-value-of [:option :document] (document-vector-at v i) (document-null))
+    (document-null)))
+
+(defn- entry-at [m :document i :i64] :document
+  (option-value-of [:option :document] (document-map-entry-at m i) (document-null)))
+
+(defn- str-of [d :document] :string
+  (option-value-of [:option :string] (document-string-value d) ""))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- bool-of [d :document] :bool
+  (option-value-of [:option :bool] (document-bool-value d) false))
+
+(defn- ends-with? [s :string suffix :string] :bool
+  (let [ns (string-byte-length s)
+        nf (string-byte-length suffix)]
+    (and (>= ns nf) (= suffix (string-substring s (- ns nf) ns)))))
+
+(defn- starts-with? [s :string prefix :string] :bool
+  (= 0 (string-index-of s prefix)))
+
+(defn ascii-lower [s :string] :string
+  (let [raw (vector-i64-from-bytes (string-to-utf8 s))
+        n (vector-count raw)]
+    (loop [i 0 out (vector-i64)]
+      (if (>= i n)
+        (string-from-utf8 (bytes-from-vector-i64 out))
+        (let [b (vector-at raw i)
+              lb (if (and (>= b 65) (<= b 90)) (+ b 32) b)]
+          (recur (+ i 1) (vector-conj out lb)))))))
+
+(defn- strip-ipv6-brackets [host :string] :string
+  (let [n (string-byte-length host)]
+    (if (and (>= n 2)
+             (= 91 (string-code-point-at host 0))
+             (= 93 (string-code-point-at host (- n 1))))
+      (string-substring host 1 (- n 1))
+      host)))
+
+;; ── Policy Constructors ─────────────────────────────────────────────────────
+
+(defn make-default-policy [] :document
+  (document-map
+    (kw :egress-mode) (kw :off)
+    (kw :allow-loopback-http) (document-bool false)
+    (kw :allowed-hosts) (document-vector)
+    (kw :allowed-ports) (document-vector (document-i64 443))))
+
+(defn make-allowlist-policy
+  [allow-loopback-http :bool allowed-hosts :document allowed-ports :document] :document
+  (document-map
+    (kw :egress-mode) (kw :allowlisted)
+    (kw :allow-loopback-http) (document-bool allow-loopback-http)
+    (kw :allowed-hosts) allowed-hosts
+    (kw :allowed-ports) allowed-ports))
+
+;; ── Host, IPv4 & IPv6 SSRF Classifier ───────────────────────────────────────
+
+(defn forbidden-gftd-host? [host :string] :bool
+  (let [h (ascii-lower (strip-ipv6-brackets host))]
+    (or (= h "gftd")
+        (or (>= (string-index-of h ".gftd.") 0)
+            (or (starts-with? h "gftd.") (ends-with? h ".gftd"))))))
+
+(defn- parse-octet-segment [s :string] :i64
+  (let [n (string-byte-length s)]
+    (if (or (< n 1) (> n 3))
+      -1
+      (if (and (> n 1) (= 48 (string-code-point-at s 0)))
+        -2
+        (loop [i 0 acc 0]
+          (if (>= i n)
+            (if (> acc 255) -1 acc)
+            (let [c (string-code-point-at s i)]
+              (if (or (< c 48) (> c 57))
+                -1
+                (recur (+ i 1) (+ (* acc 10) (- c 48)))))))))))
+
+(defn- parse-ipv4-octets [h :string] :vector-i64
+  (let [n (string-byte-length h)]
+    (loop [start 0 out (vector-i64) bad false]
+      (if bad
+        (vector-i64)
+        (if (>= start n)
+          (if (= 4 (vector-count out)) out (vector-i64))
+          (let [dot (string-index-of-from h "." start)
+                seg-end (if (< dot 0) n dot)
+                seg (string-substring h start seg-end)
+                oct (parse-octet-segment seg)]
+            (if (< oct 0)
+              (recur n out true)
+              (if (and (>= dot 0) (= (+ dot 1) n))
+                (recur n out true)
+                (recur (+ seg-end 1) (vector-conj out oct) false)))))))))
+
+(defn- classify-ipv4-octets [octs :vector-i64] :keyword
+  (let [a (vector-at octs 0)
+        b (vector-at octs 1)]
+    (if (= a 127)
+      :ssrf/loopback-v4
+      (if (= a 10)
+        :ssrf/rfc1918-10
+        (if (and (= a 172) (>= b 16) (<= b 31))
+          :ssrf/rfc1918-172
+          (if (and (= a 192) (= b 168))
+            :ssrf/rfc1918-192
+            (if (and (= a 169) (= b 254))
+              :ssrf/link-local-metadata
+              (if (= a 0)
+                :ssrf/unspecified-v4
+                :ssrf/public-ok))))))))
+
+(defn- classify-ipv6 [h :string] :keyword
+  (if (or (= h "::1")
+          (or (= h "0:0:0:0:0:0:0:1")
+              (= h "0000:0000:0000:0000:0000:0000:0000:0001")))
+    :ssrf/loopback-v6
+    (if (= h "::")
+      :ssrf/unspecified-v6
+      (if (starts-with? h "::ffff:")
+        (let [suf (string-substring h 7 (string-byte-length h))
+              octs (parse-ipv4-octets suf)]
+          (if (= 4 (vector-count octs))
+            (classify-ipv4-octets octs)
+            :ssrf/ipv6-mapped-v4))
+        (let [col (string-index-of h ":")
+              g0 (if (< col 0) h (string-substring h 0 col))
+              gl (string-byte-length g0)]
+          (if (and (= gl 4) (or (starts-with? g0 "fc") (starts-with? g0 "fd")))
+            :ssrf/ipv6-ula-fc00
+            (if (and (= gl 4)
+                     (or (starts-with? g0 "fe8")
+                         (or (starts-with? g0 "fe9")
+                             (or (starts-with? g0 "fea") (starts-with? g0 "feb")))))
+              :ssrf/ipv6-link-local
+              :ssrf/public-ok)))))))
+
+(defn classify-host-ssrf [host :string] :keyword
+  (let [h (ascii-lower (strip-ipv6-brackets host))]
+    (if (= 0 (string-byte-length h))
+      :ssrf/invalid-host
+      (if (forbidden-gftd-host? h)
+        :ssrf/forbidden-gftd-host
+        (if (or (= h "localhost") (ends-with? h ".localhost"))
+          :ssrf/loopback-name
+          (if (>= (string-index-of h ":") 0)
+            (classify-ipv6 h)
+            (let [octs (parse-ipv4-octets h)]
+              (if (= 4 (vector-count octs))
+                (classify-ipv4-octets octs)
+                :ssrf/public-ok))))))))
+
+(defn is-ssrf-blocked? [host :string] :bool
+  (not (= :ssrf/public-ok (classify-host-ssrf host))))
+
+(defn- loopback-class? [cls :keyword] :bool
+  (or (= cls :ssrf/loopback-v4)
+      (or (= cls :ssrf/loopback-v6) (= cls :ssrf/loopback-name))))
+
+;; ── ADR-0093 Header Redaction & CRLF Safety ─────────────────────────────────
+
+(defn- has-crlf-or-null? [s :string] :bool
+  (let [raw (vector-i64-from-bytes (string-to-utf8 s))
+        n (vector-count raw)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [b (vector-at raw i)]
+          (if (or (= b 0) (or (= b 10) (or (= b 13) (< b 32))))
+            true
+            (recur (+ i 1))))))))
+
+(defn sensitive-header-name? [name :string] :bool
+  (let [ln (ascii-lower name)]
+    (or (= ln "authorization")
+        (or (= ln "cookie")
+            (or (= ln "set-cookie")
+                (or (= ln "x-api-key") (= ln "proxy-authorization")))))))
+
+(defn redact-headers [headers :document] [:result :document :keyword]
+  (if (not (kind? headers :map))
+    (err-doc :http/invalid-headers)
+    (let [n (document-count headers)]
+      (if (> n 16)
+        (err-doc :http/header-bound-exceeded)
+        (loop [i 0 out (document-map) rcnt 0]
+          (if (>= i n)
+            (ok-doc
+              (document-map
+                (kw :headers) out
+                (kw :redacted-count) (document-i64 rcnt)
+                (kw :secrets-exposed) (document-i64 0)))
+            (let [e (entry-at headers i)
+                  ek (nth-doc e 0)
+                  ev (nth-doc e 1)]
+              (if (or (not (kind? ek :string)) (not (kind? ev :string)))
+                (err-doc :http/invalid-headers)
+                (let [ks (str-of ek)
+                      vs (str-of ev)]
+                  (if (or (= 0 (string-byte-length ks))
+                          (or (has-crlf-or-null? ks) (has-crlf-or-null? vs)))
+                    (err-doc :http/header-injection)
+                    (if (sensitive-header-name? ks)
+                      (recur (+ i 1)
+                             (document-assoc out ek (document-string "[REDACTED:ADR-0093]"))
+                             (+ rcnt 1))
+                      (recur (+ i 1) (document-assoc out ek ev) rcnt))))))))))))
+
+(defn headers-redacted-clean? [headers :document] :bool
+  (if (not (kind? headers :map))
+    false
+    (let [n (document-count headers)]
+      (loop [i 0]
+        (if (>= i n)
+          true
+          (let [e (entry-at headers i)
+                ks (str-of (nth-doc e 0))
+                vs (str-of (nth-doc e 1))]
+            (if (and (sensitive-header-name? ks) (not (= vs "[REDACTED:ADR-0093]")))
+              false
+              (recur (+ i 1)))))))))
+
+;; ── Complete Green-Cross HTTP/HTTPS Policy Evaluation ───────────────────────
+
+(defn- vec-has-host? [v :document host :string] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [lh (ascii-lower (strip-ipv6-brackets host))
+          n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :string) (= lh (ascii-lower (strip-ipv6-brackets (str-of el)))))
+              true
+              (recur (+ i 1)))))))))
+
+(defn- vec-has-wildcard? [v :document] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (if (>= (string-index-of (str-of (nth-doc v i)) "*") 0)
+            true
+            (recur (+ i 1))))))))
+
+(defn- vec-has-port? [v :document port :i64] :bool
+  (if (not (kind? v :vector))
+    false
+    (let [n (document-count v)]
+      (loop [i 0]
+        (if (>= i n)
+          false
+          (let [el (nth-doc v i)]
+            (if (and (kind? el :i64) (= port (i64-of el)))
+              true
+              (recur (+ i 1)))))))))
+
+(defn- http-verdict
+  [verdict :keyword code :keyword host :string ssrf-cls :keyword headers :document] :document
+  (document-map
+    (kw :verdict) (kw verdict)
+    (kw :code) (kw code)
+    (kw :host) (document-string host)
+    (kw :ssrf-class) (kw ssrf-cls)
+    (kw :redacted-headers) headers
+    (kw :secrets-exposed) (document-i64 0)))
+
+(defn- check-allowlist-and-headers
+  [policy :document host :string port :i64 ssrf-cls :keyword headers :document] :document
+  (let [allowed-hosts (at policy :allowed-hosts)
+        allowed-ports (at policy :allowed-ports)]
+    (if (or (vec-has-wildcard? allowed-hosts) (>= (string-index-of host "*") 0))
+      (http-verdict :deny :net/wildcard-forbidden host ssrf-cls (document-map))
+      (if (not (vec-has-host? allowed-hosts host))
+        (http-verdict :deny :net/host-not-allowlisted host ssrf-cls (document-map))
+        (if (not (vec-has-port? allowed-ports port))
+          (http-verdict :deny :net/port-not-allowlisted host ssrf-cls (document-map))
+          (result-match-of [:result :document :keyword] (redact-headers headers)
+            rh (http-verdict :allow :net/admitted host ssrf-cls (at rh :headers))
+            hdr-err (http-verdict :deny hdr-err host ssrf-cls (document-map))))))))
+
+(defn- check-scheme-and-ssrf
+  [policy :document scheme :string host :string port :i64 ssrf-cls :keyword headers :document] :document
+  (let [allow-lb (bool-of (at policy :allow-loopback-http))
+        is-lb (loopback-class? ssrf-cls)]
+    (if (and (not (= scheme "https")) (not (= scheme "http")))
+      (http-verdict :deny :net/scheme-forbidden host ssrf-cls (document-map))
+      (if (and (= scheme "http") (not (and allow-lb is-lb)))
+        (http-verdict :deny :net/insecure-http-refused host ssrf-cls (document-map))
+        (if (and (not (= ssrf-cls :ssrf/public-ok)) (not (and allow-lb is-lb)))
+          (http-verdict :deny :net/ssrf-blocked host ssrf-cls (document-map))
+          (check-allowlist-and-headers policy host port ssrf-cls headers))))))
+
+(defn evaluate-http-policy [policy :document req :document] :document
+  (if (or (not (kind? policy :map)) (not (kind? req :map)))
+    (http-verdict :deny :net/invalid-policy-or-request "" :ssrf/invalid-host (document-map))
+    (let [mode (kw-of (at policy :egress-mode))
+          scheme (ascii-lower (str-of (at req :scheme)))
+          host (str-of (at req :host))
+          port (i64-of (at req :port))
+          headers (at req :headers)
+          ssrf-cls (classify-host-ssrf host)]
+      (if (not (= mode :allowlisted))
+        (http-verdict :deny :net/egress-denied host ssrf-cls (document-map))
+        (if (= port 8788)
+          (http-verdict :deny :net/forbidden-port-8788 host ssrf-cls (document-map))
+          (if (or (< port 1) (> port 65535))
+            (http-verdict :deny :net/invalid-port host ssrf-cls (document-map))
+            (if (= ssrf-cls :ssrf/forbidden-gftd-host)
+              (http-verdict :deny :net/forbidden-gftd-host host ssrf-cls (document-map))
+              (check-scheme-and-ssrf policy scheme host port ssrf-cls headers))))))))
