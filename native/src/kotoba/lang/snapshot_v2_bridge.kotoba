@@ -37,7 +37,6 @@
             bridge-descriptor encode-bridge-frame decode-bridge-frame
             dispatch-bridge-request dispatch-bridge-frame dispatch-bridge-frame-hex])
   (:require [multiformats.cid :as cid]
-            [multiformats.sha256 :as sha]
             [kotoba.lang.snapshot-v2-bridge-blake3 :as b3]))
 
 ;; ── Document & Byte Helpers ─────────────────────────────────────────────────
@@ -200,25 +199,51 @@
       acc
       (recur (+ i 1) (bit-or (i64-shift-left acc 8) (vector-at buf (+ off i)))))))
 
-;; ── CIDv1 (sha2-256 0x12 default + opt-in blake3-256 0x1e, 0x71 / 0x55) ────
+;; ── CIDv1 (Amu SIMD sha2-256 0x12 default + opt-in blake3-256 0x1e, 0x71 / 0x55) ──
+
+(defn- sha256-digest-bytes [raw :vector-i64] :bytes
+  (bytes-sha256 (bytes-from-vector-i64 raw)))
+
+(defn- blake3-digest-bytes [raw :vector-i64] :bytes
+  (bytes-blake3 (bytes-from-vector-i64 raw)))
+
+(defn- bytes32->hex [d :bytes] :string
+  (let [out (loop [i 0 v (vector-alloc 64)]
+              (if (= i 32)
+                v
+                (let [b (bytes-at d i)
+                      hi (hex-ascii (bit-and (u64-shift-right b 4) 15))
+                      lo (hex-ascii (bit-and b 15))]
+                  (recur (+ i 1)
+                         (vector-assoc! (vector-assoc! v (* 2 i) hi) (+ (* 2 i) 1) lo)))))]
+    (string-from-utf8 (bytes-from-vector-i64 out))))
+
+(defn- constant-time-eq-vec-bytes? [a :vector-i64 b :bytes] :bool
+  (let [na (vector-count a)]
+    (if (not= na (bytes-count b))
+      false
+      (loop [i 0 diff 0]
+        (if (>= i na)
+          (= diff 0)
+          (recur (+ i 1) (bit-or diff (bit-xor (vector-at a i) (bytes-at b i)))))))))
 
 (defn blake3-digest [raw :vector-i64] :vector-i64
-  (b3/blake3-digest raw))
+  (vector-i64-from-bytes (blake3-digest-bytes raw)))
 
 (defn blake3-digest-hex [raw :vector-i64] :string
-  (b3/blake3-digest-hex raw))
+  (bytes32->hex (blake3-digest-bytes raw)))
 
 (defn make-cidv1-dag-cbor [raw :vector-i64] :string
-  (cid/cidv1 113 (sha/digest-hex raw)))
+  (string-concat "b" (cid/base32 (vec-append [1 113 18 32] (vector-i64-from-bytes (sha256-digest-bytes raw))))))
 
 (defn make-cidv1-raw [raw :vector-i64] :string
-  (cid/cidv1 85 (sha/digest-hex raw)))
+  (string-concat "b" (cid/base32 (vec-append [1 85 18 32] (vector-i64-from-bytes (sha256-digest-bytes raw))))))
 
 (defn make-cidv1-blake3-dag-cbor [raw :vector-i64] :string
-  (string-concat "b" (cid/base32 (vec-append [1 113 30 32] (b3/blake3-digest raw)))))
+  (string-concat "b" (cid/base32 (vec-append [1 113 30 32] (vector-i64-from-bytes (blake3-digest-bytes raw))))))
 
 (defn make-cidv1-blake3-raw [raw :vector-i64] :string
-  (string-concat "b" (cid/base32 (vec-append [1 85 30 32] (b3/blake3-digest raw)))))
+  (string-concat "b" (cid/base32 (vec-append [1 85 30 32] (vector-i64-from-bytes (blake3-digest-bytes raw))))))
 
 (defn validate-cidv1-mh [cid-str :string allow-blake3 :bool] :keyword
   (let [n (string-byte-length cid-str)]
@@ -293,8 +318,8 @@
       (let [parts (cid/cid->parts cid-str)
             hc (record-get [:ref :multiformats.cid/parts] parts :hash-code)
             expected (record-get [:ref :multiformats.cid/parts] parts :digest)
-            actual (if (= hc 30) (b3/blake3-digest payload) (cid/hex->bytes (sha/digest-hex payload)))]
-        (if (constant-time-eq? expected actual)
+            actual (if (= hc 30) (blake3-digest-bytes payload) (sha256-digest-bytes payload))]
+        (if (constant-time-eq-vec-bytes? expected actual)
           :ok
           :block/cid-mismatch)))))
 
@@ -662,14 +687,8 @@
 (defn prolly-boundary? [item-key :string target-chunk :i64] :bool
   (arena-scope
     (let [mask (if (> (- target-chunk 1) 1) (- target-chunk 1) 1)
-          h (sha/digest-hex (utf8-bytes item-key))
-          n0 (hex-nibble (string-code-point-at h 60))
-          n1 (hex-nibble (string-code-point-at h 61))
-          n2 (hex-nibble (string-code-point-at h 62))
-          n3 (hex-nibble (string-code-point-at h 63))
-          tail (bit-or (i64-shift-left n0 12)
-                       (bit-or (i64-shift-left n1 8)
-                               (bit-or (i64-shift-left n2 4) n3)))]
+          d (bytes-sha256 (string-to-utf8 item-key))
+          tail (bit-or (i64-shift-left (bytes-at d 30) 8) (bytes-at d 31))]
       (= 0 (bit-and tail mask)))))
 
 (defn check-range-guard [comparator :keyword lo :string hi :string] :keyword
