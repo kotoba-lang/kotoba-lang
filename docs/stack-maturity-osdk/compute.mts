@@ -554,6 +554,18 @@ export function computeDijkstraRoadmap(
   }
   path.reverse();
 
+  const excludedPhysicalHardwareIds = new Set(
+    allSteps
+      .filter((s) => s.requiresOwner && s.gateKind === "physical-hardware")
+      .map((s) => s.stepId),
+  );
+  const hasStepBlockedByPhysicalHardwareGate =
+    mode === "engineering-only" &&
+    !subject.strictHardwareVerified &&
+    steps.some((s) => s.dependsOn.some((dep) => excludedPhysicalHardwareIds.has(dep)));
+  const blockedByKotoba296Cap =
+    chosenEval.cappedBy296 || (bestReachedMask === null && hasStepBlockedByPhysicalHardwareGate);
+
   return {
     mode,
     targetScore,
@@ -563,11 +575,11 @@ export function computeDijkstraRoadmap(
     totalEffort: chosenEffort,
     includesOwnerGates: chosenEval.includesOwner,
     stepIds: path,
-    blockedByKotoba296Cap: chosenEval.cappedBy296,
+    blockedByKotoba296Cap,
     note:
       bestReachedMask !== null
         ? `Shortest Dijkstra path reaches ${chosenEval.score} (>= ${targetScore}) in effort ${chosenEffort}.`
-        : chosenEval.cappedBy296
+        : blockedByKotoba296Cap
           ? `Maximum pre-P5 engineering score is ${chosenEval.score} due to KOTOBA-296 cap (hardwareDrivers <= 15 until requiresOwner 7735HS physical P5 receipt is admitted).`
           : `Maximum reachable score in mode "${mode}" is ${chosenEval.score}.`,
   };
@@ -736,6 +748,9 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     "native/test/kotoba/lang/stdlib_bytes_codec_test.kotoba",
     "native/test/kotoba/lang/stdlib_time_chan_conc_test.kotoba",
     "native/test/kotoba/lang/stdlib_path_json_crypto_test.kotoba",
+    "native/test/kotoba/lang/stdlib_async_io_runtime_test.kotoba",
+    "native/test/kotoba/lang/stdlib_poly_merge_reduce_test.kotoba",
+    "native/test/kotoba/lang/stdlib_capability_net_http_test.kotoba",
   ] as const;
   const nativeSpec = JSON.parse(nativeJsonText) as { tests?: unknown };
   const registeredTests = Array.isArray(nativeSpec.tests) ? nativeSpec.tests : [];
@@ -763,6 +778,7 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     "tools/kotoba-pkg-registry.mts",
     "tools/kotoba-fmt-lint.mts",
     "tools/kotoba-conformance-runner.mts",
+    "tools/kotoba-async-io-host.mts",
   ] as const;
   const toolingScriptsPresent: string[] = [];
   for (const scriptRel of requiredToolingScripts) {
@@ -888,7 +904,7 @@ export function computeStackMaturityReport(repoRoot: string): StackMaturityRepor
   const repoConsistency = verifyRepoConsistency(repoRoot);
   return {
     schemaVersion: STACK_MATURITY_OSDK_SCHEMA.schemaVersion,
-    asOf: STACK_MATURITY_OSDK_SCHEMA.asOf,
+    asOf: "2026-12-16",
     referenceMachine: OWNER_CONFIRMED_7735HS_REFERENCE,
     domains,
     repoConsistency,

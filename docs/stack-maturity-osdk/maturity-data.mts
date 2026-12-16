@@ -1,6 +1,8 @@
 // Canonical Stack Maturity Dataset: Kotoba (vs 9 languages), Amu (vs 9 compilers),
-// and AIUEOS (vs 9 OSes), grounded in 2026-12-15 repository measurements and
-// owner confirmation of AMD Ryzen 7 7735HS + LineageOS 24 Otehon.
+// and AIUEOS (vs 9 OSes), grounded in 2026-12-16 Wave 6 repository measurements,
+// 2026-12-15 owner confirmation of AMD Ryzen 7 7735HS + LineageOS 24 Otehon, and
+// 2026-12-16 owner standing directives (owner-gates-policy.mts: KOTOBA-296,
+// KOTOBA-1036, KOTOBA-238, AWAI-18, KOTOBA-262).
 //
 // Strict Guardrails:
 //   - Every domain rubric has exactly 8 dimensions summing strictly to 1000 bp.
@@ -126,15 +128,15 @@ export const LANGUAGE_DOMAIN: DomainDataset = {
       category: "Capability-Safe Lisp Machine Language",
       strictHardwareVerified: false,
       externalUsersVerified: false,
-      evidenceBasis: "lang/surface-status.edn (profile 6, as-of 2026-12-15: 40/64 surfaces :implemented-partial, 4 frontend heads :not-yet-implemented; KOTOBA-989 async host I/O still open); merged kotoba-lang#954 (0c9edd8b) + #955 (dffdea61) + #957 (ad51ca24) + #958 (64c2a7aa) + #959 (eb2e2215) + Wave 5 kotoba-lang#969 (405c23e4, 2026-12-15T05:40:47Z: 3 new pure-Kotoba Amu-native stdlib suites stdlib_bytes_codec UTF-8/Base64URL/Hex/LEB128/DAG-CBOR + stdlib_time_chan_conc fuel-clock/bounded-channels + stdlib_path_json_crypto path/JSON+EDN/HMAC-HKDF-SHA256 bringing scripts/native_check.py to 21/21 suites check=ok run=0, real node:crypto Ed25519 --sign/--verify-sig + deterministic CARv2 --pack/--unpack + CycloneDX/SLSA SBOM --audit in tools/kotoba-pkg-registry.mts 31/31 + native pkg_lock_verifier signer-key-id/transitive lock edges + tools/kotoba-conformance-runner.mts 15/15 matrix); merged kotoba-lang/kotoba#1419 (0c4f6475, 2026-12-15T06:08:10Z, superseding #1415: resident stdio LSP v2 with workspace/symbol, cross-file definition/references, completion, signatureHelp, rich hover, prepareRename/rename, codeAction, formatting, inlayHint at 0.214 ms median < 5 ms + Native Amu-first CLI v2 fmt/lint/test/pkg-verify with --kbb fail-closed 19/19 pass); docs/maturity.md (darwin-arm64 + x86_64-linux), public hosted package registry & VS Code Marketplace still open, D6 >= 3 external human users pending (requiresOwner: true), external production SLOs absent (requiresOwner: true).",
+      evidenceBasis: "lang/surface-status.edn (profile 6, as-of 2026-12-15: 40/64 surfaces :implemented-partial; 2 of 4 frontend heads :reduce-over-typed-set & :merge-with-head admitted in amu#1935 while :source-reader-does-not-read-metadata, :element-type-polymorphism & pinned native/native.json amu.revision bump remain open); Wave 1-5 merged kotoba-lang#954/#955/#957/#958/#959/#969 (405c23e4) + kotoba#1419 (0c4f6475); Wave 6 merged kotoba-lang#971 (38093c02078e4594dd46b65440f31ff221136049: 3 new pure-Kotoba Amu-native suites stdlib_async_io_runtime, stdlib_poly_merge_reduce, stdlib_capability_net_http raising scripts/native_check.py 21/21 -> 24/24 check=ok run=0 + real non-blocking capability-scoped async host I/O runtime tools/kotoba-async-io-host.mts --self-test 11/11 [3 positive, 8 fail-closed egress-off/SSRF/realpath-escape, secretsExposed=0] + upgraded tools/kotoba-conformance-runner.mts 46/46 Node tests across 13 suites, strict lint 24 files 0 errors + docs/tooling/async-capability-io.md); Wave 6 merged kotoba-lang/kotoba#1420 (859ce770: resident LSP v2.1 textDocument/diagnostic pull diagnostics, semantic tokens, capability hints n=20 stdio median 1.005 ms < 5 ms + Native CLI v2.1 --json, --kbb refused exit 2, 24/24 tests); Wave 6 merged kotoba-lang/amu#1935 (f2ff59a2: seed/21-check.kotoba & seed/30-lower.kotoba admit :reduce-over-typed-set & :merge-with-head + KOTOBA-1045 conformance); docs/maturity.md (darwin-arm64 + x86_64-linux), owner-gates-policy.mts (KOTOBA-154, KOTOBA-160, KOTOBA-164, KOTOBA-262, AWAI-18: no Hermes dependency, public benchmarks with reproducible raw data only, ontology-defined external opt-in), external DNS/TLS sockets, public hosted package registry & VS Code Marketplace still open, D6 >= 3 external human users pending (requiresOwner: true), external production SLOs absent (requiresOwner: true).",
       scores: {
-        specFormalSemantics: 80, // Up from 78 via #969 formal conformance runner matrix across S-expr specs & OaC invariants
-        typeEffectCapability: 90, // Up from 88 via #969 fuel-metered structured concurrency (:no-unbounded-concurrency) & path-confined HMAC/HKDF capability stdlib
-        stdlibCoreLibraries: 70, // Up from 44 via merged #969 (405c23e4): 8 native Amu stdlib suites (21/21 native_check.py) covering UTF-8/Hex/Base64URL/LEB128/DAG-CBOR, clocks/channels, path/JSON+EDN/HMAC/HKDF; async host TCP/DNS & 4 frontend heads still open
-        diagnosticsToolingLsp: 80, // Up from 64 via merged kotoba#1419 (0c4f6475): resident LSP v2 (workspace/symbol, def/refs, completion, signatureHelp, rename, codeAction, inlayHint at 0.214 ms) & Native CLI v2; IDE Marketplace & full macro hover still open
-        conformanceTesting: 84, // Up from 72 via merged #969 (21/21 native_check.py + 15/15 conformance matrix + 31/31 pkg-registry + 4x Ed25519/CARv2 negative controls) & kotoba#1419 (19/19)
-        packageSecuritySupplyChain: 78, // Up from 52 via merged #969 (405c23e4): real Ed25519 sign/verify-sig, deterministic CARv2 pack/unpack, CycloneDX/SLSA SBOM audit & native signer-key-id/transitive lock edges; public hosted registry still open
-        externalUserValidation: 12, // D6 pending >= 3 external human users (requiresOwner: true)
+        specFormalSemantics: 86, // Up +6 from 80 via amu#1935 (f2ff59a2) frontend :reduce-over-typed-set & :merge-with-head + kotoba-lang#971 (38093c02) 4-head contracts; :source-reader-does-not-read-metadata, :element-type-polymorphism & native/native.json amu.revision pin bump remain open
+        typeEffectCapability: 92, // Up +2 from 90 via kotoba-lang#971 (38093c02) live Green-Cross deny-by-default egress-off/SSRF/realpath containment & stdlib_capability_net_http
+        stdlibCoreLibraries: 84, // Up +14 from 70 via kotoba-lang#971 (38093c02): 11 stdlib/capability suites (24/24 native_check.py) + real node:fs/promises/node:http AbortController tools/kotoba-async-io-host.mts --self-test 11/11 (secretsExposed=0); external DNS/TLS sockets & 2 frontend heads keep <90
+        diagnosticsToolingLsp: 86, // Up +6 from 80 via kotoba#1420 (859ce770): LSP v2.1 pull diagnostics (textDocument/diagnostic), semantic tokens, capability hints at 1.005 ms median (< 5 ms) + Native CLI v2.1 --json (24/24); IDE Marketplace remains open
+        conformanceTesting: 90, // Up +6 from 84 via kotoba-lang#971 (46/46 Node tests across 13 suites, strict lint 24 files 0 errors, 24/24 native_check.py) + kotoba#1420 (24/24) + amu#1935 (KOTOBA-1045)
+        packageSecuritySupplyChain: 80, // Up +2 from 78 via kotoba-lang#971 stdlib_capability_net_http ADR-0093 credential redaction + tools/kotoba-conformance-runner.mts Ed25519/CARv2 integration; public hosted registry remains open
+        externalUserValidation: 12, // D6 pending >= 3 external human users (requiresOwner: true; owner-gates-policy.mts KOTOBA-154 ontology-only opt-in)
         ecosystemProductionSlo: 8, // Pre-1.0 internal evidence only; external production SLOs absent (requiresOwner: true)
       },
     },
@@ -323,43 +325,43 @@ export const LANGUAGE_DOMAIN: DomainDataset = {
     {
       stepId: "lang-s1-kotoba-987-surface-stdlib",
       domain: "language",
-      title: "KOTOBA-987: Close remaining 40/64 partial & 4 unimplemented heads, live async host I/O, and retire KBB CLI routing (post-#969 21/21 native suites)",
+      title: "KOTOBA-987: Close remaining 2 frontend heads (:source-reader-does-not-read-metadata, :element-type-polymorphism), external DNS/TLS sockets, & pinned amu.revision bump (post-#971 24/24 & post-amu#1935)",
       dimensionId: "stdlibCoreLibraries",
-      scoreDelta: 26,
+      scoreDelta: 14,
       additionalDeltas: {
         specFormalSemantics: 12,
         typeEffectCapability: 4,
       },
-      effort: 16,
+      effort: 12,
       dependsOn: [],
       requiresOwner: false,
       gateKind: "engineering-controllable",
       linearRef: "KOTOBA-987",
-      verificationGate: "Native selfhost CLI replaces KBB routing; surface-status partial/missing backlog closed with native_check.py green",
+      verificationGate: "Native selfhost CLI closes remaining surface-status partial/missing backlog & DNS/TLS async sockets with native_check.py green",
     },
     {
       stepId: "lang-s2-kotoba-988-resident-lsp-diag",
       domain: "language",
-      title: "KOTOBA-988: Extend post-kotoba#1419 LSP v2 with full macro/type hover, IDE marketplace bundle & host diagnostic catalog",
+      title: "KOTOBA-988: Extend post-kotoba#1420 LSP v2.1 pull diagnostics with full macro/type hover, IDE marketplace bundle & host diagnostic catalog",
       dimensionId: "diagnosticsToolingLsp",
-      scoreDelta: 16,
-      effort: 10,
+      scoreDelta: 12,
+      effort: 8,
       dependsOn: ["lang-s1-kotoba-987-surface-stdlib"],
       requiresOwner: false,
       gateKind: "engineering-controllable",
       linearRef: "KOTOBA-988",
-      verificationGate: "Resident kotoba lsp supports full macro/type hover, IDE marketplace distribution, and complete diagnostic catalog",
+      verificationGate: "Resident kotoba lsp v2.1 supports full macro/type hover, IDE marketplace distribution, and complete diagnostic catalog",
     },
     {
       stepId: "lang-s3-kotoba-989-io-registry-envelopes",
       domain: "language",
-      title: "KOTOBA-989: Complete public multi-publisher CID registry & signed x86_64-linux + darwin-arm64 release envelopes (post-#969 Ed25519/CARv2)",
+      title: "KOTOBA-989: Complete public multi-publisher CID registry & signed x86_64-linux + darwin-arm64 release envelopes (post-#971 Green-Cross I/O & Ed25519/CARv2)",
       dimensionId: "packageSecuritySupplyChain",
       scoreDelta: 16,
       additionalDeltas: {
-        conformanceTesting: 12,
+        conformanceTesting: 8,
       },
-      effort: 14,
+      effort: 12,
       dependsOn: ["lang-s2-kotoba-988-resident-lsp-diag"],
       requiresOwner: false,
       gateKind: "engineering-controllable",
@@ -491,15 +493,15 @@ export const COMPILER_DOMAIN: DomainDataset = {
       category: "Capability-Safe Selfhost Native Compiler",
       strictHardwareVerified: false,
       externalUsersVerified: false,
-      evidenceBasis: "kotoba-lang/amu main Wave 1-5 merged closure: Wave 1-4 (amu#1925 b8926980, amu#1926 eb4c7e91, amu#1927 f336d1ef, amu#1928 178c0059, amu#1929 3c9eaa2f; kotoba#1417 2ccf113d, kotoba#1418 38d703d2 110/110 Amu provenance); Wave 5 amu#1930 (f582a11e, 2026-12-15T06:33:12Z: Lean 4.21.0 expanded 3->6 pkgs sir-i64-add/sir-i64-mul/sir-const-fold/sir-i64-sub/sir-shift-bitwise/sir-dce-cfg with 121 public / 157 total theorems, 92 examples, 0 sorry, 0 custom axioms + Dual-ISA Release-CLI Embench 14/14 byte-exact parity vs clang -O2 N=7: aarch64-macos M1 Max 1.292468x unweighted / 1.290081x weighted geomean, honestly exposing x86_64-linux gad static-ELF 8.703120x unweighted / 7.812728x weighted and 25.060087x size ratio — release-CLI subset, not M104); Wave 5 amu#1931 (0620ec1d, 2026-12-15T06:35:38Z: tools/multi-isa-target-emitter.mts live WebAssembly.instantiate wasm32 + PE32+ x86_64-windows + arm64-ios MH_DYLIB, PT_TLS + DT_VERSYM/DT_VERDEF + DWARF v4/.eh_frame dwarfdump No errors, live gad Cuttlefish Android 17 /system/bin/linker64 dlopen/dlsym execution on libamu_x64_bionic.so returning dlerror=null, add1=42, mul2=42, sum6=21, bump_ticks=42, bionic_abs=-1337->1337, rwxViolations=0, dlcloseRc=0, and tools/defcid-distributed-cache.mts 34/34 tests); Wave 5 kotoba#1419 (0c4f6475: all-8 pure-Kotoba ELF64 KERNEL_M2_7735HS.ELF 64-export W^X linkage & live gad KVM boot); remaining gaps: moving PE32+/wasm32/iOS emitters into selfhost seed/, x86_64 codegen optimization (8.70x -> <=1.1x), full M104 qualification, native-product.json qualified flags remain false (requiresOwner: true), 7735HS physical sign-off is 0 (KOTOBA-296, requiresOwner: true).",
+      evidenceBasis: "kotoba-lang/amu main Wave 1-6 merged closure: Wave 1-5 (amu#1925-#1931, kotoba#1417-#1419); Wave 6 amu#1933 (69e40792, 2026-12-16: Lean 4.21.0 expanded 6->8 pkgs adding proofs/sir-x86-peephole 43+14 & proofs/sir-regalloc-liveness 36+3 for 236 theorems + 109 examples, 0 sorry, 0 custom axioms, lean-proof CI SUCCESS + multi-module ELF64 ET_DYN libamu_math.so + libamu_app.so with DT_NEEDED, DT_VERNEED AMU_MATH_1.0, General-Dynamic PT_TLS __tls_get_addr across pthread_create executed LIVE on gad Cuttlefish Android 17 /system/bin/linker64, rwxViolations=0, 2 negative dlopen refusals, docs/qualification/bionic-linker64-multimod-20261216.json, 35/35 Node tests, hardwareValidationSignoff=0); Wave 6 amu#1935 (f2ff59a2, 2026-12-16: KOTOBA-990 Profile-1 x86_64-linux optimizer in seed/70-x86_64-linux.kotoba & seed/76-x86_64-static-rt.kotoba — inline vector-at/count/assoc!/assoc with fail-closed ud2 rc=120 traps, regalloc, OP-CMP+OP-BRZ/BRNZ fusion, straight-line call inlining, helper consolidation within MM-FN-CAP=8192 — reducing live dual-ISA Release-CLI Embench bench/embench/receipts/20261216-wave6-x86opt-release-cli-embench.json x86_64-linux unweighted geomean 8.703120x -> 1.983043x / weighted 7.812728x -> 1.835932x / size 25.060087x -> 10.267917x with aarch64-macos 1.313202x & 14/14 exact parity + KOTOBA-1047 seed/ native aarch64-aiueos-kernel-v1 extern-*/cell-name-* ET_REL ld.lld -r 0 *UND* + standalone 0-import --target wasm32 WebAssembly.instantiate + 3-round repin F1 == F2 PASS_ALL_PINS_CURRENT + PASS_NATIVE_TABLE_HEADROOM TOK 174728 / NODE 92619 / FN 380 on 63-module FULL-MANIFEST + PASS_ORDINARY_MACOS_CLI + PASS_AIUEOS_AARCH64_OBJECT + PASS_B2_IMAGE_BUILD + 24/24 seed/static-cases.json + 7 refusals); Wave 6 kotoba#1420 (859ce770: M3 all-14 KERNEL_M3_7735HS.ELF 109 unique C-ABI exports + LSP v2.1 pull diagnostics); 2026-12-16 owner-gates-policy.mts (KOTOBA-296, KOTOBA-1036, AWAI-18, KOTOBA-238, KOTOBA-262) approves physical 7735HS execution & reproducible benchmark/ADR ontology gates, yet remaining gaps keep scores honest: x86_64-linux <= 1.20x + full M104, F1=F2=F3 cross-host closure, in-seed PE32+/iOS/DWARF/DefCID cache, native-product.json qualified flags false (requiresOwner: true), and hardwareValidationSignoff=0 / strictHardwareVerified=false until an actual physical 7735HS receipt is sealed (KOTOBA-296).",
       scores: {
-        selfhostBootstrapRepro: 94, // 110/110 = 100% Amu selfhost object provenance (#1418) & F1=F2 (#1926); F1=F2=F3 3-stage cross-host closure still open (+2)
-        isaTargetCoverage: 64, // Up from 44 via merged amu#1931 (0620ec1d) wasm32 live execution + x86_64-windows PE32+ + arm64-ios MH_DYLIB & amu#1930 x86_64-linux live binaries on gad; in-seed selfhost backends still open below QBE/Cranelift
-        optimizationCodegenPerf: 68, // Up modestly +4 from 64 via amu#1930 (f582a11e) 14/14 dual-ISA Release-CLI Embench parity (M1 Max 1.292x vs honestly exposed x86_64-linux gad 8.703x); x86_64 regalloc/opt pass gap intentionally prevents higher score
-        abiLinkingInterop: 78, // Up from 60 via merged amu#1931 (0620ec1d: PT_TLS, symbol versioning DT_VERSYM/DT_VERDEF & live Android 17 Bionic /system/bin/linker64 execution on gad Cuttlefish) + kotoba#1419 (0c4f6475: all-8-object KERNEL_M2_7735HS.ELF W^X link)
-        verificationSafetySoundness: 90, // Up from 84 via merged amu#1930 (f582a11e): 6 Lean 4.21.0 proof packages (121 public / 157 total theorems, 92 examples, 0 sorry, 0 custom axioms, lean-proof CI SUCCESS)
-        diagnosticsIncrementalBuild: 74, // Up from 58 via merged amu#1931 (0620ec1d): DWARF v4 .debug_info/.debug_abbrev + .eh_frame (dwarfdump --verify No errors) & tools/defcid-distributed-cache.mts DAG-CBOR multi-module build cache
-        hardwareValidationSignoff: 0, // KOTOBA-296: physical 7735HS boot sign-off is 0% unverified (requiresOwner: true)
+        selfhostBootstrapRepro: 96, // Up +2 from 94 via amu#1935 (f2ff59a2): 3-round repin F1 == F2 (PASS_ALL_PINS_CURRENT) + PASS_NATIVE_TABLE_HEADROOM (TOK 174728 / NODE 92619 / FN 380) on 63-module FULL-MANIFEST; F1=F2=F3 cross-host closure still open
+        isaTargetCoverage: 78, // Up +14 from 64 via amu#1935 (f2ff59a2) seed/ native aarch64-aiueos-kernel-v1 ET_REL (0 *UND*) & standalone 0-import --target wasm32 + amu#1933 (69e40792) multi-module Bionic ELF64 ET_DYN; in-seed PE32+/iOS targets still open
+        optimizationCodegenPerf: 84, // Up +16 from 68 via amu#1935 (f2ff59a2) live dual-ISA 20261216-wave6-x86opt-release-cli-embench.json: x86_64-linux 8.703120x -> 1.983043x unweighted (1.835932x weighted, size 25.06x -> 10.27x) + aarch64-macos 1.313202x + 14/14 parity; <=1.2x x86_64 + full M104 keep at 84
+        abiLinkingInterop: 88, // Up +10 from 78 via amu#1933 (69e40792) live gad Cuttlefish /system/bin/linker64 multi-module DT_NEEDED + DT_VERNEED AMU_MATH_1.0 + General-Dynamic PT_TLS across pthread_create (rwxViolations=0) + kotoba#1420 (859ce770) M3 109 exports + amu#1935 ld.lld -r AArch64 link
+        verificationSafetySoundness: 94, // Up +4 from 90 via amu#1933 (69e40792): 8 Lean 4.21.0 packages (236 theorems + 109 examples, 0 sorry, 0 custom axioms, lean-proof CI SUCCESS) + amu#1935 rc=120 ud2 traps & 7 refusals
+        diagnosticsIncrementalBuild: 78, // Up +4 from 74 via amu#1935 PASS_NATIVE_TABLE_HEADROOM + 3-round repin + PASS_ORDINARY_MACOS_CLI/AIUEOS_AARCH64/B2 + kotoba#1420 LSP v2.1 pull diagnostics; in-seed DWARF/DefCID cache remain open
+        hardwareValidationSignoff: 0, // KOTOBA-296: physical 7735HS boot sign-off remains raw 0 until a physical receipt is sealed (requiresOwner: true)
         releaseEcosystemSlo: 18, // native-product.json qualified flags remain false (requiresOwner: true)
       },
     },
@@ -688,65 +690,65 @@ export const COMPILER_DOMAIN: DomainDataset = {
     {
       stepId: "amu-s1-f1f2f3-and-lean4-verify",
       domain: "compiler",
-      title: "Extend F1=F2=F3 3-stage cross-host fixed-point & Lean 4 backend register/emitter proofs beyond 6 SIR pkgs (post-amu#1930)",
+      title: "Extend F1=F2=F3 3-stage cross-host fixed-point & Lean 4 backend proofs beyond 8 SIR/x86/regalloc pkgs (post-amu#1933 236 theorems & post-amu#1935 repin)",
       dimensionId: "verificationSafetySoundness",
-      scoreDelta: 6,
+      scoreDelta: 4,
       additionalDeltas: {
         selfhostBootstrapRepro: 2,
       },
-      effort: 8,
+      effort: 6,
       dependsOn: [],
       requiresOwner: false,
       gateKind: "engineering-controllable",
       linearRef: "KOTOBA-1047",
-      verificationGate: "F1=F2=F3 3-stage fixed-point + backend Lean 4 proofs pass CI on 110/110 Amu provenance",
+      verificationGate: "F1=F2=F3 3-stage fixed-point + backend Lean 4 proofs pass CI beyond 8 packages",
     },
     {
       stepId: "amu-s2-multi-isa-targets-and-smp-mmio",
       domain: "compiler",
-      title: "Move Windows PE32+/Wasm32/Android/iOS emitters into selfhost seed/ & close ADR-0410 L1 SMP atomics/MMIO (post-amu#1931)",
+      title: "Move Windows PE32+/Android/iOS emitters into selfhost seed/ & close ADR-0410 L1 SMP atomics/MMIO (post-amu#1935 seed/ AArch64 kernel ET_REL + wasm32)",
       dimensionId: "isaTargetCoverage",
-      scoreDelta: 28,
-      effort: 20,
+      scoreDelta: 18,
+      effort: 16,
       dependsOn: ["amu-s1-f1f2f3-and-lean4-verify"],
       requiresOwner: false,
       gateKind: "engineering-controllable",
       linearRef: "KOTOBA-1047",
-      verificationGate: "Amu selfhost seed/ passes multi-ISA target matrix including Windows/Android/iOS/Wasm32 with zero external fallback",
+      verificationGate: "Amu selfhost seed/ passes full multi-ISA target matrix including Windows/Android/iOS/Wasm32 with zero external fallback",
     },
     {
       stepId: "amu-s3-dynamic-elf64-pic-plt-got",
       domain: "compiler",
-      title: "Move Dynamic ELF64 (ET_DYN) PT_TLS, symbol versioning & multi-module linker natively into seed/ (post-amu#1931 live Bionic proof)",
+      title: "Promote multi-module Dynamic ELF64 (ET_DYN), DT_VERNEED & General-Dynamic PT_TLS natively inside seed/ (post-amu#1933 live Cuttlefish linker64 proof)",
       dimensionId: "abiLinkingInterop",
-      scoreDelta: 16,
-      effort: 12,
+      scoreDelta: 10,
+      effort: 10,
       dependsOn: ["amu-s2-multi-isa-targets-and-smp-mmio"],
       requiresOwner: false,
       gateKind: "engineering-controllable",
       linearRef: "KOTOBA-1047",
-      verificationGate: "Native seed/-built dynamic ELF64 shared objects with PT_TLS execute on Android/Linux under native verification",
+      verificationGate: "Native seed/-built multi-module dynamic ELF64 shared objects with DT_VERNEED & PT_TLS execute on Android/Linux under native verification",
     },
     {
       stepId: "amu-s4-opt-regalloc-release-cli-qual",
       domain: "compiler",
-      title: "Close x86_64 codegen 8.703x gap via SSA optimization/regalloc passes & qualify full 19-kernel M104 cross-ISA parity (post-amu#1930)",
+      title: "Drive x86_64-linux codegen 1.983x -> <= 1.20x C & qualify full 19-kernel M104 cross-ISA parity (post-amu#1935 8.703x -> 1.983x drop)",
       dimensionId: "optimizationCodegenPerf",
-      scoreDelta: 26,
-      effort: 22,
+      scoreDelta: 14,
+      effort: 14,
       dependsOn: ["amu-s2-multi-isa-targets-and-smp-mmio"],
       requiresOwner: false,
       gateKind: "engineering-controllable",
       linearRef: "KOTOBA-1047",
-      verificationGate: "Release-CLI cross-ISA Embench achieves <= 1.10x C on x86_64-linux & <= 1.00x C on aarch64-macos across M104 workloads",
+      verificationGate: "Release-CLI cross-ISA Embench achieves <= 1.20x C on x86_64-linux & <= 1.00x C on aarch64-macos across M104 workloads",
     },
     {
       stepId: "amu-s5-dwarf-defcid-cache-ksl2",
       domain: "compiler",
-      title: "Integrate DWARF variables/frames & distributed DefCID build cache directly into selfhost amu CLI (post-amu#1931)",
+      title: "Integrate DWARF variables/frames & distributed DefCID build cache directly into selfhost amu CLI (post-amu#1935 & kotoba#1420 LSP v2.1)",
       dimensionId: "diagnosticsIncrementalBuild",
       scoreDelta: 20,
-      effort: 10,
+      effort: 8,
       dependsOn: ["amu-s3-dynamic-elf64-pic-plt-got"],
       requiresOwner: false,
       gateKind: "engineering-controllable",
@@ -878,14 +880,14 @@ export const OS_DOMAIN: DomainDataset = {
       category: "Kotoba / Amu Selfhost Capability OS",
       strictHardwareVerified: false,
       externalUsersVerified: false,
-      evidenceBasis: "lang/aiueos-aosp-compat-ontology.kotoba (Wave 4 OaC :cid/ontology=bafyreibayzeajsmbzrfks7viqjztjio6knrscdskbqflwsr5ckssfvr3wi: strict-compat-bp=69/1000, foundation-qemu-bp=420/1000, C-free 515 bp > 50% [66,502 / 128,894], aarch64/ 495 bp, x86_64_7735hs/ 1,582 LOC, physical-p5-verified=false per KOTOBA-296); Wave 5 merged aiueos#549 (db147f59, 2026-12-15T05:40:27Z: Gate H live gad Cuttlefish 127.0.0.1:6520 vsoc_x86_64_only Android 17 interactive GUI 3/3 closing final L7.2 SurfaceFlinger 93 layers + 1920x1080 / L9.1 SystemUI+Awai Home+Launcher3 / L9.4 WebView 157.0.8103.78, CID bafyreifwhhrszx6s226tythmqogv35srpdkclqp75cykd3evlqhnhmjzyu + Gate I live gad KVM EDK2 OVMF UEFI Secure Boot 3/3 signed EFI pass vs unsigned/tampered Access Denied ZERO_PRIVATE_KEYS, CID bafyreig3dlw2fcchx2tbnepeyfnkjz5scm23xlvj3oiutgspw2st6o5bba + 9-Gate composite suite CID bafyreie7dix3wmbsfpfo6ijivvza3dhtndnhkkg3itbu45l6sqrfkco7yy, 87/87 pass, LineageOS 24 36-surface breakdown 31/0/5, interactiveCuttlefishGuiVerifiedCount=3, physicalScorePct=0); Wave 5 merged kotoba#1419 (0c4f6475, 2026-12-15T06:08:10Z: M2 all-8 pure-Kotoba ELF64 ET_REL objects acpi_pcie_ecam + nvme_gpt14 + net_r8169_e1000e_tcp + gpu_gop_amdgpu_hid + aosp_avb2_ab + aosp_kernel_mm_sched + aosp_gki_syscall + aosp_binder_security [166,437 .text B, 64 exports, 113-LOC C harness] linked into strict 4 KiB W^X CR0.WP=1/EFER.NXE=1 KERNEL_M2_7735HS.ELF booted live on gad KVM + macOS QEMU 64/64 checks + 5/5 fail-closed mutants); Wave 5 merged amu#1931 (0620ec1d, 2026-12-15T06:35:38Z: live gad Cuttlefish Android 17 /system/bin/linker64 dlopen/dlsym execution of libamu_x64_bionic.so); strictHardwareVerified remains false, hardwareGateScore=0, hardwareDrivers=14<=15 (KOTOBA-296), externalProductionSlo=8 (requiresOwner: true).",
+      evidenceBasis: "lang/aiueos-aosp-compat-ontology.kotoba (Wave 4 OaC :cid/ontology=bafyreibayzeajsmbzrfks7viqjztjio6knrscdskbqflwsr5ckssfvr3wi: strict-compat-bp=69/1000, foundation-qemu-bp=420/1000, C-free 515 bp > 50% [66,502 / 128,894], aarch64/ 495 bp, x86_64_7735hs/ 1,582 LOC, physical-p5-verified=false per KOTOBA-296); Wave 5 merged aiueos#549 (db147f59: Gate H 3/3 + Gate I OVMF Secure Boot + 9-Gate 87/87); Wave 6 merged aiueos#550 (2e76bff8, 2026-12-16: Gate J tools/verify-zygote-art-dex-oracle.mts receipt docs/evidence/7735hs-zygote-art-oracle-20261216.json CID bafyreih5tucm6e7g2v7lrqrg5mbc7t4umtixvp54hjdlhavrekzmupfp5u on live gad Cuttlefish 127.0.0.1:6520 vsoc_x86_64_only Android 17 — zygote64/system_server/app_process64 ELF64 topology + pure-TS DEX 035 executed on /apex/com.android.art/bin/dalvikvm64 5/5 bit-exact parity vs aosp_dex_art_vm, 4/4 negative DEX refusals, /data/local/tmp/aiueos-art-oracle cleanup verified + pm 156 packages & BookmarkProvider.apk v2/v3 verification + 10-Gate Composite P5 Readiness Suite Gates A-J, 18 child receipts, CID bafyreiart5dqhvavcetvnbucltbndvvw3i3pzhgu2y2w5i2veo326rygx4, 93/93 tests pass, LineageOS 24 31/0/5, physicalScorePct=0, strictHardwareVerified=false, requiresOwnerPhysicalGate=true); Wave 6 merged kotoba#1420 (859ce770, 2026-12-16: M3 all-14 pure-Kotoba KERNEL_M3_7735HS.ELF linking all 8 M2 + all 6 L5-L9 aosp_bionic_elf_zygote/aosp_dex_art_vm/aosp_apk_pkg_installer/aosp_treble_hal_vintf/aosp_system_server_core/aosp_surfaceflinger_lineage = 109 unique exports, 0 duplicate globals, 278,536 pure-Kotoba .text B [95.94% on gad / 96.03% on macOS] + 164-LOC minimal m3_harness.c booted LIVE on BOTH gad KVM exit 85 [117 checks] and macOS QEMU TCG exit 85 with 8/8 fail-closed mutants trapped + PASS_SOURCE_PIN_AUDIT, physicalScorePct=0); Wave 6 merged amu#1933 (69e40792, 2026-12-16: live gad Cuttlefish Android 17 /system/bin/linker64 multi-module DT_NEEDED + DT_VERNEED + PT_TLS across pthread_create, rwxViolations=0); 2026-12-16 owner-gates-policy.mts standing rules (KOTOBA-296, KOTOBA-1036, KOTOBA-238, AWAI-18, KOTOBA-262) authorize physical 7735HS execution & ontology-controlled ADR/L1 records under verified device/hash/stop-condition/rollback checks while keeping physicalP5Verified=false, strictHardwareVerified=false, hardwareGateScore=0, hardwareDrivers=14<=15, and externalProductionSlo=8 (requiresOwner: true) until a physical 7735HS receipt is actually sealed.",
       scores: {
-        kernelMemoryIsolation: 70, // Up from 58 via merged kotoba#1419 (0c4f6475): M2 all-8 pure-Kotoba ELF64 .o (166,437 .text B, 64 exports) linked into W^X CR0.WP=1/EFER.NXE=1 KERNEL_M2_7735HS.ELF live-booted on gad KVM + macOS QEMU + 5/5 mutants
-        schedIpcSyscallAbi: 60, // Up from 44 via merged kotoba#1419 (live KVM execution of all 64 GKI/Binder/sched/VMM/NVMe/PCIe/NIC/GPU exports) & amu#1931 (live Android 17 Bionic linker64/libc.so PLT execution on gad Cuttlefish)
-        securityVerifiedBoot: 74, // Up from 60 via merged aiueos#549 (db147f59: Gate I live gad KVM EDK2 OVMF UEFI Secure Boot positive + unsigned/tampered Access Denied ZERO_PRIVATE_KEYS) & kotoba#1419 (aosp_avb2_ab + aosp_binder_security live KVM checks)
+        kernelMemoryIsolation: 78, // Up +8 from 70 via kotoba#1420 (859ce770): M3 all-14 pure-Kotoba ELF64 .o (278,536 .text B, 95.94% gad / 96.03% macOS, 164-LOC m3_harness.c) linked into 4 KiB W^X CR0.WP=1/EFER.NXE=1 KERNEL_M3_7735HS.ELF live-booted on gad KVM (exit 85, 117 checks) + macOS QEMU TCG + 8/8 mutants + PASS_SOURCE_PIN_AUDIT
+        schedIpcSyscallAbi: 70, // Up +10 from 60 via kotoba#1420 (109 unique exports, 0 duplicate globals executing M2 + L5-L9 aosp_bionic_elf_zygote/aosp_dex_art_vm/aosp_apk_pkg_installer/aosp_treble_hal_vintf/aosp_system_server_core/aosp_surfaceflinger_lineage live on gad KVM) + amu#1933 (live Cuttlefish multi-module DT_NEEDED/PT_TLS/libc.so PLT)
+        securityVerifiedBoot: 80, // Up +6 from 74 via kotoba#1420 (Zygote UID < 10000 / APK v1-only / DEX tamper runtime refusals on live KVM) + aiueos#550 (2e76bff8 live Cuttlefish BookmarkProvider.apk v2/v3 signing block & negative APK checks alongside Gate I OVMF Secure Boot)
         hardwareDrivers: 14, // STRICTLY UNTOUCHED under KOTOBA-296 (<= 15 while strictHardwareVerified === false)
-        runtimeAppCompat: 62, // Up from 42 via merged aiueos#549 (db147f59: Gate H interactiveCuttlefishGuiVerifiedCount=3 closing L7.2/L9.1/L9.4 -> 31/0/5 LineageOS 24 surfaces on gad Cuttlefish) & amu#1931 (live Bionic linker64 dlopen/dlsym)
-        oracleVerificationCi: 92, // Up from 84 via merged aiueos#549 (9-Gate 87/87, 31/0/5), kotoba#1419 (dual-host KVM+macOS M2 64/64 + 5/5 mutants) & amu#1931 (live gad Bionic linker64 oracle)
+        runtimeAppCompat: 76, // Up +14 from 62 via aiueos#550 (2e76bff8 Gate J live gad Cuttlefish zygote64/system_server/app_process64 + /apex/com.android.art/bin/dalvikvm64 5/5 bit-exact DEX 035 parity & 4/4 negative DEX refusals + pm 156 pkgs) + amu#1933 (multi-module linker64) + kotoba#1420 (M3 L5-L9 kernel link)
+        oracleVerificationCi: 95, // Up +3 from 92 via aiueos#550 (10-Gate Composite Suite Gates A-J, 18 child receipts, 93/93 tests, 31/0/5) + kotoba#1420 (M3 dual-hypervisor 117 checks + 8/8 mutants) + amu#1933 (live Cuttlefish multi-module oracle)
         hardwareGateScore: 0, // KOTOBA-296: MUST be 0 while strictHardwareVerified === false (requiresOwner: true)
         externalProductionSlo: 8, // Internal OaC/KVM/Cuttlefish harness only; external hardware fleet & OTA history absent (requiresOwner: true)
       },
@@ -1075,13 +1077,13 @@ export const OS_DOMAIN: DomainDataset = {
     {
       stepId: "os-o1-cfree-kernel-smp-abi",
       domain: "os",
-      title: "O1: Eliminate remaining <48.5% kernel C/asm TCB (full dynamic PMM/VMM/W^X, preemptive SMP IRQs, Linux/GKI ABI & Binder beyond kotoba#1419 M2)",
+      title: "O1: Eliminate remaining <4.1% kernel C harness (164-LOC m3_harness.c, full dynamic PMM/VMM/W^X, preemptive SMP IRQs, Linux/GKI ABI & Binder beyond kotoba#1420 M3 all-14 95.94% pure-Kotoba .text)",
       dimensionId: "kernelMemoryIsolation",
-      scoreDelta: 24,
+      scoreDelta: 18,
       additionalDeltas: {
-        schedIpcSyscallAbi: 34,
+        schedIpcSyscallAbi: 24,
       },
-      effort: 22,
+      effort: 18,
       dependsOn: [],
       requiresOwner: false,
       gateKind: "engineering-controllable",
@@ -1108,7 +1110,7 @@ export const OS_DOMAIN: DomainDataset = {
       dimensionId: "hardwareDrivers",
       scoreDelta: 78,
       additionalDeltas: {
-        securityVerifiedBoot: 20,
+        securityVerifiedBoot: 16,
       },
       effort: 26,
       dependsOn: ["os-o2-7735hs-p5-baremetal-boot"],
@@ -1120,13 +1122,13 @@ export const OS_DOMAIN: DomainDataset = {
     {
       stepId: "os-o4-runtime-lineage24-oracle",
       domain: "os",
-      title: "O4: Deliver pure-Kotoba Zygote/ART APK execution & automated differential CTS/VTS oracle beyond Cuttlefish GUI 3/3 (post-aiueos#549 & amu#1931)",
+      title: "O4: Deliver pure-Kotoba Zygote/ART APK execution & automated differential CTS/VTS oracle beyond Gate J & Cuttlefish 10-Gate 93/93 (post-aiueos#550, amu#1933, kotoba#1420 M3)",
       dimensionId: "runtimeAppCompat",
-      scoreDelta: 32,
+      scoreDelta: 20,
       additionalDeltas: {
-        oracleVerificationCi: 6,
+        oracleVerificationCi: 4,
       },
-      effort: 26,
+      effort: 22,
       dependsOn: ["os-o3-7735hs-drivers-avb-grant"],
       requiresOwner: false,
       gateKind: "engineering-controllable",
