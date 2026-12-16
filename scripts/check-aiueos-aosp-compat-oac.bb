@@ -814,11 +814,11 @@
                     :x86_64_non_missing_surfaces (count (remove #(= :missing (:isa-x86-64-state (val %))) surfaces))
                     :aarch64_non_missing_surfaces (count (remove #(= :missing (:isa-aarch64-state (val %))) surfaces))}
 
-        ;; C-free selfhost purity metrics (surface-level + measured Wave 4 LOC)
+        ;; C-free selfhost purity metrics (surface-level + measured Wave 6 LOC)
         cfree-surfaces (filter #(:selfhost-c-free (val %)) surfaces)
         cbound-surfaces (filter #(= :c-bound (:gap-kind (val %))) surfaces)
-        kotoba-loc 66502
-        c-asm-loc 62392
+        kotoba-loc 67496
+        c-asm-loc 65239
         cljk-loc 25031
         c-free-purity {:c_free_surface_count (count cfree-surfaces)
                        :c_free_surface_weight_bp (reduce + 0 (map (comp :surface-weight-bp val) cfree-surfaces))
@@ -827,16 +827,16 @@
                        :os_aiueos_kotoba_loc kotoba-loc
                        :os_aiueos_c_asm_loc c-asm-loc
                        :os_aiueos_cljk_loc cljk-loc
-                       :os_aiueos_kernel_c_asm_loc 29002
+                       :os_aiueos_kernel_c_asm_loc 29003
                        :os_aiueos_aarch64_kotoba_loc 1110
                        :os_aiueos_aarch64_c_asm_loc 1131
                        :os_aiueos_aarch64_kotoba_over_kotoba_plus_c_bp (quot (* 1110 1000) (+ 1110 1131))
                        :os_aiueos_x86_64_7735hs_kotoba_loc 1582
                        :kotoba_over_kotoba_plus_c_bp (quot (* kotoba-loc 1000) (+ kotoba-loc c-asm-loc))
                        :kotoba_over_all_code_bp (quot (* kotoba-loc 1000) (+ kotoba-loc c-asm-loc cljk-loc))
-                       :amu_provenance_objects 102
-                       :legacy_compiler1_objects 8
-                       :amu_provenance_purity_bp (quot (* 102 1000) 110)}
+                       :amu_provenance_objects 110
+                       :legacy_compiler1_objects 0
+                       :amu_provenance_purity_bp (quot (* 110 1000) 110)}
 
         ;; TOC Bottleneck Ranking over Dependency DAG
         downstream-map (compute-transitive-downstream surfaces)
@@ -1065,7 +1065,7 @@
   (println (str "- **Foundation / QEMU Progress (separate, NEVER summed)**: `" (get-in r [:totals :foundation_qemu_bp]) " / 1000 bp` (" (format "%.1f%%" (/ (double (get-in r [:totals :foundation_qemu_bp])) 10.0)) ")"))
   (println (str "- **Otehon Manifest Projects Partitioned**: `" (get-in r [:totals :otehon_manifest_projects]) "` across `" (get-in r [:totals :surface_count]) "` surfaces"))
   (println (str "- **ISA Parity (`x86_64` vs `AArch64`)**: `x86_64=" (get-in r [:isa_parity :x86_64_readiness_bp]) " bp` vs `AArch64=" (get-in r [:isa_parity :aarch64_readiness_bp]) " bp` (`delta=" (get-in r [:isa_parity :isa_parity_delta_bp]) " bp`)"))
-  (println (str "- **C-Free Selfhost Purity (`os/aiueos/`)**: `Kotoba/(Kotoba+C/asm) = " (get-in r [:c_free_purity :kotoba_over_kotoba_plus_c_bp]) " bp` (66,502 vs 62,392 LOC; `aarch64/` = " (get-in r [:c_free_purity :os_aiueos_aarch64_kotoba_over_kotoba_plus_c_bp]) " bp, 1,110 vs 1,131 LOC), `Amu provenance = " (get-in r [:c_free_purity :amu_provenance_purity_bp]) " bp` (102/110)"))
+  (println (str "- **C-Free Selfhost Purity (`os/aiueos/`)**: `Kotoba/(Kotoba+C/asm) = " (get-in r [:c_free_purity :kotoba_over_kotoba_plus_c_bp]) " bp` (67,496 vs 65,239 LOC; `aarch64/` = " (get-in r [:c_free_purity :os_aiueos_aarch64_kotoba_over_kotoba_plus_c_bp]) " bp, 1,110 vs 1,131 LOC), `Amu provenance = " (get-in r [:c_free_purity :amu_provenance_purity_bp]) " bp` (110/110)"))
   (println "\n### L0-L9 Layer Table\n")
   (println "| Layer | Weight (bp) | Strict (bp) | Foundation/QEMU (bp) | Remaining Gap (bp) | Otehon Projects | Surfaces |")
   (println "| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
