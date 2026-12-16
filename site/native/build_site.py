@@ -9,6 +9,20 @@ import argparse,concurrent.futures,hashlib,json,os,shutil,time
 from pathlib import Path
 from build_support import Build,ROOT,TAGS,native_run,sha,write_bytes,program_image
 
+def wait_shared(output,filename,timeout=3600):
+ # Locale jobs start before library_rows finishes (JUN-1443). The coordinator
+ # publishes the bytes atomically, or a .failed marker; the job fails closed.
+ path=Path(output)/filename;failed=path.with_name(filename+'.failed');deadline=time.monotonic()+timeout
+ while not path.exists():
+  if failed.exists():raise ValueError('shared producer failed '+filename)
+  if time.monotonic()>deadline:raise TimeoutError('shared output not published '+filename)
+  time.sleep(0.2)
+ return path.read_bytes()
+
+def publish_shared(path,data):
+ path=Path(path);tmp=path.with_name(path.name+'.tmp')
+ write_bytes(tmp,data);os.replace(tmp,path)
+
 def manifest(folder,tag,parts,name='manifest.edn'):
  for k,data in parts.items():write_bytes(folder/(k+'.html'),data)
  (folder/name).write_text('{:tag '+json.dumps(tag)+' '+' '.join(':'+k+' "'+sha(folder/(k+'.html'))+'"' for k in parts)+'}')
@@ -46,7 +60,7 @@ class Job:
   self.publish(('' if t=='en' else t+'/')+'index.html',doc)
   print(t,'home',len(doc),flush=True)
  def library(self):
-  t=self.tag;write_bytes(self.folder/'rows.html',(self.output/'rows.html').read_bytes())
+  t=self.tag;write_bytes(self.folder/'rows.html',wait_shared(self.output,'rows.html'))
   body=self.compose('library_body_compose',{'shell':self.run('library_body_shell',t),'hero':self.run('library_hero','top',t),'identity':self.run('library_static_section','identity',t),'publish':self.run('library_publish','publish',t),'catalog':self.run('library_catalog_section',t,catalog_summary=True),'status':self.run('library_status','status',t),'compare':self.run('library_static_section','compare',t)})
   doc=self.compose('library_document',{'head':self.run('library_head',t),'body':body},True)
   self.publish(('' if t=='en' else t+'/')+'libraries/index.html',doc)
@@ -101,8 +115,15 @@ def main():
   shared_outputs={'library_rows':'rows.html','library_summary':'library-summary.tsv','home_script_bundle':'home-scripts.html'}
   prep={name:pool.submit(native_run,program_image(b.output/name),b.output/name) for name in shared_outputs}
   start_pages=pool.submit(j.start_pages)
-  for name,filename in shared_outputs.items():write_bytes(b.output/filename,prep[name].result())
+  # Home and sections need only the summary and scripts; library_rows is
+  # awaited by each job's library page, so locale work overlaps it (JUN-1443).
+  for name in ('library_summary','home_script_bundle'):write_bytes(b.output/shared_outputs[name],prep[name].result())
   pending={pool.submit(locale_job,str(b.output),t):t for t in ordered_tags[:a.jobs]}
+  try:publish_shared(b.output/shared_outputs['library_rows'],prep['library_rows'].result())
+  except BaseException:
+   write_bytes(b.output/(shared_outputs['library_rows']+'.failed'),b'')
+   for other in pending:other.cancel()
+   raise
   rest=iter(ordered_tags[a.jobs:]);completed=[]
   while pending:
    done,_=concurrent.futures.wait(pending,return_when=concurrent.futures.FIRST_COMPLETED)
