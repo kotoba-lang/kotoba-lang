@@ -1,213 +1,26 @@
-;; Pure Kotoba Native BLAKE3-256 (multihash 0x1e) & RFC 8878 Zstd Frame Inspector/Decoder
-;; (KOTOBA-984, AWAI-535, AWAI-4435, ADR-0050).
+;; Amu Native SIMD BLAKE3-256 (multihash 0x1e) & RFC 8878 Zstd Frame Inspector/Decoder
+;; (AWAI-533, KOTOBA-984, AWAI-535, AWAI-4435, ADR-0050).
 ;;
 ;; Zero external dependencies, target-neutral Amu native (:vector-i64 byte slices).
-;; Implements:
-;;   - Full BLAKE3-256 (0 bytes, single-block, single-chunk <=1024B, and multi-chunk
-;;     Merkle tree >1024B) verified against official BLAKE3 test vectors and Yataverse PR #401.
-;;   - RFC 8878 Zstandard frame header inspector (magic 0xFD2FB528, Window_Size cap,
-;;     Frame_Content_Size cap, Content_Checksum flag) and native decoder for Raw (type 0)
-;;     and RLE (type 1) blocks.
+;; Delegates BLAKE3-256 directly to Amu's hardware SIMD builtin `bytes-blake3`
+;; (ARMv8 NEON 4-way / x86-64 AVX2 8-way with bit-exact GPR scalar fallback, amu#1932),
+;; and keeps RFC 8878 Zstandard frame header inspection & Raw/RLE decoding.
 (ns kotoba.lang.snapshot-v2-bridge-blake3
   (:export [blake3-digest blake3-digest-hex
             zstd-magic? zstd-inspect-frame zstd-decompress-raw-rle]))
 
-;; ── 32-bit Modular Arithmetic Helpers ───────────────────────────────────────
-
-(def U32-MASK 4294967295)
-
-(defn- add32 [a :i64 b :i64] :i64
-  (bit-and (+ a b) U32-MASK))
-
-(defn- rotr32 [x :i64 n :i64] :i64
-  (let [u (bit-and x U32-MASK)]
-    (bit-and (bit-or (u64-shift-right u n) (i64-shift-left u (- 32 n))) U32-MASK)))
-
-(defn- iv-words [] :vector-i64
-  [1779033703 3144134277 1013904242 2773480762
-   1359893119 2600822924 528734635 1541459225])
-
-;; Precomputed BLAKE3 7-round message word schedules (7 * 16 = 112 indices).
-(defn- blake3-schedules [] :vector-i64
-  [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
-   2 6 3 10 7 0 4 13 1 11 12 5 9 14 15 8
-   3 4 10 12 13 2 7 14 6 5 9 0 11 15 8 1
-   10 7 12 9 14 3 13 15 4 0 11 2 5 8 1 6
-   12 13 9 11 15 10 14 8 7 2 5 3 0 1 6 4
-   9 14 11 5 8 12 15 1 13 3 0 10 2 6 4 7
-   11 15 5 0 1 9 8 6 14 10 2 12 3 4 7 13])
-
-;; ── BLAKE3 Compression Function ─────────────────────────────────────────────
-
-(defn- g-mix [st :vector-i64 a :i64 b :i64 c :i64 d :i64 mx :i64 my :i64] :vector-i64
-  (let [va1 (add32 (add32 (vector-at st a) (vector-at st b)) mx)
-        vd1 (rotr32 (bit-xor (vector-at st d) va1) 16)
-        vc1 (add32 (vector-at st c) vd1)
-        vb1 (rotr32 (bit-xor (vector-at st b) vc1) 12)
-        va2 (add32 (add32 va1 vb1) my)
-        vd2 (rotr32 (bit-xor vd1 va2) 8)
-        vc2 (add32 vc1 vd2)
-        vb2 (rotr32 (bit-xor vb1 vc2) 7)]
-    (-> st
-        (vector-assoc! a va2)
-        (vector-assoc! b vb2)
-        (vector-assoc! c vc2)
-        (vector-assoc! d vd2))))
-
-(defn- blake3-compress-cv [cv :vector-i64 m :vector-i64 counter :i64 block-len :i64 flags :i64] :vector-i64
-  (let [iv (iv-words)
-        sched (blake3-schedules)
-        st0 (-> (vector-alloc 16)
-                (vector-assoc! 0 (vector-at cv 0))
-                (vector-assoc! 1 (vector-at cv 1))
-                (vector-assoc! 2 (vector-at cv 2))
-                (vector-assoc! 3 (vector-at cv 3))
-                (vector-assoc! 4 (vector-at cv 4))
-                (vector-assoc! 5 (vector-at cv 5))
-                (vector-assoc! 6 (vector-at cv 6))
-                (vector-assoc! 7 (vector-at cv 7))
-                (vector-assoc! 8 (vector-at iv 0))
-                (vector-assoc! 9 (vector-at iv 1))
-                (vector-assoc! 10 (vector-at iv 2))
-                (vector-assoc! 11 (vector-at iv 3))
-                (vector-assoc! 12 (bit-and counter U32-MASK))
-                (vector-assoc! 13 (bit-and (u64-shift-right counter 32) U32-MASK))
-                (vector-assoc! 14 (bit-and block-len U32-MASK))
-                (vector-assoc! 15 (bit-and flags U32-MASK)))
-        st-final
-        (loop [r 0 st st0]
-          (if (= r 7)
-            st
-            (let [base (* r 16)
-                  s1 (g-mix st 0 4 8 12 (vector-at m (vector-at sched base)) (vector-at m (vector-at sched (+ base 1))))
-                  s2 (g-mix s1 1 5 9 13 (vector-at m (vector-at sched (+ base 2))) (vector-at m (vector-at sched (+ base 3))))
-                  s3 (g-mix s2 2 6 10 14 (vector-at m (vector-at sched (+ base 4))) (vector-at m (vector-at sched (+ base 5))))
-                  s4 (g-mix s3 3 7 11 15 (vector-at m (vector-at sched (+ base 6))) (vector-at m (vector-at sched (+ base 7))))
-                  s5 (g-mix s4 0 5 10 15 (vector-at m (vector-at sched (+ base 8))) (vector-at m (vector-at sched (+ base 9))))
-                  s6 (g-mix s5 1 6 11 12 (vector-at m (vector-at sched (+ base 10))) (vector-at m (vector-at sched (+ base 11))))
-                  s7 (g-mix s6 2 7 8 13 (vector-at m (vector-at sched (+ base 12))) (vector-at m (vector-at sched (+ base 13))))
-                  s8 (g-mix s7 3 4 9 14 (vector-at m (vector-at sched (+ base 14))) (vector-at m (vector-at sched (+ base 15))))]
-              (recur (+ r 1) s8))))]
-    (loop [i 0 out (vector-alloc 8)]
-      (if (= i 8)
-        out
-        (recur (+ i 1) (vector-assoc! out i (bit-xor (vector-at st-final i) (vector-at st-final (+ i 8)))))))))
-
-(defn- read-block-words [data :vector-i64 off :i64 blen :i64] :vector-i64
-  (loop [w 0 out (vector-alloc 16)]
-    (if (= w 16)
-      out
-      (let [boff (* w 4)
-            b0 (if (< boff blen) (vector-at data (+ off boff)) 0)
-            b1 (if (< (+ boff 1) blen) (vector-at data (+ off boff 1)) 0)
-            b2 (if (< (+ boff 2) blen) (vector-at data (+ off boff 2)) 0)
-            b3 (if (< (+ boff 3) blen) (vector-at data (+ off boff 3)) 0)
-            word (bit-or b0
-                   (bit-or (i64-shift-left b1 8)
-                     (bit-or (i64-shift-left b2 16) (i64-shift-left b3 24))))]
-        (recur (+ w 1) (vector-assoc! out w word))))))
-
-(defn- parent-cv [left-cv :vector-i64 right-cv :vector-i64 is-root :bool] :vector-i64
-  (let [m (loop [i 0 out (vector-alloc 16)]
-            (if (= i 8)
-              out
-              (recur (+ i 1)
-                     (-> out
-                         (vector-assoc! i (vector-at left-cv i))
-                         (vector-assoc! (+ i 8) (vector-at right-cv i))))))
-        flags (if is-root 12 4)]
-    (blake3-compress-cv (iv-words) m 0 64 flags)))
-
-(defn- compress-chunk [data :vector-i64 chunk-off :i64 chunk-len :i64 chunk-counter :i64 is-root :bool] :vector-i64
-  (if (= chunk-len 0)
-    (let [zeros (read-block-words data 0 0)
-          flags (if is-root 11 3)]
-      (blake3-compress-cv (iv-words) zeros chunk-counter 0 flags))
-    (loop [pos 0 cv (iv-words)]
-      (let [rem (- chunk-len pos)
-            blen (if (> rem 64) 64 rem)
-            first? (= pos 0)
-            last? (= (+ pos blen) chunk-len)
-            f0 (if first? 1 0)
-            f1 (if last? (bit-or f0 2) f0)
-            f2 (if (and last? is-root) (bit-or f1 8) f1)
-            m (read-block-words data (+ chunk-off pos) blen)
-            next-cv (blake3-compress-cv cv m chunk-counter blen f2)]
-        (if last?
-          next-cv
-          (recur (+ pos 64) next-cv))))))
-
-(defn- stack-push [stk :vector-i64 sp :i64 cv :vector-i64] :vector-i64
-  (let [base (* sp 8)]
-    (loop [i 0 s stk]
-      (if (= i 8) s (recur (+ i 1) (vector-assoc! s (+ base i) (vector-at cv i)))))))
-
-(defn- stack-get [stk :vector-i64 idx :i64] :vector-i64
-  (let [base (* idx 8)]
-    (loop [i 0 out (vector-alloc 8)]
-      (if (= i 8) out (recur (+ i 1) (vector-assoc! out i (vector-at stk (+ base i))))))))
-
-(defn- words->bytes32 [w :vector-i64] :vector-i64
-  (loop [i 0 out (vector-alloc 32)]
-    (if (= i 8)
-      out
-      (let [v (vector-at w i)
-            base (* i 4)]
-        (recur (+ i 1)
-               (-> out
-                   (vector-assoc! base (bit-and v 255))
-                   (vector-assoc! (+ base 1) (bit-and (u64-shift-right v 8) 255))
-                   (vector-assoc! (+ base 2) (bit-and (u64-shift-right v 16) 255))
-                   (vector-assoc! (+ base 3) (bit-and (u64-shift-right v 24) 255))))))))
-
 (defn blake3-digest [data :vector-i64] :vector-i64
-  (let [n (vector-count data)]
-    (if (<= n 1024)
-      (words->bytes32 (compress-chunk data 0 n 0 true))
-      ;; Multi-chunk Merkle tree (> 1024 bytes):
-      ;; Process every chunk except the last one, merging pairs on trailing zero bits
-      ;; of total_chunks, then fold the final chunk up to the root.
-      (let [num-chunks (quot (+ n 1023) 1024)
-            last-idx (- num-chunks 1)
-            stk0 (vector-alloc 448)
-            ;; Process chunks 0 .. last-idx - 1
-            after-full
-            (loop [cidx 0 sp 0 stk stk0]
-              (if (= cidx last-idx)
-                (vector-assoc! stk 440 sp)
-                (let [cv0 (compress-chunk data (* cidx 1024) 1024 cidx false)
-                      total (+ cidx 1)
-                      ;; Merge while (total & 1) == 0
-                      merged
-                      (loop [t total cur-cv cv0 cur-sp sp cur-stk stk]
-                        (if (= (bit-and t 1) 0)
-                          (let [left (stack-get cur-stk (- cur-sp 1))
-                                pcv (parent-cv left cur-cv false)]
-                            (recur (u64-shift-right t 1) pcv (- cur-sp 1) cur-stk))
-                          (let [s2 (stack-push cur-stk cur-sp cur-cv)]
-                            (vector-assoc! s2 440 (+ cur-sp 1)))))]
-                  (recur (+ cidx 1) (vector-at merged 440) merged))))
-            sp-final (vector-at after-full 440)
-            last-off (* last-idx 1024)
-            last-len (- n last-off)
-            last-cv (compress-chunk data last-off last-len last-idx false)
-            root-words
-            (loop [cur-sp sp-final cur-cv last-cv]
-              (let [left (stack-get after-full (- cur-sp 1))]
-                (if (= cur-sp 1)
-                  (parent-cv left cur-cv true)
-                  (recur (- cur-sp 1) (parent-cv left cur-cv false)))))]
-        (words->bytes32 root-words)))))
+  (vector-i64-from-bytes (bytes-blake3 (bytes-from-vector-i64 data))))
 
 (defn- hex-ascii [n :i64] :i64
   (if (< n 10) (+ 48 n) (+ 87 n)))
 
 (defn blake3-digest-hex [data :vector-i64] :string
-  (let [d (blake3-digest data)
+  (let [d (bytes-blake3 (bytes-from-vector-i64 data))
         out (loop [i 0 v (vector-alloc 64)]
               (if (= i 32)
                 v
-                (let [b (vector-at d i)]
+                (let [b (bytes-at d i)]
                   (recur (+ i 1)
                          (-> v
                              (vector-assoc! (* 2 i) (hex-ascii (bit-and (u64-shift-right b 4) 15)))
