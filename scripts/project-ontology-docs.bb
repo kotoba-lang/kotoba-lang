@@ -226,6 +226,10 @@
 (defn non-empty-str-vec? [x]
   (and (vector? x) (seq x) (every? non-empty-str? x)))
 
+(defn valid-adr-key? [x]
+  (and (non-empty-str? x)
+       (boolean (re-matches #"^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+:[^\s]+$" x))))
+
 (defn empty-env []
   {:datatypes {} :interfaces {} :classes {} :properties {} :relations {}
    :qualifications {} :forbidden-claims {} :claims {} :instances {}
@@ -307,6 +311,8 @@
               bad-ph (first (remove #(contains? (:migration-phases env) %) (:migration-phases m)))
               proj (:projection m)]
           (cond
+            (and (contains? m :adr-key) (not (valid-adr-key? (:adr-key m))))
+            {:verdict :reject :reason :oac/invalid-adr-key :detail (str "spec-document " id " invalid repo:path :adr-key " (pr-str (:adr-key m)))}
             (not (non-empty-str? (:title m)))
             {:verdict :reject :reason :oac/invalid-spec-document :detail (str "spec-document " id " requires non-empty :title")}
             (not (non-empty-str? (:schema-version m)))
@@ -352,6 +358,8 @@
               bad-claim (first (remove #(contains? (:claims env) %) (:governed-claims m)))
               bad-inv (first (remove #(contains? (:invariants env) %) (:governed-invariants m)))]
           (cond
+            (and (contains? m :adr-key) (not (valid-adr-key? (:adr-key m))))
+            {:verdict :reject :reason :oac/invalid-adr-key :detail (str "decision-record " id " invalid repo:path :adr-key " (pr-str (:adr-key m)))}
             (not (contains? allowed-adr-statuses (:status m)))
             {:verdict :reject :reason :oac/invalid-decision-record :detail (str "decision-record " id " invalid :status " (:status m))}
             (not (non-empty-str? (:context m)))
@@ -686,6 +694,7 @@
             (.append sb (str "### ADR: " (code-kw adr-id) " — " title "\n\n"))
             (.append sb (str "- **Status:** `" (name (:status adr)) "`"
                              (when (:date adr) (str " · **Date:** " (:date adr)))
+                             (when (:adr-key adr) (str " · **Canonical key:** `" (:adr-key adr) "`"))
                              (when (:superseded-by adr) (str " · **Superseded by:** " (code-kw (:superseded-by adr))))
                              "\n"))
             (when (seq (:governed-claims adr))
@@ -778,6 +787,7 @@
                      (when (:scope spec-doc) (str " · Scope: **" (:scope spec-doc) "**"))
                      (when (:as-of spec-doc) (str " · As of: **" (:as-of spec-doc) "**"))
                      "  \n"
+                     (when (:adr-key spec-doc) (str "Canonical key (`repo:path`): `" (:adr-key spec-doc) "`  \n"))
                      "Authority repository: `" (:authority spec-doc) "`\n\n"))
     (when (seq (:machine-artifacts spec-doc))
       (.append sb "Machine-checkable artifacts:\n\n")

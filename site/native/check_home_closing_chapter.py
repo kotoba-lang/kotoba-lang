@@ -13,7 +13,7 @@ import subprocess
 from check_footers import Tree, normalize, TAGS, ARTICLES
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULES = ['home_closing_page', 'home_closing_chapter', 'home_contents', 'home_section', 'source_concat', 'locale_tree', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders', 'locale_links', 'locale_rebase']
+MODULES = ['home_closing_page', 'home_closing_chapter', 'home_contents', 'home_section', 'source_concat', 'locale_tree', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders', 'locale_links', 'locale_rebase', 'input']
 
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -59,9 +59,7 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authorities = [ROOT/'lang/docs-release.edn',ROOT/'lang/wasm-component-platform.edn',ROOT/'lang/elaboration-pipeline.edn',ROOT/'site/sponsorship.edn']
-    expected = ['db5581afe2799519a604f8e16fab40691dfb877246d26690c4bf85ed80d756f9','1ff6116f44f14ff054f672e793648e81f7963cb171051363868a14aee84006e3','723e35e594ca51985eea7f814c61e9a9fe8da1ee8407125fe58aa6cc46225624','f7eed846369300609667cbfa3e0fa79150acd1f88f63bc742bde54ea46f6b380']
-    if [sha(x) for x in authorities] != expected: raise ValueError('authority drift')
+    authorities = [ROOT/'lang/site-registries.kotoba']
     tracked = [*authorities, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -119,7 +117,18 @@ def main():
         for name in ['generator.cljk',*[x.name for x in authorities]]:
             src=out/name; original=src.read_bytes()
             try:
-                src.write_bytes(original+b' ');invoke(image, 'closing', 'en', expected=7)
+                if name == 'site-registries.kotoba':
+                    baseline = invoke(image, 'closing', 'en', expected=42).stdout
+                    src.write_bytes(original + b'\n; Phase 4A harmless comment\n')
+                    if invoke(image, 'closing', 'en', expected=42).stdout != baseline:
+                        raise ValueError('site-registries.kotoba comment invariance failed')
+                    for mutated in (
+                        original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                        original.replace(b':status :preparing', b':status :live', 1),
+                    ):
+                        src.write_bytes(mutated); invoke(image, 'closing', 'en', expected=7)
+                else:
+                    src.write_bytes(original+b' ');invoke(image, 'closing', 'en', expected=7)
             finally: src.write_bytes(original)
     finally:
         if fd != 3:

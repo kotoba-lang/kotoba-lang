@@ -60,8 +60,7 @@ def main():
                (hiccup, 'src/html_hiccup.kotoba')]
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
-    authority = ROOT / 'lang/typed-eval.edn'
-    if sha(authority) != '694be2a33375a6e63dee64a31b3f59dad6c1595d7d860393eb30153002d7eba6': raise ValueError('authority drift')
+    authority = ROOT / 'lang/site-registries.kotoba'
     tracked = [authority, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}
@@ -74,7 +73,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
     shutil.copyfile(ROOT / 'site/generate.cljk', out / 'generator.cljk')
-    shutil.copyfile(authority, out / 'typed-eval.edn')
+    shutil.copyfile(authority, out / 'site-registries.kotoba')
     lock = out / 'project.ksl'
     lock.write_text('KSL1\nentry /src/site/native/home_section_file.kotoba\nroot /src\n' +
                     ''.join('file ' + sha(out / path) + ' /' + path + '\n' for _, path in sorted(source, key=lambda x: x[1])))
@@ -122,10 +121,18 @@ def main():
             invoke(image, 'en', 'typed-eval', expected=7)
         finally:
             src.write_bytes(original)
-        src = out / 'typed-eval.edn'; original = src.read_bytes()
+        src = out / 'site-registries.kotoba'; original = src.read_bytes()
         try:
-            src.write_bytes(original + b' ')
-            invoke(image, 'en', 'typed-eval', expected=7)
+            baseline = invoke(image, 'en', 'typed-eval', expected=42).stdout
+            src.write_bytes(original + b'\n; Phase 4A harmless comment\n')
+            if invoke(image, 'en', 'typed-eval', expected=42).stdout != baseline:
+                raise ValueError('site-registries.kotoba comment invariance failed')
+            for mutated in (
+                original.replace(b'(:as-of "', b'(:as-of #inst "', 1),
+                original.replace(b':registry/typed-eval', b':registry/missing-typed-eval', 1),
+            ):
+                src.write_bytes(mutated)
+                invoke(image, 'en', 'typed-eval', expected=7)
         finally:
             src.write_bytes(original)
     finally:
