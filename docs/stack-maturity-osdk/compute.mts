@@ -754,6 +754,7 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     "native/test/kotoba/lang/stdlib_poly_merge_reduce_test.kotoba",
     "native/test/kotoba/lang/stdlib_capability_net_http_test.kotoba",
     "native/test/kotoba/lang/stdlib_dns_tls_envelope_test.kotoba",
+    "native/test/kotoba/lang/stdlib_set_test.kotoba",
   ] as const;
   const nativeSpec = JSON.parse(nativeJsonText) as { tests?: unknown };
   const registeredTests = Array.isArray(nativeSpec.tests) ? nativeSpec.tests : [];
@@ -937,7 +938,7 @@ export function computeStackMaturityReport(repoRoot: string): StackMaturityRepor
   const repoConsistency = verifyRepoConsistency(repoRoot);
   return {
     schemaVersion: STACK_MATURITY_OSDK_SCHEMA.schemaVersion,
-    asOf: "2026-12-17",
+    asOf: "2026-12-18",
     referenceMachine: OWNER_CONFIRMED_7735HS_REFERENCE,
     domains,
     repoConsistency,

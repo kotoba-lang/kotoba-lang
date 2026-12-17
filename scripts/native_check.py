@@ -9,6 +9,10 @@ count. Every verdict is amu's; nothing falls back to the oracle under oracle/.
 
   native_check.py --work DIR            fetch the pinned inputs into DIR
   native_check.py --work DIR --amu-dir D  use an existing amu tree D instead
+
+native/native.json "refusals" lists sources amu must REFUSE: `check` has to
+exit non-zero and name the expected error code. The verdict is still amu's;
+this script only compares amu's code with the one recorded beside the case.
 """
 import argparse
 import hashlib
@@ -184,9 +188,27 @@ def main():
         annotate('notice' if ok else 'error', f'native {name}',
                  f'check: {check_text[:600]} | run (failure count): {run_text[:300]}{detail}')
         results.append(dict(test=test, check=check_text, run=run_text, ok=ok))
-    (work / 'summary.json').write_text(json.dumps(dict(amu=amu['revision'], results=results),
+    refusals = []
+    for case in spec.get('refusals', []):
+        entry = ROOT / case['entry']
+        name = Path(case['entry']).stem
+        lock = work / f'{name}.ksl'
+        subprocess.run([sys.executable, '-I', str(ROOT / 'scripts/native_lock.py'), str(entry),
+                        *[x for r in roots for x in ('--root', str(r))], '--out', str(lock)],
+                       check=True)
+        check = subprocess.run([str(cli), 'check', str(entry), '--source-lock', str(lock)],
+                               capture_output=True, text=True, timeout=900)
+        check_text = (check.stdout + check.stderr).strip()
+        ok = check.returncode != 0 and f"seed: {case['code']} " in check_text
+        failed += 0 if ok else 1
+        annotate('notice' if ok else 'error', f'native refusal {name}',
+                 f"expected {case['code']} | exit {check.returncode} | check: {check_text[:600]}")
+        refusals.append(dict(entry=case['entry'], code=case['code'], exit=check.returncode,
+                             check=check_text, ok=ok))
+    (work / 'summary.json').write_text(json.dumps(dict(amu=amu['revision'], results=results,
+                                                       refusals=refusals),
                                                   indent=2) + '\n')
-    print(json.dumps(results, indent=2))
+    print(json.dumps(dict(results=results, refusals=refusals), indent=2))
     return 1 if failed else 0
 
 
