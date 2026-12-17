@@ -154,7 +154,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(compReport.dijkstraFullMaturity.includesOwnerGates, true);
 
     // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15), Wave 7 Eng Readiness 62.39 (#8/10; Wave 6 was 59.94),
-    // Full Maturity 33.61 (#9/10, L2 / TRL 4), aiueos#553 (Gate K CTS/VTS subset 4/4 + 11-Gate A-K, 20 child receipts, 31/0/5;
+    // Full Maturity 33.61 (#9/10, L2 / TRL 4), aiueos#553 (Gate K CTS/VTS subset, 3/4 after aiueos#556 voided the main-table-only K4 Green-Cross pass, + 11-Gate A-K, 22 child receipts, 31/0/5;
     // Comet Q pre-flight blocked-unverified-inventory, not counted) & kotoba#1430 (O1 17 objects / 133 exports, 11/11 mutants) merged,
     // O1 -> O2 P5 -> O3 -> O4 -> O5
     const aiueosRaw = OS_DOMAIN.subjects[0]!;
