@@ -13,6 +13,7 @@ import {
   stackScore,
   surfaceDimension,
   validateGapNodes,
+  wave7Target,
   type GapNode,
 } from "./gap-toc.mts";
 
@@ -67,13 +68,13 @@ test("the route respects prerequisites: every prerequisite is done or earlier on
 test("injecting an owner gate on a route node removes it and its dependents", () => {
   const nodes = deriveGapNodes(ROOT);
   const gated: GapNode[] = nodes.map((n) =>
-    n.id === "amu-s2-multi-isa-targets-and-smp-mmio"
+    n.id === "amu-s2-aarch64-smp-mmio"
       ? { ...n, ownerGate: { gateId: "test-gate", features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false }, route: "owner-one-step", ownerOneStep: "test", ref: "test" } }
       : n,
   );
   const r = computeGapRoute(gated);
   const ids = new Set(r.route.map((e) => e.nodeId));
-  for (const gone of ["amu-s2-multi-isa-targets-and-smp-mmio", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
+  for (const gone of ["amu-s2-aarch64-smp-mmio", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.equal(ids.has(gone), false, gone);
   }
   assert.ok(r.ceiling.amu.eng < computeGapRoute(nodes).ceiling.amu.eng);
@@ -123,7 +124,7 @@ test("owner-gate classification mirrors autonomous-org-policy classifyGate", () 
   const r = computeGapToc(ROOT).route;
   const allow = r.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")!;
   assert.equal(allow.gateClass, "a");
-  assert.equal(allow.route, "fail-closed-unknown-gate");
+  assert.equal(allow.route, "owner-hold");
 });
 
 test("node set: #1437 C part done, the handed-off levers in progress, cycles refused", () => {
@@ -148,4 +149,58 @@ test("TOC trees link only to known GapNodes and the TT follows the route", () =>
   for (const b of trees.nbr) for (const n of b.nodes) assert.ok(ids.has(n), n);
   for (const p of trees.prt) for (const n of p.nodes) assert.ok(ids.has(n), n);
   assert.deepEqual(trees.tt.map((t) => t.nodeId), route.route.map((e) => e.nodeId));
+});
+
+test("owner decisions 2026-12-18 are scored objects whose computed best is the decided option", () => {
+  const { decisions } = computeGapToc(ROOT);
+  assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split"]);
+  for (const d of decisions) {
+    assert.equal(d.source, "owner 2026-12-18");
+    assert.equal(d.input.criteriaSetId, "design-default");
+    assert.ok(d.input.options.length >= 2, d.input.decisionId);
+    // One integer 0..10 score with evidence per option and criterion (canonical shape).
+    assert.equal(d.input.scores.length, d.input.options.length * 5);
+    for (const sc of d.input.scores) assert.ok(Number.isInteger(sc.score) && sc.score >= 0 && sc.score <= 10 && sc.evidence.length > 0);
+    assert.equal(d.computedBest, d.decidedOption, d.input.decisionId);
+    const tops = Object.values(d.totals).filter((t) => t === Math.max(...Object.values(d.totals)));
+    assert.equal(tops.length, 1, `${d.input.decisionId}: unique highest total`);
+  }
+  assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1"]);
+});
+
+test("the Wave 7 target equals the recomputed agent ceiling and counts no owner-gated points", () => {
+  const { route, decisions } = computeGapToc(ROOT);
+  assert.deepEqual(wave7Target(route), { kotoba: route.ceiling.kotoba.eng, amu: route.ceiling.amu.eng, aiueos: route.ceiling.aiueos.eng });
+  assert.deepEqual(wave7Target(route), { kotoba: 97.01, amu: 97.96, aiueos: 74.06 });
+  assert.equal(decisions[0]!.metrics["agent-ceiling"]!.uncountedPoints, 0);
+  assert.ok(decisions[0]!.metrics["flat-98"]!.uncountedPoints > 0);
+});
+
+test("the SIR capacity node is unblocked and keeps Embench on the agent route; os-asm-free-entry stays off", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const sir = nodes.find((n) => n.id === "amu-sir-capacity-655360")!;
+  assert.equal(requiresOwner(sir), false);
+  const ids = route.route.map((e) => e.nodeId);
+  assert.ok(ids.indexOf("amu-sir-capacity-655360") >= 0 && ids.indexOf("amu-sir-capacity-655360") < ids.indexOf("amu-s4-opt-regalloc-release-cli-qual"));
+  assert.ok(!ids.includes("os-asm-free-entry"));
+  assert.ok(requiresOwner(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!));
+});
+
+test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependents need only the agent part", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const by = (id: string) => nodes.find((n) => n.id === id)!;
+  const ids = route.route.map((e) => e.nodeId);
+  for (const id of ["amu-s2-l1-windows-pe32", "amu-s2-l1-ios", "amu-s2-l1-android-physical"]) {
+    assert.ok(requiresOwner(by(id)), id);
+    assert.ok(!ids.includes(id), id);
+  }
+  assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && ids.includes("amu-s2-wasm32-matrix"));
+  for (const id of ["amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
+    assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id);
+    for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`);
+  }
+  // The five targets share the step's isaTargetCoverage delta exactly.
+  const parts = nodes.filter((n) => n.id.startsWith("amu-s2-"));
+  assert.equal(parts.length, 5);
+  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 12) < 1e-9);
 });
