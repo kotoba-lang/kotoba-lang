@@ -453,3 +453,22 @@ Wave 3 時点で Merge Queue 待機中だった `kotoba#1410`–`#1413`（およ
 
 1. `bb scripts/check-aiueos-aosp-compat-oac.bb check` および `bb scripts/check-aiueos-aosp-compat-oac.bb compute`: OaC 適合性検査（正事例 3 件 + 負事例 8 件）および Amu ネイティブ `aiueos_aosp_gap` 1:1 クロスチェック完全一致（`strict=85`, `foundation/qemu=565`, `remaining=915`, `1264` プロジェクト / `36` サーフェス）。
 2. `docs/stack-maturity-osdk/compute.mts`・`maturity.test.mts` 境界を `85 <= oacStrictCompatBp <= oacFoundationQemuBp`・`565 <= oacFoundationQemuBp <= 1000` へ引き上げ、`Repo Consistency: ok=true` および全テスト（`sonzai-sdk`, `sonzai-codegen`, `maturity`, `generated-conformance`）と Amu セルフホスト 25 スイートで整合検証を実施する。
+
+## Wave 7: Gate K CTS/VTS 差分オラクルの拡張（2026-12-18, KOTOBA-1045）
+
+aiueos#555（`c41e2ebd`）で Gate K を 4 ドメインから 9 ドメインに広げた。追加した K5〜K9 は、本ギャップデータ（ontology CID `bafyreiepuy5t7cmtvtzpubun23sy27zk6qbbl5kfjpre5spe3sqcx4h5bu`）で K1〜K4 が未計測のサーフェスのうち、残ギャップ（`surface-weight-bp - strict-compat-bp`）が大きい順に選んだ。
+
+| ドメイン | 対象サーフェス | 残ギャップ | pass | fail | not-run |
+| --- | --- | ---: | ---: | ---: | ---: |
+| K5 | L3 syscall / VFS / init.rc・netstack | 110 bp | 7 | 0 | 3 |
+| K6 | L5 Treble VINTF / composer・audio HAL / connectivity・sensors・power HAL | 85 bp | 6 | 0 | 0 |
+| K7 | L8 system_server / LineageOS 24 SDK / AOSP システムアプリ | 70 bp | 5 | 0 | 2 |
+| K8 | L1 AVB 2.0 / A/B OTA | 50 bp | 8 | 0 | 1 |
+| K9 | L4 Keystore2・KeyMint / Ashmem・DMA-BUF | 40 bp | 5 | 0 | 1 |
+
+- 計測先: gad 上のセッション専用 stock Android 17 Cuttlefish（instance 2, `127.0.0.1:6521`, AOSP build `17174557`, 非 root shell, verity enforcing, イメージ SHA-256 を記録）。計測後に破棄した。共有インスタンス 6520 には触れていない。
+- not-run の 7 件（shell から読めない sysctl 3 件、AOSP に存在しない LineageOS SDK 2 件、unlocked 参照機での locked green boot 1 件、仮想 KeyMint での TEE 鍵保管 1 件）は数えていない。
+- 参照機のみの証拠なので `strict_compat_bp` は変えていない。再計算結果: `strict=85`, `foundation/qemu=565`, `remaining=915`（前回と同じ）。
+- 証拠メモを更新した後の ontology CID: `bafyreihf3nswtcnryl7r6rectqiu4eqlequfucgewjqe7bdcgg45w5cgym`（98,843 bytes DAG-CBOR）。
+- 再現手順: `bb scripts/check-aiueos-aosp-compat-oac.bb check`、`bb scripts/check-aiueos-aosp-compat-oac.bb compute`（2 回実行して出力一致）、`bb scripts/check-ontology-as-code-conformance.bb check`、`node tools/sonzai-codegen.mts --check`、`node tools/kotoba-fmt-lint.mts --lint --strict lang/aiueos-aosp-compat-ontology.kotoba`。
+- KOTOBA-296 の境界は不変（`physicalScorePct=0`, `strictHardwareVerified=false`, `devicePassCounted=false`, `requiresOwner=true`）。Comet Q 7735HS 事前確認は `blocked-unverified-inventory` のままで、実機はフラッシュしていない。
