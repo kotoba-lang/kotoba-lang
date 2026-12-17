@@ -23,15 +23,30 @@
 
 > ※ **KOTOBA-296 混同防止不変条件（Fail-Closed）**: `strictHardwareVerified === false` の場合、`hardwareGateScore > 0`・`hardwareValidationSignoff > 0`・`hardwareDrivers > 15` はすべて即座にエラー（`KOTOBA_296_HARDWARE_CONFLATION`）として拒否される。
 
-## 3. 6 段階推移実測値（`#954` -> `#963` W1–3 -> `#968` W4 -> `#970` W5 -> `#973` W6 -> **Wave 7**）
+## 3. 7 段階推移実測値（`#954` -> `#963` W1–3 -> `#968` W4 -> `#970` W5 -> `#973` W6 -> `#984` W7 -> **KOTOBA-1045 フォローアップ**）
 
-`node docs/stack-maturity-osdk/compute.mts` により決定論的に算出した 6 段階推移を示す。すべての計上は 4 リポジトリ（`kotoba-lang`, `amu`, `aiueos`, `kotoba`）の **`main` マージ済みコミットと、そのマージツリーに含まれるレシートのみ** に基づく（各証拠は 1 回のみ計上、KOTOBA-296 厳守）。
+`node docs/stack-maturity-osdk/compute.mts` により決定論的に算出した 7 段階推移を示す。すべての計上は 4 リポジトリ（`kotoba-lang`, `amu`, `aiueos`, `kotoba`）の **`main` マージ済みコミットと、そのマージツリーに含まれるレシートのみ** に基づく（各証拠は 1 回のみ計上、KOTOBA-296 厳守）。
 
-| 領域 | 対象 | `#954` Eng / Full | `#963` W1–3 Eng / Full | `#968` W4 Eng / Full | `#970` W5 Eng / Full | `#973` W6 Eng / Full | **Wave 7 Eng Geo (Arith)** | **Wave 7 Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
-| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | **`89.69`** (`89.72`) **`#2/10`** | **`57.60`** (`73.78`) `#10/10` | **`L3 / TRL 6`** | `none` | `89.69 -> 93.77` (`effort=8`, `reached=true`) | `57.60 -> 95.78` (`effort=124`, `ownerGates=true`) |
-| `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | **`89.64`** (`89.81`) **`#4/10`** | **`48.70`** (`73.65`) `#10/10` | **`L2 / TRL 5`** | `hardwareValidationSignoff` | `89.64 -> 90.55` (`effort=6`, `reached=true`) | `48.70 -> 97.85` (`effort=128`, `ownerGates=true`) |
-| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | **`62.39`** (`71.81`) **`#8/10`** | **`33.61`** (`58.25`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `62.39 -> 66.88` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.61 -> 95.55` (`effort=156`, `ownerGates=true`) |
+| 領域 | 対象 | `#954` Eng / Full | `#963` W1–3 Eng / Full | `#968` W4 Eng / Full | `#970` W5 Eng / Full | `#973` W6 Eng / Full | `#984` W7 Eng / Full | **フォローアップ Eng Geo (Arith)** | **フォローアップ Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
+| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`90.42`** (`90.44`) **`#2/10`** | **`57.97`** (`74.35`) `#10/10` | **`L3 / TRL 6`** | `none` | `90.42`（到達済み、`effort=0`） | `57.97 -> 95.90` (`effort=124`, `ownerGates=true`) |
+| `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`90.53`** (`90.69`) **`#4/10`** | **`49.09`** (`74.35`) `#10/10` | **`L2 / TRL 5`** | `hardwareValidationSignoff` | `90.53`（到達済み、`effort=0`） | `49.09 -> 97.85` (`effort=128`, `ownerGates=true`) |
+| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`62.39`** (`71.81`) **`#8/10`** | **`33.61`** (`58.25`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `62.39 -> 66.88` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.61 -> 95.55` (`effort=156`, `ownerGates=true`) |
+
+### KOTOBA-1045 フォローアップで反映した `main` マージ証拠（`amu#1945`–`#1951`、本リポジトリの `kotoba.lang.stdlib-set`）
+
+- **Kotoba**（`89.69 -> 90.42`、Full `57.60 -> 57.97`）:
+  - `native/native.json` を amu `ab7bdea5`（`amu#1951`）に更新。ネイティブスイート `27/27` とコンパイル拒否ケース `6/6` が `scripts/native_check.py` で通過。
+  - [`native/src/kotoba/lang/stdlib_set.kotoba`](../../native/src/kotoba/lang/stdlib_set.kotoba)（`kotoba.lang.stdlib-set`）: `union`・`difference`・`intersection`・`subset?`・`superset?` を `[:set :any]` の汎用コア 1 つで記述し、`:i64`・`:symbol`・`:string` の具体型で公開する。汎用関数は公開できない（`E2183`）ため具体型で公開する。`[:set :keyword]` は `nth`・`first`・`into` が拒否される（`E2104`）ため、同じ本体を `typed-set-nth` で書き直している。
+  - [`stdlib_set_test.kotoba`](../../native/test/kotoba/lang/stdlib_set_test.kotoba): 5 要素の全部分集合の組 `1,024` × 5 演算 × 4 要素型をビットマスク演算と照合して失敗 `0`。変異 4 件はそれぞれ `992`〜`4,687` 件の失敗で検出。
+  - 公開面を再測定: `^:private` または `{:private true}` を持つ `defn` はなく、可視性の変化はない（[`receipt.json`](../evidence/kotoba-1045-amu-ab7bdea5-kotoba-set-20261218/receipt.json)）。
+  - 加点: `specFormalSemantics 88 -> 89`（`amu#1951`）、`stdlibCoreLibraries 88 -> 90`（`stdlib-set`）、`conformanceTesting 92 -> 93`（拒否ケースと網羅スイート）。Q9 の `kotoba.set` は引き続き `:blocked`（集合のマップに対する関係演算、汎用関数の公開、32 要素の上限）。
+- **Amu**（`89.64 -> 90.53`、Full `48.70 -> 49.09`。各 PR は 1 回のみ計上し、7735HS での実行は計上しない）:
+  - `amu#1950`: `20261218-kotoba1045-x86opt-embench.json`（gad、clang `-O2` 比、レシートから再計算）で `x86_64-linux` 19 カーネル `1.876686x -> 1.763980x`、14 カーネル `1.693601x -> 1.642529x`。**`<= 1.20x` は未達**。`optimizationCodegenPerf 86 -> 87`。
+  - `amu#1946`: `--target wasm32-wasi`、wasmtime 42.0.1 と `node:wasi` で 4 プローブを実行。`amu#1945`・`#1947`・`#1948`: gad RADV で SPIR-V エンジンカーネルを f64 参照と照合し、WGSL はヘッドレス Chrome で SPIR-V と `20/20` ビット一致。`isaTargetCoverage 84 -> 86`。
+  - `amu#1949`: Android APS2 / DT_RELR ローダーとレビュー済み bionic ABI（gad の `PASS_B2_LIBC` フィクスチャ）。`abiLinkingInterop 90 -> 91`。同 PR の 7735HS 実行は `devicePassCounted=false` として計上しない。
+  - `amu#1951`: `E2008`・`E6004`・`E2183` などの fail-closed 拒否と新しい F1=F2=F3（Mac コンテナ `a906a792`、gad x86 `06cb98e7`）。`verificationSafetySoundness 96 -> 97`。
+- **AIUEOS**: 変化なし（`62.39` / `33.61`）。KOTOBA-296 の境界（`physicalScorePct=0`、`strictHardwareVerified=false`、`devicePassCounted=false`、`requiresOwner=true`）、D6 外部ユーザー、90 日 SLO、Comet Q 事前確認はいずれも計上しない。
 
 ### 反映済み Wave 7 `main` マージ証拠（`aiueos#553`, `kotoba-lang#978`, `kotoba#1430`, `amu#1939`）
 

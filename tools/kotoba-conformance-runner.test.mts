@@ -59,7 +59,7 @@ describe("Kotoba Deterministic Conformance Matrix Runner", () => {
     assert.equal(r1.domains.fmtLint.warnCount, 0);
     assert.ok(r1.domains.fmtLint.filesChecked >= 26);
     assert.equal(r1.domains.nativeInventory.ok, true);
-    assert.equal(r1.domains.nativeInventory.registeredTestSuites, 26);
+    assert.equal(r1.domains.nativeInventory.registeredTestSuites, 27);
     assert.equal(r1.domains.nativeInventory.missingTestFiles.length, 0);
     assert.equal(r1.domains.asyncIoHost.ok, true);
     assert.equal(r1.domains.asyncIoHost.secretsExposed, 0);
