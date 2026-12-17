@@ -104,12 +104,16 @@
 - [`ontology.mts`](ontology.mts): Palantir OSDK ObjectType / LinkType / ActionType スキーマおよび型定義
 - [`maturity-data.mts`](maturity-data.mts): 3 領域 × 8 次元（1,000 bp）・計 30 対象（対象 3 + 比較 27）・TOC/Dijkstra ロードマップ・7735HS 確定仕様
 - [`compute.mts`](compute.mts): デュアルスコア計算・TOC ボトルネック・Dijkstra 最短工数経路・リポジトリ整合性検証（`lang/surface-status.edn`, `native/native.json` stdlib 12 スイート + ツーリング 2 スイート, `tools/kotoba-pkg-registry.mts` & `tools/kotoba-fmt-lint.mts` & `tools/kotoba-conformance-runner.mts` & `tools/kotoba-async-io-host.mts` & `tools/kotoba-d6-slo-kit.mts` 実在確認, `lang/aiueos-aosp-compat-ontology.kotoba`, `docs/maturity.md`）
+- [`gap-toc.mts`](gap-toc.mts): 残ギャップのオントロジー（KOTOBA-1045, item 1172）。`GapNode`（スタック・次元別デルタ・工数・リポジトリとロックファイル・前提・状態・オーナーゲート）を `maturity-data.mts` のロードマップと `scoreVector`、`lang/aiueos-aosp-compat-ontology.kotoba` の 36 CompatSurface（残り 915 bp を次元ごとの余地に按分）から導出し、CRT / EC / FRT / NBR / PRT / TT を `GapNode` に結び付け、ADR-0012 型の多経路 Dijkstra（重み = 工数 ÷ 得点、待ち・競合ペナルティ付き）で agent 経路・並列レーン・スタック別上限・オーナーのみが供給できる点数を計算する。オーナーゲート付きノードと、それを推移的に前提とするノードは経路に載らず、点数にも数えない。KOTOBA-296 の上限（hardwareDrivers <= 15、hardwareGateScore = 0）は経路上でも維持する。提案専用で、権限を与えず、`maturity-data.mts` の点数も変えない
+- [`gap-toc.test.mts`](gap-toc.test.mts): 再計算の決定性、オーナーゲートの隔離（注入テストを含む）、前提順序、KOTOBA-296 非膨張、915 bp 按分の厳密性、`classifyGate` の写し、TOC ツリーの参照整合性
 - [`maturity.test.mts`](maturity.test.mts): 正例・Wave 1–7 証拠整合性・リポジトリ整合性・ロードマップ上限 (`<= 100`)・Fail-Closed 負例テスト（重み != 1000 bp、スコア範囲外、KOTOBA-296 混同 3 種、Dijkstra 非正工数、依存循環）
 
 ```text
 node docs/stack-maturity-osdk/compute.mts
 node docs/stack-maturity-osdk/compute.mts --json
 node --test docs/stack-maturity-osdk/maturity.test.mts
+node docs/stack-maturity-osdk/gap-toc.mts
+node --test docs/stack-maturity-osdk/gap-toc.test.mts
 ```
 
 ## 関連ドキュメント
