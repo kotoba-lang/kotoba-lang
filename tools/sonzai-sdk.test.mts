@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -24,13 +25,167 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..");
 
+interface ClosureRow {
+  readonly path: string;
+  readonly module: string;
+  readonly bytes: number;
+  readonly cid: string;
+}
+
+function readClosureTable(): ClosureRow[] {
+  const md = readFileSync(join(repoRoot, "docs/lang/ontology-as-code.md"), "utf8");
+  const start = md.indexOf("Verified Ontology DAG-CBOR Closure:");
+  assert.ok(start >= 0, "closure table heading missing");
+  const rows: ClosureRow[] = [];
+  for (const line of md.slice(start).split("\n").slice(1)) {
+    if (rows.length > 0 && !line.startsWith("|")) break;
+    const m = /^\| `([^`]+)` \| `([^`]+)` \| (\d+) \| `(b[a-z2-7]+)` \|$/.exec(line);
+    if (m) rows.push({ path: m[1]!, module: m[2]!, bytes: Number(m[3]), cid: m[4]! });
+  }
+  return rows;
+}
+
+function independentCidV1DagCbor(block: Uint8Array): string {
+  const digest = createHash("sha256").update(block).digest();
+  const bytes = [0x01, 0x71, 0x12, 0x20, ...digest];
+  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+  let out = "b";
+  let buffer = 0;
+  let bits = 0;
+  for (const b of bytes) {
+    buffer = (buffer << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      out += alphabet[(buffer >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += alphabet[(buffer << (5 - bits)) & 31];
+  return out;
+}
+
+// Strict DAG-CBOR decoder: minimal-length heads, definite lengths only, map keys
+// are text strings in length-first then bytewise order with no duplicates, the
+// only tag is 42 (CID), floats are 64-bit and finite, and nothing trails the item.
+function assertCanonicalDagCbor(bytes: Uint8Array): void {
+  let pos = 0;
+  const head = (): { major: number; value: bigint } => {
+    assert.ok(pos < bytes.length, "truncated");
+    const ib = bytes[pos++]!;
+    const major = ib >> 5;
+    const info = ib & 31;
+    if (info < 24) return { major, value: BigInt(info) };
+    const width = info === 24 ? 1 : info === 25 ? 2 : info === 26 ? 4 : info === 27 ? 8 : 0;
+    assert.ok(width > 0 || (major === 7 && info === 27), `invalid additional info ${info}`);
+    let value = 0n;
+    for (let i = 0; i < width; i++) value = (value << 8n) | BigInt(bytes[pos++]!);
+    if (major !== 7) {
+      const min = width === 1 ? 24n : width === 2 ? 0x100n : width === 4 ? 0x10000n : 0x100000000n;
+      assert.ok(value >= min, `non-minimal head at ${pos}`);
+    }
+    return { major, value };
+  };
+  const item = (): void => {
+    const start = pos;
+    const ib = bytes[pos]!;
+    if (ib === 0xfb) {
+      pos++;
+      const f = new DataView(bytes.buffer, bytes.byteOffset + pos, 8).getFloat64(0, false);
+      assert.ok(Number.isFinite(f), "non-finite float");
+      pos += 8;
+      return;
+    }
+    if (ib === 0xf4 || ib === 0xf5 || ib === 0xf6) {
+      pos++;
+      return;
+    }
+    const { major, value } = head();
+    const n = Number(value);
+    switch (major) {
+      case 0:
+      case 1:
+        return;
+      case 2:
+      case 3:
+        pos += n;
+        assert.ok(pos <= bytes.length, "truncated string");
+        if (major === 3) new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(pos - n, pos));
+        return;
+      case 4:
+        for (let i = 0; i < n; i++) item();
+        return;
+      case 5: {
+        let prev: Uint8Array | null = null;
+        for (let i = 0; i < n; i++) {
+          const k = head();
+          assert.equal(k.major, 3, "map key must be a text string");
+          const key = bytes.subarray(pos, pos + Number(k.value));
+          pos += Number(k.value);
+          if (prev) {
+            const order = prev.length !== key.length ? prev.length - key.length : Buffer.compare(prev, key);
+            assert.ok(order < 0, "map keys out of DAG-CBOR order or duplicated");
+          }
+          prev = key;
+          item();
+        }
+        return;
+      }
+      case 6:
+        assert.equal(value, 42n, `unexpected tag ${value}`);
+        assert.equal(bytes[pos]! >> 5, 2, "tag 42 must wrap bytes");
+        assert.equal(bytes[pos + 1 + ((bytes[pos]! & 31) < 24 ? 0 : 1)], 0x00, "CID needs identity multibase prefix");
+        item();
+        return;
+      default:
+        assert.fail(`unexpected major type ${major} at ${start}`);
+    }
+  };
+  item();
+  assert.equal(pos, bytes.length, "trailing bytes after the top-level item");
+}
+
 describe("Sonzai SDK — L0 Pure S-Form, DAG-CBOR & CIDv1 Determinism", () => {
-  it("matches exact DAG-CBOR bytes and :cid/ontology for lang/ontology-as-code.kotoba", () => {
+  it("matches the published DAG-CBOR closure table in docs/lang/ontology-as-code.md", () => {
+    // The golden values live once, in the spec's "Verified Ontology DAG-CBOR Closure"
+    // table. A second hand-copied golden here drifted when #983 edited the source and
+    // the table but not this test (41462 -> 41777); reading the table keeps them as one.
+    const rows = readClosureTable();
+    assert.deepEqual(
+      rows.map((r) => r.path),
+      [
+        "lang/ontology-as-code.kotoba",
+        "lang/ontology-as-code-docs.kotoba",
+        "lang/ontology-as-code-examples.kotoba",
+        "lang/specs/ontology-as-code.kotoba",
+      ],
+    );
+    for (const row of rows) {
+      const parsed = parseOntologyModule(readFileSync(join(repoRoot, row.path), "utf8"), row.path);
+      assert.equal(parsed.moduleName, row.module, row.path);
+      assert.equal(parsed.cborBytes.length, row.bytes, row.path);
+      assert.equal(parsed.ontologyCid, row.cid, row.path);
+      // Independent of the encoder under test: a strict decoder checks DAG-CBOR
+      // canonical form, and node:crypto recomputes the CIDv1 multihash.
+      assertCanonicalDagCbor(parsed.cborBytes);
+      assert.equal(independentCidV1DagCbor(parsed.cborBytes), row.cid, row.path);
+    }
+  });
+
+  it("detects a stale closure-table golden (negative control)", () => {
+    const coreSrc = readFileSync(join(repoRoot, "lang/ontology-as-code.kotoba"), "utf8");
+    const parsed = parseOntologyModule(coreSrc, "lang/ontology-as-code.kotoba");
+    // Pre-#983 golden for the :proposed source; the :accepted source must not match it.
+    assert.notEqual(parsed.cborBytes.length, 41462);
+    assert.notEqual(parsed.ontologyCid, "bafyreiemkeqic326xq3piqhwvhgvylx5guujy2okcmdkx6cy33crh2yflq");
+    const mutated = new Uint8Array(parsed.cborBytes);
+    mutated[mutated.length - 1] ^= 0x01;
+    assert.notEqual(independentCidV1DagCbor(mutated), parsed.ontologyCid);
+  });
+
+  it("keeps :cid/ontology invariant under comments for lang/ontology-as-code.kotoba", () => {
     const coreSrc = readFileSync(join(repoRoot, "lang/ontology-as-code.kotoba"), "utf8");
     const parsed = parseOntologyModule(coreSrc, "lang/ontology-as-code.kotoba");
     assert.equal(parsed.moduleName, "kotoba.ontology.core");
-    assert.equal(parsed.cborBytes.length, 41462);
-    assert.equal(parsed.ontologyCid, "bafyreiemkeqic326xq3piqhwvhgvylx5guujy2okcmdkx6cy33crh2yflq");
 
     const withComments = `; leading comment\n\n${coreSrc}\n; trailing comment\n`;
     const reparsed = parseOntologyModule(withComments);

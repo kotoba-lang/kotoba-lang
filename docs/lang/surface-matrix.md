@@ -8,7 +8,7 @@ Check: `kbb -M:surface-matrix --check`
 |---|---|
 | surface-status version | 1 |
 | profile version | 6 |
-| as-of | 2026-12-15 |
+| as-of | 2026-12-18 |
 | authority ADR | `docs/adr/ADR-kotoba-language-surface-status.md` |
 
 WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source.
@@ -61,9 +61,9 @@ WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source
 | `computed-module-constant` | `implemented` | compiler |  |
 | `data-host-argument` | `implemented-partial` | compiler-host-cljs, compiler-host-jvm, kotoba-wasm |  |
 | `dataspace` | `implemented-partial` | compiler | Source forms make coordination native without making assertion data authoritative. Explicit facet enter/leave is the safe current lifecycle surface. |
-| `declaration-metadata` | `not-yet-implemented` |  |  |
+| `declaration-metadata` | `implemented-partial` | compiler | Reader skips ^meta without shifting defn/def/defrecord/defprotocol; {:private true} attr-map honoured (export refused, E2005); ^:private is skipped without effect, so a ^:private function named in :export stays exported. |
 | `dynamic-arity-apply` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
-| `element-type-polymorphism` | `not-yet-implemented` |  |  |
+| `element-type-polymorphism` | `implemented-partial` | compiler | [:set :any]-style parameters admit one definition at several element types for count-style reads; an :any collection result type is refused (E2105) and there is no type variable, so kotoba.set stays blocked. |
 | `filter-function` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
 | `first-class-closure-values` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm | Public [:fn [parameter-types result-type] ...] contracts cross project-module boundaries; parameters are intentionally i64-only in the first ABI-neutral profile. Computed heads remain explicit, while their result descriptor is inferred from a closed consumer or return context and stays explicit only when ambiguous. |
 | `inline-fn-callbacks` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
