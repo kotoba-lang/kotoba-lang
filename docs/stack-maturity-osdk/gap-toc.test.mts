@@ -32,7 +32,7 @@ test("start scores are the maturity-data scoreVector values, not copies", () => 
     amu: stackScore("amu", []),
     aiueos: stackScore("aiueos", []),
   });
-  assert.deepEqual(r.start.aiueos, { eng: 62.39, full: 33.61 });
+  assert.deepEqual(r.start.aiueos, { eng: 63.07, full: 33.9 });
 });
 
 test("an owner-gated node, or one that needs one, never appears on the agent route", () => {

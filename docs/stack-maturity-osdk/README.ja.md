@@ -31,7 +31,7 @@
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
 | `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`90.42`** (`90.44`) **`#2/10`** | **`57.97`** (`74.35`) `#10/10` | **`L3 / TRL 6`** | `none` | `90.42`（到達済み、`effort=0`） | `57.97 -> 95.90` (`effort=124`, `ownerGates=true`) |
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`90.53`** (`90.69`) **`#4/10`** | **`49.09`** (`74.35`) `#10/10` | **`L2 / TRL 5`** | `hardwareValidationSignoff` | `90.53`（到達済み、`effort=0`） | `49.09 -> 97.85` (`effort=128`, `ownerGates=true`) |
-| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`62.39`** (`71.81`) **`#8/10`** | **`33.61`** (`58.25`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `62.39 -> 66.88` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.61 -> 95.55` (`effort=156`, `ownerGates=true`) |
+| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
 ### KOTOBA-1045 フォローアップで反映した `main` マージ証拠（`amu#1945`–`#1951`、本リポジトリの `kotoba.lang.stdlib-set`）
 
@@ -46,7 +46,10 @@
   - `amu#1946`: `--target wasm32-wasi`、wasmtime 42.0.1 と `node:wasi` で 4 プローブを実行。`amu#1945`・`#1947`・`#1948`: gad RADV で SPIR-V エンジンカーネルを f64 参照と照合し、WGSL はヘッドレス Chrome で SPIR-V と `20/20` ビット一致。`isaTargetCoverage 84 -> 86`。
   - `amu#1949`: Android APS2 / DT_RELR ローダーとレビュー済み bionic ABI（gad の `PASS_B2_LIBC` フィクスチャ）。`abiLinkingInterop 90 -> 91`。同 PR の 7735HS 実行は `devicePassCounted=false` として計上しない。
   - `amu#1951`: `E2008`・`E6004`・`E2183` などの fail-closed 拒否と新しい F1=F2=F3（Mac コンテナ `a906a792`、gad x86 `06cb98e7`）。`verificationSafetySoundness 96 -> 97`。
-- **AIUEOS**: 変化なし（`62.39` / `33.61`）。KOTOBA-296 の境界（`physicalScorePct=0`、`strictHardwareVerified=false`、`devicePassCounted=false`、`requiresOwner=true`）、D6 外部ユーザー、90 日 SLO、Comet Q 事前確認はいずれも計上しない。
+- **AIUEOS**（`62.39 -> 63.07`、Full `33.61 -> 33.90`）:
+  - `kotoba#1438`（`52d9e236c2c6b989ad12d7ce0d7da1cd0fb1a073`）: Intel 82574L（QEMU `e1000e`）の NIC ドライバを C なしの Kotoba で書いた（`native/o1_e1000e_driver.kotoba`、Amu `x86_64-aiueos-kernel-v1` オブジェクト経路、新しいアセンブリなし）。`KERNEL_M3_7735HS.ELF` に組み込み、PCI 探索、BAR のマップ（判定は Kotoba の `o1_mmio_map_bar`）、リセット、MAC 読み出し、RX/TX リング、QEMU ユーザーネットワーク（`restrict=on`）のゲートウェイとの ARP 1 往復を実行した。gad KVM と QEMU TCG の両方で exit `85`、`checks=154`。`-nic none` の対照起動は `drv.probe -1101` で exit `87`。変異 `11/11` を検出。
+  - 加点: `hardwareDrivers 14 -> 15`。これは KOTOBA-296 の上限（`strictHardwareVerified=false` の間は `<= 15`）。virtio、割り込み、実機 NIC は対象外で、virtio は今も C のカーネル経路が動かしている。
+  - KOTOBA-296 の境界（`physicalScorePct=0`、`strictHardwareVerified=false`、`devicePassCounted=false`、`requiresOwner=true`）、D6 外部ユーザー、90 日 SLO、Comet Q 事前確認はいずれも計上しない。
 
 ### 反映済み Wave 7 `main` マージ証拠（`aiueos#553`, `kotoba-lang#978`, `kotoba#1430`, `amu#1939`）
 
