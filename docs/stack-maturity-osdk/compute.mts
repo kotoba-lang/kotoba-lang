@@ -122,6 +122,8 @@ export interface RepoConsistencyReport {
   readonly nativeToolingSuitesRegistered: readonly string[];
   readonly toolingScriptsPresent: readonly string[];
   readonly allToolingScriptsPresent: boolean;
+  readonly nativeAmuRevision: string;
+  readonly frontendHeadsMeasuredOnPinnedAmu: readonly string[];
   readonly oacLayerWeightSumBp: number;
   readonly oacSurfaceWeightSumBp: number;
   readonly oacStrictCompatBp: number;
@@ -795,6 +797,33 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
   }
   const allToolingScriptsPresent = toolingScriptsPresent.length === requiredToolingScripts.length;
 
+  // The KOTOBA-987 frontend heads must be recorded against the amu that
+  // native/native.json pins, so a pin bump cannot leave their surface-status
+  // entries describing an older compiler (KOTOBA-1045 follow-up).
+  const amuSpec = (nativeSpec as { amu?: { revision?: unknown } }).amu;
+  const nativeAmuRevision = typeof amuSpec?.revision === "string" ? amuSpec.revision : "";
+  if (!/^[0-9a-f]{40}$/.test(nativeAmuRevision)) {
+    throw new StackMaturityValidationError(
+      "REPO_CONSISTENCY_MISMATCH",
+      `native/native.json amu.revision must be a 40-hex commit, got "${nativeAmuRevision}"`,
+    );
+  }
+  const frontendHeads = [":declaration-metadata", ":element-type-polymorphism"] as const;
+  const frontendHeadsMeasuredOnPinnedAmu: string[] = [];
+  for (const head of frontendHeads) {
+    const start = surfaceText.indexOf(`\n  ${head}\n`);
+    const end = start < 0 ? -1 : surfaceText.indexOf("\n   :missing ", start);
+    const entry = start < 0 || end < 0 ? "" : surfaceText.slice(start, end);
+    const measuredOn = /\n   :measured-on "([^"]*)"/.exec(entry)?.[1] ?? "";
+    if (!measuredOn.includes(`amu ${nativeAmuRevision.slice(0, 8)}`)) {
+      throw new StackMaturityValidationError(
+        "REPO_CONSISTENCY_MISMATCH",
+        `lang/surface-status.edn ${head} :measured-on must name the pinned amu ${nativeAmuRevision.slice(0, 8)}, got "${measuredOn}"`,
+      );
+    }
+    frontendHeadsMeasuredOnPinnedAmu.push(head);
+  }
+
   // 2. lang/aiueos-aosp-compat-ontology.kotoba consistency
   const oacLayerWeightSumBp = sumCapturedIntegers(oacText, /\(:layer-weight-bp\s+(\d+)\)/g);
   const oacSurfaceWeightSumBp = sumCapturedIntegers(oacText, /\(:surface-weight-bp\s+(\d+)\)/g);
@@ -888,6 +917,8 @@ export function verifyRepoConsistency(repoRoot: string): RepoConsistencyReport {
     nativeToolingSuitesRegistered: requiredNativeToolingSuites,
     toolingScriptsPresent,
     allToolingScriptsPresent,
+    nativeAmuRevision,
+    frontendHeadsMeasuredOnPinnedAmu,
     oacLayerWeightSumBp,
     oacSurfaceWeightSumBp,
     oacStrictCompatBp,

@@ -74,7 +74,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     // Full Maturity (57.60 GeoMean / 73.78 Arith, #10/10, L3 / TRL 6),
     // kotoba-lang#978 (9351c2bd: DNS/TLS capability host 25/25, 26th native suite, k-of-n signed envelopes),
     // kotoba#1430 (1a2a5ee5: LSP 0.2.2 macro expansion hover + local VSIX) &
-    // amu#1939 (d6a4c16e: 2 frontend heads in seed/, not yet pinned by kotoba-lang) merged; D6 & external SLO untouched
+    // amu#1939 (d6a4c16e: 2 frontend heads in seed/, pinned here in the KOTOBA-1045 follow-up, both :implemented-partial) merged; D6 & external SLO untouched
     const kotobaRaw = LANGUAGE_DOMAIN.subjects[0]!;
     assert.equal(langReport.targetScore.engineeringReadiness, 89.69);
     assert.equal(langReport.targetScore.engineeringReadinessArithmetic, 89.72);
@@ -230,7 +230,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     const consistency = verifyRepoConsistency(repoRoot);
     assert.equal(consistency.ok, true);
     assert.equal(consistency.surfaceStatusProfileVersion, 6);
-    assert.equal(consistency.surfaceStatusAsOf, "2026-12-15");
+    assert.equal(consistency.surfaceStatusAsOf, "2026-12-18");
     assert.equal(consistency.surfaceMatrixAsOfSynced, true);
     assert.equal(consistency.nativeStdlibSuitesRegistered.length, 12);
     assert.ok(
@@ -265,6 +265,8 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "tools/kotoba-d6-slo-kit.mts",
     ]);
     assert.equal(consistency.allToolingScriptsPresent, true);
+    assert.equal(consistency.nativeAmuRevision, "d6a4c16e8ad0a494cdc5af6de3396e5767e3b30e");
+    assert.deepEqual(consistency.frontendHeadsMeasuredOnPinnedAmu, [":declaration-metadata", ":element-type-polymorphism"]);
     assert.equal(consistency.oacLayerWeightSumBp, 1000);
     assert.equal(consistency.oacSurfaceWeightSumBp, 1000);
     assert.ok(
