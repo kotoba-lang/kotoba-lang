@@ -13,6 +13,7 @@ import {
   stackScore,
   surfaceDimension,
   validateGapNodes,
+  wave7Target,
   type GapNode,
 } from "./gap-toc.mts";
 
@@ -148,4 +149,35 @@ test("TOC trees link only to known GapNodes and the TT follows the route", () =>
   for (const b of trees.nbr) for (const n of b.nodes) assert.ok(ids.has(n), n);
   for (const p of trees.prt) for (const n of p.nodes) assert.ok(ids.has(n), n);
   assert.deepEqual(trees.tt.map((t) => t.nodeId), route.route.map((e) => e.nodeId));
+});
+
+test("owner decisions 2026-12-18 are scored objects whose computed best is the decided option", () => {
+  const { decisions } = computeGapToc(ROOT);
+  assert.deepEqual(decisions.map((d) => d.id), ["decision:wave7-target", "decision:amu-sir-capacity-655360", "decision:adr0400-port-allowlist"]);
+  for (const d of decisions) {
+    assert.equal(d.source, "owner 2026-12-18");
+    assert.ok(d.options.length >= 2, d.id);
+    assert.ok(d.options.some((o) => o.optionId === d.decidedOption), d.id);
+    assert.equal(d.computedBest, d.decidedOption, d.id);
+  }
+  assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change"]);
+});
+
+test("the Wave 7 target equals the recomputed agent ceiling and counts no owner-gated points", () => {
+  const { route, decisions } = computeGapToc(ROOT);
+  assert.deepEqual(wave7Target(route), { kotoba: route.ceiling.kotoba.eng, amu: route.ceiling.amu.eng, aiueos: route.ceiling.aiueos.eng });
+  assert.deepEqual(wave7Target(route), { kotoba: 97.01, amu: 99.37, aiueos: 74.06 });
+  const chosen = decisions[0]!.options.find((o) => o.optionId === "agent-ceiling")!;
+  assert.equal(chosen.uncountedPoints, 0);
+  assert.ok(decisions[0]!.options.find((o) => o.optionId === "flat-98")!.uncountedPoints > 0);
+});
+
+test("the SIR capacity node is unblocked and keeps Embench on the agent route; os-asm-free-entry stays off", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const sir = nodes.find((n) => n.id === "amu-sir-capacity-655360")!;
+  assert.equal(requiresOwner(sir), false);
+  const ids = route.route.map((e) => e.nodeId);
+  assert.ok(ids.indexOf("amu-sir-capacity-655360") >= 0 && ids.indexOf("amu-sir-capacity-655360") < ids.indexOf("amu-s4-opt-regalloc-release-cli-qual"));
+  assert.ok(!ids.includes("os-asm-free-entry"));
+  assert.ok(requiresOwner(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!));
 });

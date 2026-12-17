@@ -327,7 +327,11 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   nodes.push(roadmapNode("amu", "amu-s1-f1f2f3-and-lean4-verify", { repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], state: "open", stateRef: "per-host fixed points at amu#1939", covers: ["F1=F2=F3", "Lean4 10pkg"] }));
   nodes.push(roadmapNode("amu", "amu-s2-multi-isa-targets-and-smp-mmio", { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: ["seed PE32+"] }));
   nodes.push(roadmapNode("amu", "amu-s3-dynamic-elf64-pic-plt-got", { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed ET_DYN at amu#1939", covers: ["seed ET_DYN"] }));
-  nodes.push(roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "open", stateRef: "x86_64 Embench 1.763980x (19) / 1.642529x (14) vs <= 1.20x; round 2 not yet a PR", covers: ["x86_64 Embench <=1.20x"] }));
+  // Owner decision 2026-12-18 (DECISIONS[1]): the static SIR capacity raise is approved
+  // and same-kind raises are agent-decided under the safety bar, so this node has no gate.
+  nodes.push({ id: "amu-sir-capacity-655360", stack: "amu", title: "Raise the amu static SIR capacity 589824 -> 655360 (seed/MEMORY-MAP override; MM-WORDS 32768000 < 2^25)", deltas: {}, bp: 0, effort: 1, repo: AMU, lockFiles: ["seed/MEMORY-MAP", "seed/00-ns-static.kotoba"], prerequisites: [], state: "in-progress", stateRef: "amu#1953 (open); E3001 SIR table full without it", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["static SIR capacity"], source: "amu#1953; owner decision 2026-12-18" });
+  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "round 2 amu#1953 open: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
+  nodes.push({ ...s4, prerequisites: [...s4.prerequisites, "amu-sir-capacity-655360"] });
   nodes.push(roadmapNode("amu", "amu-s5-dwarf-defcid-cache-ksl2", { repo: AMU, lockFiles: ["cli/dwarf", "cli/cache"], state: "open", stateRef: "--dwarf / --cache-dir at amu#1939", covers: ["seed DWARF", "DefCID cache"] }));
   nodes.push(roadmapNode("amu", "amu-s6-7735hs-physical-boot-signoff", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296", covers: ["hardwareValidationSignoff"], ownerGate: GATE.p5Physical }));
   nodes.push(roadmapNode("amu", "amu-s7-external-compiler-slo", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "90-day SLO stays uncounted", covers: ["releaseEcosystemSlo"], ownerGate: GATE.externalHumans }));
@@ -727,10 +731,143 @@ export function buildTocTrees(nodes: readonly GapNode[], r: GapRoute): TocTrees 
   return { crt, ec, frt, nbr, prt, tt };
 }
 
-export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees } {
+// ---------------------------------------------------------------- design decisions
+
+/**
+ * Owner directive 2026-12-18: "常に設計判断は オントロジー化して、score を計算して判断"
+ * (always ontologize a design decision and decide by a computed score).
+ *
+ * Local shape. west-manifest has no DesignDecision object type on main yet (checked at
+ * e328d57, no open PR); a worker is adding it in parallel. Field names follow the
+ * expected shape (id, options, criteria, decidedOption, source) so a later projection
+ * is a rename at most.
+ */
+export interface DecisionOptionScore {
+  readonly optionId: string;
+  readonly label: string;
+  /** Agent-countable Eng / Full points the option adds over the baseline option, summed over stacks. */
+  readonly engPoints: number;
+  readonly fullPoints: number;
+  /** Agent effort the option adds (gap-model units). */
+  readonly cost: number;
+  /** Risk in [0, 1] with its evidence. */
+  readonly risk: number;
+  readonly riskRef: string;
+  /** Owner-gate class the option needs, or null when the agent can decide it. */
+  readonly ownerGateClass: GateClass | null;
+  /** Points the option would count that only owner gates or unreachable work can supply. */
+  readonly uncountedPoints: number;
+  readonly score: number;
+}
+
+export interface DesignDecision {
+  readonly id: string;
+  readonly title: string;
+  readonly criteria: readonly { id: string; weight: number; description: string }[];
+  readonly options: readonly DecisionOptionScore[];
+  readonly computedBest: string;
+  readonly decidedOption: string;
+  readonly source: "owner 2026-12-18";
+  readonly linkedNodes: readonly string[];
+  readonly effect: string;
+  readonly shape: "local (west-manifest DesignDecision not merged)";
+}
+
+export const DECISION_CRITERIA = [
+  { id: "eng-points", weight: 1, description: "agent-countable Eng points added" },
+  { id: "full-points", weight: 1, description: "agent-countable Full points added" },
+  { id: "cost", weight: -0.05, description: "agent effort added" },
+  { id: "risk", weight: -10, description: "risk in [0, 1]" },
+  { id: "uncounted", weight: -1, description: "points the option counts that need an owner gate or are unreachable (never counted)" },
+] as const;
+
+function scoreOption(o: Omit<DecisionOptionScore, "score">): DecisionOptionScore {
+  const score = o.engPoints + o.fullPoints - 0.05 * o.cost - 10 * o.risk - o.uncountedPoints;
+  return { ...o, engPoints: round2(o.engPoints), fullPoints: round2(o.fullPoints), uncountedPoints: round2(o.uncountedPoints), score: round2(score) };
+}
+
+function ceilingSum(r: GapRoute): { eng: number; full: number } {
+  return { eng: STACKS.reduce((a, s) => a + r.ceiling[s].eng, 0), full: STACKS.reduce((a, s) => a + r.ceiling[s].full, 0) };
+}
+
+function decide(d: Omit<DesignDecision, "computedBest" | "source" | "criteria" | "shape">): DesignDecision {
+  const best = [...d.options].sort((a, b) => b.score - a.score || a.optionId.localeCompare(b.optionId))[0]!;
+  return { ...d, criteria: DECISION_CRITERIA, computedBest: best.optionId, source: "owner 2026-12-18", shape: "local (west-manifest DesignDecision not merged)" };
+}
+
+/** Wave 7 target: the agent ceiling per stack, recomputed (owner 2026-12-18). */
+export function wave7Target(r: GapRoute): Record<StackId, number> {
+  return Object.fromEntries(STACKS.map((s) => [s, r.ceiling[s].eng])) as Record<StackId, number>;
+}
+
+const OPEN_GATE: OwnerGate = {
+  gateId: "amu-static-sir-capacity-raise",
+  features: { physicalPresence: false, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+  route: "fail-closed-unknown-gate",
+  ownerOneStep: "Approve the static SIR capacity raise.",
+  ref: "counterfactual: the raise left undecided",
+};
+
+export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecision[] {
+  const base = computeGapRoute(nodes);
+  const baseSum = ceilingSum(base);
+
+  // 1. Wave 7 target.
+  const targets: [string, string, Record<StackId, number>][] = [
+    ["flat-98", "A flat 98 Eng on every stack", { kotoba: GOAL_SCORE, amu: GOAL_SCORE, aiueos: GOAL_SCORE }],
+    ["agent-ceiling", "The agent ceiling per stack, recomputed by gap-toc.mts", wave7Target(base)],
+    ["with-owner-ceiling", "The ceiling with every owner gate applied", Object.fromEntries(STACKS.map((s) => [s, base.withOwnerGates[s].eng])) as Record<StackId, number>],
+  ];
+  const d1 = decide({
+    id: "decision:wave7-target",
+    title: "Wave 7 maturity target",
+    options: targets.map(([optionId, label, t]) => scoreOption({
+      optionId, label, engPoints: 0, fullPoints: 0, cost: 0, risk: 0, riskRef: "target choice changes no work",
+      ownerGateClass: optionId === "with-owner-ceiling" ? "b" : null,
+      uncountedPoints: STACKS.reduce((a, s) => a + Math.max(0, t[s] - base.ceiling[s].eng), 0),
+    })),
+    decidedOption: "agent-ceiling",
+    linkedNodes: base.ownerGated.map((g) => g.nodeId),
+    effect: "target = recomputed agent ceiling; 7735HS P5 / KOTOBA-296, D6 and the 90-day SLO are tracked separately and never counted",
+  });
+
+  // 2. amu static SIR capacity.
+  const keep = computeGapRoute(nodes.map((n) => (n.id === "amu-sir-capacity-655360" ? { ...n, ownerGate: OPEN_GATE } : n)));
+  const keepSum = ceilingSum(keep);
+  const d2 = decide({
+    id: "decision:amu-sir-capacity-655360",
+    title: "amu static SIR capacity 589824 -> 655360",
+    options: [
+      scoreOption({ optionId: "raise-655360", label: "Raise to 655360 via seed/MEMORY-MAP; same-kind raises agent-decided under the safety bar", engPoints: baseSum.eng - keepSum.eng, fullPoints: baseSum.full - keepSum.full, cost: 1, risk: 0.05, riskRef: "amu#1953: MM-WORDS 32768000 < 2^25, heap/fuel/24 fixtures unchanged, PASS_NATIVE_TABLE_HEADROOM; prior raise 491520 -> 589824", ownerGateClass: null, uncountedPoints: 0 }),
+      scoreOption({ optionId: "keep-589824", label: "Keep 589824 (unity checks hit E3001 SIR table full)", engPoints: 0, fullPoints: 0, cost: 0, risk: 0, riskRef: "no change", ownerGateClass: null, uncountedPoints: 0 }),
+    ],
+    decidedOption: "raise-655360",
+    linkedNodes: ["amu-sir-capacity-655360", "amu-s4-opt-regalloc-release-cli-qual"],
+    effect: "amu-sir-capacity-655360 has no owner gate; amu-s4 (Embench) stays on the agent route",
+  });
+
+  // 3. ADR 0400 port allowlist.
+  const amended = computeGapRoute(nodes.map((n) => (n.id === "amu-adr0400-port-allowlist" ? (({ ownerGate: _g, ...rest }) => ({ ...rest, state: "open" as const }))(n) : n)));
+  const amSum = ceilingSum(amended);
+  const d3 = decide({
+    id: "decision:adr0400-port-allowlist",
+    title: "ADR 0400 literal port allowlist: add COM1 and 0xf4",
+    options: [
+      scoreOption({ optionId: "no-change", label: "No change for now; os-asm-free-entry stays off the agent route", engPoints: 0, fullPoints: 0, cost: 0, risk: 0, riskRef: "no change", ownerGateClass: null, uncountedPoints: 0 }),
+      scoreOption({ optionId: "amend-allowlist", label: "Amend ADR 0400 with out-u8 COM1 and 0xf4", engPoints: amSum.eng - baseSum.eng, fullPoints: amSum.full - baseSum.full, cost: 2, risk: 0.1, riskRef: "widens the object-route port-write surface ADR 0400 bounded (JUN-600)", ownerGateClass: "a", uncountedPoints: 0 }),
+    ],
+    decidedOption: "no-change",
+    linkedNodes: ["amu-adr0400-port-allowlist", "os-asm-free-entry"],
+    effect: "amu-adr0400-port-allowlist stays owner-gated; os-asm-free-entry stays off the agent route",
+  });
+
+  return [d1, d2, d3];
+}
+
+export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees; decisions: DesignDecision[] } {
   const nodes = deriveGapNodes(repoRoot);
   const route = computeGapRoute(nodes);
-  return { nodes, route, trees: buildTocTrees(nodes, route) };
+  return { nodes, route, trees: buildTocTrees(nodes, route), decisions: computeDesignDecisions(nodes) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
