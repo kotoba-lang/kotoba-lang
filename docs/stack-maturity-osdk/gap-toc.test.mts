@@ -163,7 +163,9 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-nested-vector-spelling", "kotoba-1045-amu-any-fn-param", "kotoba-1045-amu-collection-set-items",
     "kotoba-1045-lang-s3-publisher-keys",
     "kotoba-1045-amu-keyword-key-order", "kotoba-1045-amu-collection-map-keys", "kotoba-1045-amu-collection-key-order-reads",
-    "kotoba-1045-kotoba-set-relation-value-types", "kotoba-1045-kotoba-set-select-export"]);
+    "kotoba-1045-kotoba-set-relation-value-types", "kotoba-1045-kotoba-set-select-export",
+    "kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope",
+    "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -180,7 +182,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "closed-entry-artifact", "drop-dependency", "module-local-by-construction",
     "lsp-inference-adr0417", "generated-from-pinned-amu",
     "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
-    "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic"]);
+    "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
+    "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -440,4 +443,36 @@ test("amu-exported-any-fn-param-generic-miscompile is an open amu node and not a
   assert.deepEqual(n.deltas, {});
   assert.match(n.stateRef, /3f4ab7b1/);
   assert.ok(!byId.get("lang-s1-kotoba-987-surface-stdlib")!.prerequisites.includes(n.id));
+});
+
+test("amu-x86-kernel-object-string-f64-export is done (amu#1970 c8da87e3, ADR 0421); os-x86-kernel-codegen no longer waits on amu", () => {
+  const { nodes, decisions } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const amu = byId.get("amu-x86-kernel-object-string-f64-export")!;
+  assert.equal(amu.state, "done");
+  assert.match(amu.stateRef, /amu#1970 merged c8da87e3/);
+  const os = byId.get("os-x86-kernel-codegen")!;
+  assert.ok(os.prerequisites.includes(amu.id));
+  assert.equal(os.state, "open");
+  const ids = ["kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope", "kotoba-1045-amu-kernel-string-ops"];
+  const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
+  for (const d of items) {
+    assert.ok(d.linkedNodes.includes(amu.id), d.input.decisionId);
+    assert.equal(d.computedBest, d.decidedOption, d.input.decisionId);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-amu-kernel-string-carrier": { "text-length-prefixed-word": 125, "two-word-pair": 118, "kernel-arena": 113, "leave-open": 110 },
+    "kotoba-1045-amu-kernel-f64-export-abi": { "sysv-xmm-wrapper": 126, "raw-bits-gpr": 117, "leave-open": 110 },
+    "kotoba-1045-amu-kernel-f64-export-scope": { "explicit-export-only": 126, "implicit-too": 117, "leave-open": 110 },
+    "kotoba-1045-amu-kernel-string-ops": { "length-only": 126, "length-and-equality": 125, "leave-open": 110 },
+  });
+});
+
+test("amu-s4: the first lever is decided by score (amu ADR 0422); the node stays open", () => {
+  const { nodes, decisions } = computeGapToc(ROOT);
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-s4-first-lever")!;
+  assert.equal(d.computedBest, "startup-stack-single-touch");
+  assert.equal(d.decidedOption, "startup-stack-single-touch");
+  assert.deepEqual(d.totals, { "startup-stack-single-touch": 119, "in-place-dead-vectors": 100, "simd-vectorization": 103, "inline-past-48-temps": 108, "leave-open": 110 });
+  assert.notEqual(nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!.state, "done");
 });

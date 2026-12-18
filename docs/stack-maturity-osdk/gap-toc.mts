@@ -280,7 +280,7 @@ interface OsLeverSpec {
 
 /** AIUEOS levers: groups of compat surfaces that land as one change in one repo. */
 const OS_LEVERS: readonly OsLeverSpec[] = [
-  { id: "os-x86-kernel-codegen", title: "Amu x86_64 kernel codegen surface on the AIUEOS route", surfaces: ["l0-amu-x86-64-kernel-codegen"], lockFiles: [OS_LOCK], state: "blocked", stateRef: "constraint amu-xg-scalar-and-legacy-provenance; :implemented-partial. Stopped 2026-12-18 on amu (docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218): cross-host F1=F2=F3 is closed (amu-s1, amu 490f4e19e) and :f64 private helpers compile, but the kernel object route still refuses :string and :f64-typed exports with E7102 at amu 4ebbe9a7", extraPrereqs: ["amu-x86-kernel-object-string-f64-export"] },
+  { id: "os-x86-kernel-codegen", title: "Amu x86_64 kernel codegen surface on the AIUEOS route", surfaces: ["l0-amu-x86-64-kernel-codegen"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-xg-scalar-and-legacy-provenance; :implemented-partial. Its amu prerequisite is done: amu#1970 merged c8da87e3 (ADR 0421) admits :string values and :f64 exports on the kernel object route (stopped 2026-12-18 at amu 4ebbe9a7 with E7102, docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218)", extraPrereqs: ["amu-x86-kernel-object-string-f64-export"] },
   { id: "os-aarch64-smp-kernel", title: "AArch64 kernel codegen and SMP / MMIO / sysreg on the Amu route", surfaces: ["l0-amu-aarch64-kernel-codegen", "l0-amu-smp-mmio-sysreg"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-no-aarch64-kernel-et-rel" },
   { id: "os-uefi-pe32-boot", title: "UEFI PE32+ boot on the Amu route", surfaces: ["l1-uefi-pe32-boot"], lockFiles: [OS_LOCK], state: "open", stateRef: "qemu-only today" },
   { id: "os-cfree-pmm-vmm", title: "C-free PMM / VMM / W^X paging", surfaces: ["l2-pmm-vmm-wx-paging"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint aiueos-c-tcb-62392-loc" },
@@ -372,7 +372,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Measured on amu 4ebbe9a7 (root c53235bd; docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218):
   // the rest of constraint amu-xg-scalar-and-legacy-provenance is amu work, so os-x86-kernel-codegen
   // (and the serial kernel lane behind it) waits on this node. No owner gate: it is compiler work.
-  nodes.push({ id: "amu-x86-kernel-object-string-f64-export", stack: "amu", title: "x86_64-aiueos-kernel-v1 object route: admit :string values and :f64-typed exports (xg-scalar E7102 today)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/70-x86_64-linux.kotoba", "seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "open", stateRef: "amu 4ebbe9a7: a :string return or parameter and an :f64 export are refused E7102 (detail 1 / 0); :f64 and :f32 private helpers compile", covers: ["xg-scalar E7102 :string/:f64 on the kernel object route"], source: "kotoba-lang docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218" });
+  nodes.push({ id: "amu-x86-kernel-object-string-f64-export", stack: "amu", title: "x86_64-aiueos-kernel-v1 object route: admit :string values and :f64-typed exports (xg-scalar E7102 today)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/70-x86_64-linux.kotoba", "seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1970 merged c8da87e3 (ADR 0421): a private function may take and return :string; string literals are [length u64][bytes] in .text and string-length is inline; an explicit export of at most five parameters takes and returns :f64 by System V (xmm0..), qualified on elf64-rel; :string exports, other string ops and :f64 exports on shared / pe32 stay refused (was: 4ebbe9a7 E7102)", covers: ["xg-scalar E7102 :string/:f64 on the kernel object route"], source: "kotoba-lang docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   // amu-s2's verification gate is a five-target matrix: aarch64 + SMP MMIO (ADR-0410 L1
@@ -1482,7 +1482,102 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems];
+  // amu-x86-kernel-object-string-f64-export (handoff msg_f6510e894d83): how a freestanding kernel object holds
+  // :string and passes :f64 across an export, decided by score; measured on the amu candidate over main 4ebbe9a7.
+  const kernel = itemGain("amu-x86-kernel-object-string-f64-export");
+  const ADR0421 = "amu ADR 0421 (kernel object :string values and :f64 exports), probes on the amu candidate over main 4ebbe9a7";
+  const kernelItems = [
+    decide({
+      id: "kotoba-1045-amu-kernel-string-carrier",
+      question: "How does a freestanding x86_64-aiueos-kernel-v1 object hold a :string value (no runtime, no heap)?",
+      options: [
+        { id: "text-length-prefixed-word", title: "One word: the address of the literal's [length u64][bytes], laid out after the code in read-only .text; string-length is one load, a literal one RIP-relative LEA; operations that allocate (concat, substring) stay refused", gate: { features: NO_GATE },
+          metrics: agent(kernel, 3, 0.1, "no relocation and no runtime entry; objects without a string literal keep their bytes; probes klen 403 / 1203 and strp 5 ran linked on gad") },
+        { id: "two-word-pair", title: "Two words (pointer, length) in two temps and two argument registers", gate: { features: NO_GATE },
+          metrics: agent(kernel, 6, 0.3, "every call, return and temp count of the object ABI changes for one type") },
+        { id: "kernel-arena", title: "Runtime pairs in a kernel arena with an allocator", gate: { features: NO_GATE },
+          metrics: agent(kernel, 10, 0.4, "an allocator and its bounds in a freestanding object, and a new owner of kernel memory") },
+        open("the kernel string carrier"),
+      ],
+      decidedOption: "text-length-prefixed-word",
+      linkedNodes: ["amu-x86-kernel-object-string-f64-export", "os-x86-kernel-codegen"],
+      effect: "a kernel object takes, returns and measures :string literals",
+      evidence: ADR0421,
+    }),
+    decide({
+      id: "kotoba-1045-amu-kernel-f64-export-abi",
+      question: "How does an exported kernel object function take and return :f64?",
+      options: [
+        { id: "sysv-xmm-wrapper", title: "System V: :f64 parameters in xmm0.., the result in xmm0; the export wrapper moves them to and from the internal bit patterns by movq", gate: { features: NO_GATE },
+          metrics: agent(kernel, 2, 0.1, "C callers link it as double; dbl(1.25) = 2.5 and mixed(10, 1.5, 4, 2.0) = 9.0 ran linked on gad") },
+        { id: "raw-bits-gpr", title: "The bit pattern in a general register, as inside", gate: { features: NO_GATE },
+          metrics: agent(kernel, 1, 0.35, "a C or assembly caller must declare the export as an integer; a double prototype silently reads garbage") },
+        open("the :f64 export ABI"),
+      ],
+      decidedOption: "sysv-xmm-wrapper",
+      linkedNodes: ["amu-x86-kernel-object-string-f64-export", "os-x86-kernel-codegen"],
+      effect: "an export typed :f64 is callable as double from the kernel's other objects",
+      evidence: ADR0421,
+    }),
+    decide({
+      id: "kotoba-1045-amu-kernel-f64-export-scope",
+      question: "Which exports may be typed :f64 (the checker exported only i64 / bool / value types)?",
+      options: [
+        { id: "explicit-export-only", title: "Explicit (:export [..]) names only; a backend without an :f64 export ABI refuses it (wasm32, the et-dyn / pe32 object modes); implicit exports are unchanged", gate: { features: NO_GATE },
+          metrics: agent(kernel, 1, 0.05, "no existing program changes its export set; aarch64-macos runs an explicit :f64 export (exit 42), wasm32-wasi refuses E7102") },
+        { id: "implicit-too", title: "Also every public defn typed :f64 in a source without an :export clause", gate: { features: NO_GATE },
+          metrics: agent(kernel, 1, 0.4, "existing programs with a public :f64 helper gain an export on every target, and wasm refuses programs it compiles today") },
+        open("the scope of :f64 exports"),
+      ],
+      decidedOption: "explicit-export-only",
+      linkedNodes: ["amu-x86-kernel-object-string-f64-export", "os-x86-kernel-codegen"],
+      effect: "(:export [f]) with f typed :f64 compiles on the kernel object route",
+      evidence: ADR0421,
+    }),
+    decide({
+      id: "kotoba-1045-amu-kernel-string-ops",
+      question: "Which :string operations does the kernel object route admit besides literals, parameters and results?",
+      options: [
+        { id: "length-only", title: "string-length only (one load); every other string operation stays E7101", gate: { features: NO_GATE },
+          metrics: agent(kernel, 1, 0.1, "the evidence probes use only string-length") },
+        { id: "length-and-equality", title: "string-length and string=? (an inline length and byte compare)", gate: { features: NO_GATE },
+          metrics: agent(kernel, 3, 0.1, "a second inline sequence no probe of the node needs yet") },
+        open("the kernel string operations"),
+      ],
+      decidedOption: "length-only",
+      linkedNodes: ["amu-x86-kernel-object-string-f64-export", "os-x86-kernel-codegen"],
+      effect: "string-length works on the kernel object route",
+      evidence: ADR0421,
+    }),
+  ];
+
+  // amu-s4-opt-regalloc-release-cli-qual (dispatch task_ab1e76b69884): which optimisation lever comes first, decided by
+  // score from measurements on gad (amu main 3f4ab7b1, 19 release-CLI kernels against clang -O2).
+  const s4 = itemGain("amu-s4-opt-regalloc-release-cli-qual");
+  const S4M = "amu ADR 0422 measurements on gad (main 3f4ab7b1; perf stat page-faults / instructions / cycles; interleaved A/B wall clock against clang -O2)";
+  const s4Items = [
+    decide({
+      id: "kotoba-1045-amu-s4-first-lever",
+      question: "Which optimisation lever does amu-s4 take first toward an Embench geomean of 1.20x clang -O2 on gad?",
+      options: [
+        { id: "startup-stack-single-touch", title: "Process startup: grow the stack mapping with one touch of its lowest page instead of touching all ~240 pages (the runtime's RLIMIT_AS hardening unchanged)", gate: { features: NO_GATE },
+          metrics: agent(s4, 1, 0.15, "measured: an empty program takes 0.405 ms against 0.199 ms for C, 246 page faults against 49, 97.6% of them at the stack pre-touch; one touch leaves 8; removing 0.206 ms per run puts the baseline geomean at 1.69 from 1.76") },
+        { id: "in-place-dead-vectors", title: "Update a provably dead vector in place instead of copying it (vector-assoc)", gate: { features: NO_GATE },
+          metrics: agent(s4, 4, 0.8, "measured upper bound: vector-assoc! in all four kernels that update vectors in loops gave geomean 1.7979 against 1.7617, within noise; their vectors hold 32 to 256 items") },
+        { id: "simd-vectorization", title: "SIMD vectorization of reduction loops over vectors", gate: { features: NO_GATE },
+          metrics: agent(s4, 15, 0.5, "applies to edn-fir, matmult-int and picojpeg-dct; every vector-at is bounds-checked per item, so it needs bounds-check hoisting first") },
+        { id: "inline-past-48-temps", title: "Inline calls whose callee exceeds the 48-temp limit", gate: { features: NO_GATE },
+          metrics: agent(s4, 5, 0.5, "not measured; the hottest calls (idct-cell, find-min-idx) run 8 to 32 iterations of work each, so call overhead is a small share") },
+        open("the first s4 lever"),
+      ],
+      decidedOption: "startup-stack-single-touch",
+      linkedNodes: ["amu-s4-opt-regalloc-release-cli-qual"],
+      effect: "every amu static executable starts with 8 page faults instead of 246",
+      evidence: S4M,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
