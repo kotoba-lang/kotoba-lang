@@ -29,9 +29,18 @@
 
 | 領域 | 対象 | `#954` Eng / Full | `#963` W1–3 Eng / Full | `#968` W4 Eng / Full | `#970` W5 Eng / Full | `#973` W6 Eng / Full | `#984` W7 Eng / Full | **フォローアップ Eng Geo (Arith)** | **フォローアップ Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
-| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`91.24`** (`91.27`) **`#2/10`** | **`58.40`** (`75.02`) `#10/10` | **`L3 / TRL 6`** | `none` | `91.24`（到達済み、`effort=0`） | `58.40 -> 93.02` (`effort=116`, `ownerGates=true`) |
+| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`94.78`** (`94.83`) **`#1/10`** | **`60.20`** (`77.87`) `#10/10` | **`L3 / TRL 6`** | `none` | `94.78`（到達済み、`effort=0`） | `60.20 -> 95.90` (`effort=116`, `ownerGates=true`) |
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
+
+### KOTOBA-1045 lang-s1 完了（KOTOBA-987、kotoba-lang#1006 `4e89b65b`）
+
+- `native/native.json` の amu を `3f4ab7b1`（amu#1969、ADR 0420）に更新した。以前の 27 プローブは変わらず、マップキーの 4 件の拒否は通るようになった（`docs/evidence/kotoba-1045-amu-3f4ab7b1-pin-20261218/receipt.json`）。
+- `kotoba.lang.stdlib-set` に kotoba.set の関係演算を加えた。`[:set [:map :keyword V]]`（V は `:i64` `:bool` `:keyword` `:string` `:symbol`）に対して `select-rel` / `project` / `rename-keys` / `rename` / `index` / `join` を書いた。selfhost はテンプレートモジュールを拒否する（E6023）ので、値の型ごとに具体的なコピーを置く。新しいスイート `stdlib_set_rel_test` は失敗 0 件、ミュータント 6 件をすべて検出した（`docs/evidence/kotoba-1045-k987-relations-20261218/receipt.json`）。
+- `[:fn [[:any] :bool]]` 引数のジェネリックをライブラリが export すると、取り込む側の無関係な呼び出しが止まる（amu `3f4ab7b1`）。`select*` は private にして具体的な export から呼ぶ。この欠陥は新しい amu ノード `amu-exported-any-fn-param-generic-miscompile`（open、オーナーゲートなし、lang-s1 の前提ではない）として記録し、amu は変更していない。
+- 設計判断 2 件をスコアで決めた。`kotoba-1045-kotoba-set-relation-value-types`: キーワードキー × 5 つの値の型（124 対 114 / 110 / 83）。`kotoba-1045-kotoba-set-select-export`: private ジェネリック＋具体 export（126 対 110 / 100）。以前の判断は、lang-s1 を open に戻しその差分を開始値から引いた「判断時の」グラフで採点し続ける（`LANG_S1_AS_DECIDED`）。
+- Q9 kotoba.set は `:unblocked-components` に移った（`:unblocked-native-written`）。有界の型付き集合は設計どおり（intentional）。リポジトリごとのゲートとソークはまだ主張しない。
+- lang-s1 を完了とし、差分（stdlibCoreLibraries +6、specFormalSemantics +9、typeEffectCapability +4）を Kotoba のスコアに入れた。Kotoba Eng `91.24 -> 94.78`（`#2 -> #1`）、Full `58.40 -> 60.20`。現在値が agent 上限に達した。
 
 ### KOTOBA-1045 lang-s1: amu 4ebbe9a7 への更新と新しい amu ノード（KOTOBA-987、スコアは変わらない）
 

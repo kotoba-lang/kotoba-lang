@@ -16,6 +16,7 @@ import {
   wave7Target,
   type GapNode,
 } from "./gap-toc.mts";
+import { LANGUAGE_DOMAIN } from "./maturity-data.mts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 
@@ -294,11 +295,11 @@ test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependent
   assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 7.2) < 1e-9);
 });
 
-test("lang-s1 waits on amu nested element types; lang-s2 / lang-s3 drop the roadmap dependency on it by score (msg_cc714c096b3c)", () => {
+test("lang-s1 waited on amu nested element types; lang-s2 / lang-s3 drop the roadmap dependency on it by score (msg_cc714c096b3c)", () => {
   const { nodes, route, decisions } = computeGapToc(ROOT);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const s1 = byId.get("lang-s1-kotoba-987-surface-stdlib")!;
-  assert.equal(s1.state, "open");
+  assert.equal(s1.state, "done"); // kotoba-lang#1006 (4e89b65b)
   assert.ok(s1.prerequisites.includes("amu-nested-collection-element-types"));
   const amu = byId.get("amu-nested-collection-element-types")!;
   assert.equal(amu.stack, "amu");
@@ -308,9 +309,10 @@ test("lang-s1 waits on amu nested element types; lang-s2 / lang-s3 drop the road
   assert.equal(amu.ownerGate, undefined);
   assert.ok(!byId.get("lang-s2-kotoba-988-resident-lsp-diag")!.prerequisites.includes(s1.id));
   assert.deepEqual(byId.get("lang-s3-kotoba-989-io-registry-envelopes")!.prerequisites, ["lang-s2-kotoba-988-resident-lsp-diag"]);
-  // The amu node is agent work, so lang-s1 stays on the route (the ceiling, 94.78, no longer has lang-s3).
-  assert.ok(route.route.some((r) => r.nodeId === s1.id));
+  // lang-s1 is done, so it is off the route and the Kotoba start is the ceiling (94.78, no lang-s3).
+  assert.ok(!route.route.some((r) => r.nodeId === s1.id));
   assert.equal(route.ceiling.kotoba.eng, 94.78);
+  // Its decisions keep their as-decided scores (lang-s1 open with its deltas, LANG_S1_AS_DECIDED).
   const dep = decisions.find((d) => d.input.decisionId === "kotoba-1045-lang-s2-s3-roadmap-dependency")!;
   assert.deepEqual(dep.totals, { "drop-dependency": 106, "keep-dependency": 102 });
   assert.equal(dep.metrics["keep-dependency"]!.cost, 16); // lang-s1 (8) + amu-nested-collection-element-types (8)
@@ -331,7 +333,7 @@ test("lang-s2 hover and catalog are done (kotoba#1439); the Marketplace third st
   assert.equal(mp.ownerGate?.gateId, "credential-provisioning");
   assert.ok(Math.abs((mp.deltas["diagnosticsToolingLsp"] ?? 0) - 2.67) < 1e-9);
   assert.ok(!route.route.some((r) => r.nodeId === s2.id || r.nodeId === mp.id));
-  assert.deepEqual(route.start.kotoba, { eng: 91.24, full: 58.4 });
+  assert.deepEqual(route.start.kotoba, { eng: 94.78, full: 60.2 }); // lang-s1 landed (kotoba-lang#1006)
   const hover = decisions.find((d) => d.input.decisionId === "kotoba-1045-lsp-type-hover-source")!;
   assert.deepEqual(hover.totals, { "lsp-inference-adr0417": 117, "amu-type-query": 114, "leave-open": 110 });
   const cat = decisions.find((d) => d.input.decisionId === "kotoba-1045-lsp-host-catalog-source")!;
@@ -366,7 +368,7 @@ test("amu-map-key-enumeration-and-map-keys is done (amu#1969 3f4ab7b1, ADR 0420)
   const { nodes, route } = computeGapToc(ROOT);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const s1 = byId.get("lang-s1-kotoba-987-surface-stdlib")!;
-  assert.equal(s1.state, "open");
+  assert.equal(s1.state, "done");
   assert.ok(s1.prerequisites.includes("amu-map-key-enumeration-and-map-keys"));
   const amu = byId.get("amu-map-key-enumeration-and-map-keys")!;
   assert.equal(amu.stack, "amu");
@@ -376,8 +378,21 @@ test("amu-map-key-enumeration-and-map-keys is done (amu#1969 3f4ab7b1, ADR 0420)
   assert.equal(amu.ownerGate, undefined);
   for (const p of s1.prerequisites) assert.equal(byId.get(p)!.state, "done", p);
   assert.equal(route.route.findIndex((r) => r.nodeId === amu.id), -1);
-  assert.ok(route.route.findIndex((r) => r.nodeId === s1.id) >= 0);
+  assert.equal(route.route.findIndex((r) => r.nodeId === s1.id), -1);
   assert.deepEqual(route.ceiling.kotoba, { eng: 94.78, full: 60.2 });
+});
+
+test("lang-s1 is done (kotoba-lang#1006 4e89b65b): its deltas are in the Kotoba scores and Kotoba starts at its agent ceiling", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const s1 = nodes.find((n) => n.id === "lang-s1-kotoba-987-surface-stdlib")!;
+  assert.equal(s1.state, "done");
+  assert.deepEqual(s1.deltas, {});
+  assert.match(s1.stateRef, /kotoba-lang#1006 merged 4e89b65b/);
+  assert.equal(s1.repo, "kotoba-lang/kotoba-lang");
+  assert.deepEqual(route.start.kotoba, { eng: 94.78, full: 60.2 });
+  assert.deepEqual(route.start.kotoba, route.ceiling.kotoba);
+  assert.ok(!route.route.some((r) => r.stack === "kotoba"));
+  assert.ok(!LANGUAGE_DOMAIN.roadmapSteps.some((s) => s.stepId === s1.id));
 });
 
 test("amu-map-key-enumeration-and-map-keys: its three design choices are decided by score (amu ADR 0420)", () => {

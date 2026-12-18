@@ -70,23 +70,24 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       }
     }
 
-    // Kotoba: KOTOBA-1045 follow-up Engineering Readiness (91.24 GeoMean / 91.27 Arith, #2/10; 90.42 before kotoba#1439; Wave 7 was 89.69),
-    // Full Maturity (58.40 GeoMean / 75.02 Arith, #10/10, L3 / TRL 6; 57.97 before kotoba#1439; Wave 7 was 57.60),
+    // Kotoba: KOTOBA-1045 lang-s1 Engineering Readiness (94.78 GeoMean / 94.83 Arith, #1/10; 91.24 before kotoba-lang#1006, 90.42 before kotoba#1439; Wave 7 was 89.69),
+    // Full Maturity (60.20 GeoMean / 77.87 Arith, #10/10, L3 / TRL 6; 58.40 before kotoba-lang#1006, 57.97 before kotoba#1439; Wave 7 was 57.60),
+    // kotoba-lang#1006 (4e89b65b: lang-s1, kotoba.set relational half on amu 3f4ab7b1, Q9 kotoba.set off :blocked; +6 stdlib, +9 spec, +4 type/effect),
     // kotoba#1439 (34c9a89c: LSP 0.2.3 type hover + host diagnostic catalog, 2/3 of lang-s2 = +5.33 diagnosticsToolingLsp),
     // amu#1951 (ab7bdea5) pinned: kotoba.lang.stdlib-set over one [:set :any] generic core (4,096 pairs, 0 failures) & 6 refusal cases;
     // kotoba-lang#978 (9351c2bd: DNS/TLS capability host 25/25, 26th native suite, k-of-n signed envelopes),
     // kotoba#1430 (1a2a5ee5: LSP 0.2.2 macro expansion hover + local VSIX) &
     // amu#1939 (d6a4c16e: 2 frontend heads in seed/, pinned here in the KOTOBA-1045 follow-up, both :implemented-partial) merged; D6 & external SLO untouched
     const kotobaRaw = LANGUAGE_DOMAIN.subjects[0]!;
-    assert.equal(langReport.targetScore.engineeringReadiness, 91.24);
-    assert.equal(langReport.targetScore.engineeringReadinessArithmetic, 91.27);
-    assert.equal(langReport.targetScore.engineeringRank, 2);
-    assert.equal(langReport.targetScore.fullWorldClassMaturity, 58.4);
-    assert.equal(langReport.targetScore.fullWorldClassMaturityArithmetic, 75.02);
+    assert.equal(langReport.targetScore.engineeringReadiness, 94.78);
+    assert.equal(langReport.targetScore.engineeringReadinessArithmetic, 94.83);
+    assert.equal(langReport.targetScore.engineeringRank, 1);
+    assert.equal(langReport.targetScore.fullWorldClassMaturity, 60.2);
+    assert.equal(langReport.targetScore.fullWorldClassMaturityArithmetic, 77.87);
     assert.equal(langReport.targetScore.fullMaturityRank, 10);
-    assert.equal(kotobaRaw.scores["specFormalSemantics"], 89);
-    assert.equal(kotobaRaw.scores["typeEffectCapability"], 93);
-    assert.equal(kotobaRaw.scores["stdlibCoreLibraries"], 90);
+    assert.equal(kotobaRaw.scores["specFormalSemantics"], 98);
+    assert.equal(kotobaRaw.scores["typeEffectCapability"], 97);
+    assert.equal(kotobaRaw.scores["stdlibCoreLibraries"], 96);
     assert.equal(kotobaRaw.scores["diagnosticsToolingLsp"], 94.33);
     assert.ok(kotobaRaw.evidenceBasis.includes("kotoba-lang/kotoba#1439 (34c9a89c70c2917c0c4edf81741c5fa9dac88498"));
     assert.equal(kotobaRaw.scores["conformanceTesting"], 93);
@@ -97,21 +98,21 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(kotobaRaw.evidenceBasis.includes("kotoba-lang/kotoba#1430 (1a2a5ee52a33dae613ff85a30be168e8b5935715"));
     assert.ok(kotobaRaw.evidenceBasis.includes("amu#1939 (d6a4c16e8ad0a494cdc5af6de3396e5767e3b30e"));
     assert.ok(kotobaRaw.evidenceBasis.includes("pins amu ab7bdea5 (amu#1951"));
-    assert.ok(kotobaRaw.evidenceBasis.includes("Q9 kotoba.set stays :blocked"));
+    assert.ok(kotobaRaw.evidenceBasis.includes("kotoba-lang#1006 (4e89b65bb0ad045fc78b99a4abe669f06a12b2f2"));
+    assert.ok(kotobaRaw.evidenceBasis.includes("Q9 kotoba.set moves to :unblocked-components"));
     assert.equal(langReport.targetScore.maturityLevel, "L3");
     assert.equal(langReport.targetScore.trl, "TRL 6");
     assert.deepEqual(langReport.targetScore.zeroDimensions, []);
     assert.equal(langReport.targetScore.externalUsersVerified, false);
     assert.equal(langReport.dijkstraEngineering.reachedTarget, true);
-    assert.equal(langReport.dijkstraEngineering.endScore, 91.24);
+    assert.equal(langReport.dijkstraEngineering.endScore, 94.78);
     assert.equal(langReport.dijkstraEngineering.totalEffort, 0);
     assert.equal(langReport.dijkstraEngineering.includesOwnerGates, false);
     assert.equal(langReport.dijkstraEngineering.blockedByKotoba296Cap, false);
     assert.deepEqual(langReport.dijkstraEngineering.stepIds, []);
     assert.equal(langReport.dijkstraFullMaturity.reachedTarget, true);
-    // lang-s2 no longer depends on lang-s1 (gap-toc decision kotoba-1045-lang-s2-s3-roadmap-dependency),
-    // so the full-maturity path reaches 90 without lang-s1 (was 95.9 / 124 with it).
-    assert.equal(langReport.dijkstraFullMaturity.endScore, 93.02);
+    // lang-s1 landed (kotoba-lang#1006), so the full-maturity path starts at 60.20 and ends at 95.9 (93.02 before).
+    assert.equal(langReport.dijkstraFullMaturity.endScore, 95.9);
     assert.equal(langReport.dijkstraFullMaturity.totalEffort, 116);
     assert.equal(langReport.dijkstraFullMaturity.includesOwnerGates, true);
 
