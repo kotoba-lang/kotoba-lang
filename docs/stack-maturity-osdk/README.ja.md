@@ -33,6 +33,13 @@
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
+### KOTOBA-1045 lang-s1: amu 4ebbe9a7 への更新と新しい amu ノード（KOTOBA-987、スコアは変わらない）
+
+- `native/native.json` の amu を `4ebbe9a7`（amu#1968、ADR 0419）に更新した。ネイティブスイート `35/35` が通り、以前の 27 プローブの結果は変わらない（`docs/evidence/kotoba-1045-amu-4ebbe9a7-pin-20261218/receipt.json`）。
+- ADR 0419 で、マップの集合を `nth` で走査でき、`[:fn [[:any] :bool]]` の述語も受け付けられるようになった。これで `select` と `project` は書ける。
+- 一方で `typed-map-keys` が使えるのは `[:map :keyword :string]` と `[:map :i64 V]` だけで、`[:map :keyword :i64]` と `[:map :keyword :keyword]` は E2105、`(keys m)` は E2104 になる。マップをキーにするマップも E2105。このため自然結合（i64 値の関係）、`rename`、`rename-keys`、キーマップ付きの `join`、`index` はまだ書けない（`docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json`）。
+- `select` と `project` だけを書くのは Q9 が禁じる部分移行になるため、Q9 kotoba.set は `:blocked` のまま。新しい amu ノード `amu-map-key-enumeration-and-map-keys` を lang-s1 の前提に加えた。lang-s1 は open のまま。agent 上限（Kotoba Eng 94.78 / Full 60.20）は変わらない。
+
 ### KOTOBA-1045 lang-s3（KOTOBA-989、agent 経路から外れる）
 
 - 公開レジストリの発行者鍵は KeyCustody（west-manifest `owner-gates-policy.mts` の `REGISTERED_RELEASE_KEYS`）に登録された鍵でなければ `evaluateKeystoreSignedRelease` が拒否する。登録済みは Awai のリリース鍵 1 本（Secure Enclave P-256）と Awai Store の RSA 鍵 3 本だけで、どれもオーナーの承認で登録された。新しい鍵を登録するルールは GATE_INVENTORY になく、`SIGNING_SCHEMES` に Ed25519 もない。
