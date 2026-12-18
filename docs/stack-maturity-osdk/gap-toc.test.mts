@@ -153,7 +153,7 @@ test("TOC trees link only to known GapNodes and the TT follows the route", () =>
 
 test("owner decisions 2026-12-18 are scored objects whose computed best is the decided option", () => {
   const { decisions } = computeGapToc(ROOT);
-  assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split"]);
+  assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split", "kotoba-1045-amu-aarch64-sysreg-allowlist"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -165,7 +165,28 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     const tops = Object.values(d.totals).filter((t) => t === Math.max(...Object.values(d.totals)));
     assert.equal(tops.length, 1, `${d.input.decisionId}: unique highest total`);
   }
-  assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1"]);
+  assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr"]);
+});
+
+test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both the asked and the recomputed scores; the owner gate is resolved", () => {
+  const { nodes, route, decisions } = computeGapToc(ROOT);
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-aarch64-sysreg-allowlist")!;
+  assert.deepEqual(d.askedTotals, { "closed-list-in-adr": 100, "agent-rule": 98, "no-change": 78 });
+  const rank = (t: Readonly<Record<string, number>>) => Object.keys(t).sort((a, b) => t[b]! - t[a]!);
+  assert.deepEqual(rank(d.askedTotals!), ["closed-list-in-adr", "agent-rule", "no-change"]);
+  assert.deepEqual(rank(d.totals), ["closed-list-in-adr", "agent-rule", "no-change"]);
+  assert.equal(d.decidedOption, "closed-list-in-adr");
+  assert.deepEqual(d.input.options.find((o) => o.id === "closed-list-in-adr")!.gate, { gateId: "amu-aarch64-sysreg-allowlist" });
+  // Resolved: the amu sysreg node has no owner gate, sits on the agent route, and the OS kernel
+  // lever reaches the sysreg work only through it.
+  const amu = nodes.find((n) => n.id === "amu-s2-aarch64-smp-mmio")!;
+  assert.equal(requiresOwner(amu), false);
+  const ids = route.route.map((e) => e.nodeId);
+  assert.ok(ids.indexOf("amu-s2-aarch64-smp-mmio") >= 0 && ids.indexOf("amu-s2-aarch64-smp-mmio") < ids.indexOf("os-aarch64-smp-kernel"));
+  const kernel = nodes.find((n) => n.id === "os-aarch64-smp-kernel")!;
+  assert.equal(requiresOwner(kernel), false);
+  assert.deepEqual(kernel.prerequisites.filter((p) => p.startsWith("amu-")), ["amu-s2-aarch64-smp-mmio"]);
+  assert.ok(!route.ownerGated.some((g) => g.gateId.startsWith("amu-aarch64-sysreg")));
 });
 
 test("the Wave 7 target equals the recomputed agent ceiling and counts no owner-gated points", () => {

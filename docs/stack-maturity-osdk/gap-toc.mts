@@ -355,7 +355,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
     ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 5),
     id, title, ...extra,
   });
-  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, state: "in-progress", stateRef: "amu#1955 (0897e30d) runs the Amu aarch64 SMP atomics live on 4 cores (QEMU virt); MMIO and an AArch64 system-register list wait on the owner, so not counted" }));
+  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, state: "in-progress", stateRef: "amu#1955 (0897e30d) runs the Amu aarch64 SMP atomics live on 4 cores (QEMU virt); the AArch64 system-register owner gate is resolved (owner 2026-12-18, item 1172: closed list of 23 in an amu ADR, no EL2; west-manifest GATE_INVENTORY#amu-aarch64-sysreg-allowlist agent-decides-by-rule, a0cc5cc); the sysreg ADR and compiler change are amu work (dispatch:ctx_1f3734d7b118)" }));
   nodes.push(s2part("amu-s2-wasm32-matrix", "Wasm32 target in the seed matrix (wasm32-wasi runtime landed in amu#1946)", { effort: 2, stateRef: "amu#1946 merged the wasm32-wasi route; matrix pass open" }));
   nodes.push(s2part("amu-s2-l1-windows-pe32", "Run seed-emitted PE32+ natively on Windows", { effort: 2, state: "blocked", stateRef: "needs an evaluation licence", ownerGate: GATE.windowsLicence, lockFiles: [] }));
   nodes.push(s2part("amu-s2-l1-ios", "Run seed-emitted iOS output natively", { effort: 2, state: "blocked", stateRef: "needs a developer signing identity", ownerGate: GATE.iosSigning, lockFiles: [] }));
@@ -835,6 +835,8 @@ export interface DesignDecision {
   readonly totals: Readonly<Record<string, number>>;
   readonly computedBest: string;
   readonly decidedOption: string;
+  /** Totals the owner was shown when asked (owner-question scale), kept beside the recomputed totals. */
+  readonly askedTotals?: Readonly<Record<string, number>>;
   readonly source: "owner 2026-12-18";
   readonly linkedNodes: readonly string[];
   readonly effect: string;
@@ -857,7 +859,7 @@ export function canonicalScores(m: GapMetrics): Record<CriterionId, number> {
 
 interface OptionSpec { id: string; title: string; gate: DesignOptionGate; metrics: GapMetrics }
 
-function decide(spec: { id: string; question: string; options: OptionSpec[]; decidedOption: string; linkedNodes: string[]; effect: string; evidence: string }): DesignDecision {
+function decide(spec: { id: string; question: string; options: OptionSpec[]; decidedOption: string; askedTotals?: Record<string, number>; linkedNodes: string[]; effect: string; evidence: string }): DesignDecision {
   const metrics: Record<string, GapMetrics> = {};
   const totals: Record<string, number> = {};
   const scores: DesignScore[] = [];
@@ -877,7 +879,7 @@ function decide(spec: { id: string; question: string; options: OptionSpec[]; dec
       options: spec.options.map((o) => ({ id: o.id, title: o.title, gate: o.gate })), scores,
       hold: false, secretsLogged: false, mutatesPort8788: false,
     },
-    metrics, totals, computedBest: leaders[0]!, decidedOption: spec.decidedOption, source: "owner 2026-12-18",
+    metrics, totals, computedBest: leaders[0]!, decidedOption: spec.decidedOption, ...(spec.askedTotals ? { askedTotals: spec.askedTotals } : {}), source: "owner 2026-12-18",
     linkedNodes: spec.linkedNodes, effect: spec.effect, policyRef: DESIGN_DECISION_POLICY_REF,
   };
 }
@@ -907,6 +909,14 @@ function withGate(nodes: readonly GapNode[], ids: readonly string[], gate: Owner
     return { ...rest, state: n.state === "blocked" ? "open" : n.state };
   });
 }
+
+const SYSREG_UNDECIDED_GATE: OwnerGate = {
+  gateId: "amu-aarch64-sysreg-allowlist-undecided",
+  features: NO_GATE,
+  route: "fail-closed-unknown-gate",
+  ownerOneStep: "Approve the AArch64 system registers the amu compiler may emit.",
+  ref: "counterfactual: the register list left with the owner (routeGate before west-manifest #405)",
+};
 
 export const AMU_S2_OWNER_PARTS = ["amu-s2-l1-windows-pe32", "amu-s2-l1-ios", "amu-s2-l1-android-physical"] as const;
 const AMU_S2_PARTS = ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix", ...AMU_S2_OWNER_PARTS] as const;
@@ -994,7 +1004,30 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "amu lane B finding 2026-12-18 (handoff msg_51de72afda94); maturity-data amu-s2 verificationGate",
   });
 
-  return [d1, d2, d3, d4];
+  // 5. amu AArch64 sysreg allowlist (owner item 1172). Counterfactual for "no change": the
+  // register list stays with the owner, so routeGate fails closed and amu-s2-aarch64-smp-mmio
+  // (and everything behind it, os-aarch64-smp-kernel included) leaves the agent route.
+  const sysregHeld = computeGapRoute(withGate(nodes, ["amu-s2-aarch64-smp-mmio"], SYSREG_UNDECIDED_GATE));
+  const sysregGain = { engPoints: baseSum.eng - ceilingSum(sysregHeld).eng, fullPoints: baseSum.full - ceilingSum(sysregHeld).full };
+  const d5 = decide({
+    id: "kotoba-1045-amu-aarch64-sysreg-allowlist",
+    question: "Which AArch64 system registers may the amu compiler emit for the AIUEOS kernel (MMU / W^X, exceptions / EL0 SVC, DAIF, timer, GICv3, SMP), and who decides additions?",
+    options: [
+      { id: "closed-list-in-adr", title: "A closed list of 23 registers recorded in an amu ADR (no EL2); additions stay an owner decision", gate: { gateId: "amu-aarch64-sysreg-allowlist" },
+        metrics: { ...sysregGain, uncountedPoints: 0, cost: 1, risk: 0.05, riskRef: "closed list; EL2 excluded; any other register routes to the owner (evaluateAmuAarch64SysregAllowlist)", ownerGateClass: "a" } },
+      { id: "agent-rule", title: "An agent rule decides which system registers the compiler may emit", gate: { features: NO_GATE },
+        metrics: { ...sysregGain, uncountedPoints: 0, cost: 2, risk: 0.2, riskRef: "the emitted privileged-register surface grows without an owner-approved bound", ownerGateClass: "a" } },
+      { id: "no-change", title: "No change: the register list stays with the owner, routeGate fails closed", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change", ownerGateClass: null } },
+    ],
+    decidedOption: "closed-list-in-adr",
+    askedTotals: { "closed-list-in-adr": 100, "agent-rule": 98, "no-change": 78 },
+    linkedNodes: ["amu-s2-aarch64-smp-mmio", "os-aarch64-smp-kernel", "amu-s4-opt-regalloc-release-cli-qual"],
+    effect: "the sysreg owner gate is resolved: amu-s2-aarch64-smp-mmio carries no owner gate, and os-aarch64-smp-kernel reaches the sysreg work only through that amu node",
+    evidence: "owner decision 2026-12-18 (Orca item 1172); west-manifest #405 a0cc5cc GATE_INVENTORY#amu-aarch64-sysreg-allowlist (agent-decides-by-rule); network-awai-apex #499 9e815d1",
+  });
+
+  return [d1, d2, d3, d4, d5];
 }
 
 export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees; decisions: DesignDecision[] } {
