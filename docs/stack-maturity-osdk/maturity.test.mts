@@ -111,22 +111,23 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(langReport.dijkstraFullMaturity.totalEffort, 124);
     assert.equal(langReport.dijkstraFullMaturity.includesOwnerGates, true);
 
-    // Amu: KOTOBA-1045 follow-up Engineering Readiness (94.47 GeoMean / 94.69 Arith, #1/10; 92.66 before amu#1961, 91.31 before amu#1960, 90.53 before amu#1954; Wave 7 was 89.64),
-    // Full Maturity (50.79 GeoMean / 77.55 Arith, #10/10, L3 / TRL 6 (L2 / TRL 5 before amu#1960); 50.01 before amu#1961, 49.42 before amu#1960, 49.09 before amu#1954; Wave 7 was 48.70),
+    // Amu: KOTOBA-1045 follow-up Engineering Readiness (94.96 GeoMean / 95.14 Arith, #1/10; 94.47 before amu#1964, 92.66 before amu#1961, 91.31 before amu#1960, 90.53 before amu#1954; Wave 7 was 89.64),
+    // Full Maturity (51.00 GeoMean / 77.91 Arith, #10/10, L3 / TRL 6 (L2 / TRL 5 before amu#1960); 50.79 before amu#1964, 50.01 before amu#1961, 49.42 before amu#1960, 49.09 before amu#1954; Wave 7 was 48.70),
+    // amu#1964 (amu-s2-wasm32-matrix: 19 Embench kernels on wasm32-wasi equal native, +2.4 isaTargetCoverage = 12 / 5),
     // amu#1961 (amu-s5: live DWARF unwind + cross-runner DefCID cache), amu#1960 (amu-s3: live bionic ET_DYN multi-module + GD TLS) and amu#1954 (amu-s1: signed cross-host F1=F2=F3, Lean 4 package 11) counted once;
     // amu#1945-#1951 counted once each (no 7735HS device pass): #1950 x86_64 19-kernel 1.763980x / 14-kernel 1.642529x, <= 1.20x NOT met;
     // amu#1939 (d6a4c16e: 19-kernel Embench x86_64-linux 1.876686x, <= 1.20x NOT met; F1=F2=F3 b760542b / 457c16ad;
     // Lean 4.21.0 10 pkgs; in-seed PE32+/iOS/ET_DYN/--dwarf/--cache-dir without execution receipts) merged;
     // raw 0 hardwareValidationSignoff preserved in zeroDimensions & releaseEcosystemSlo untouched
     const amuRaw = COMPILER_DOMAIN.subjects[0]!;
-    assert.equal(compReport.targetScore.engineeringReadiness, 94.47);
-    assert.equal(compReport.targetScore.engineeringReadinessArithmetic, 94.69);
+    assert.equal(compReport.targetScore.engineeringReadiness, 94.96);
+    assert.equal(compReport.targetScore.engineeringReadinessArithmetic, 95.14);
     assert.equal(compReport.targetScore.engineeringRank, 1);
-    assert.equal(compReport.targetScore.fullWorldClassMaturity, 50.79);
-    assert.equal(compReport.targetScore.fullWorldClassMaturityArithmetic, 77.55);
+    assert.equal(compReport.targetScore.fullWorldClassMaturity, 51);
+    assert.equal(compReport.targetScore.fullWorldClassMaturityArithmetic, 77.91);
     assert.equal(compReport.targetScore.fullMaturityRank, 10);
     assert.equal(amuRaw.scores["selfhostBootstrapRepro"], 100);
-    assert.equal(amuRaw.scores["isaTargetCoverage"], 86);
+    assert.equal(amuRaw.scores["isaTargetCoverage"], 88.4);
     assert.equal(amuRaw.scores["optimizationCodegenPerf"], 87);
     assert.equal(amuRaw.scores["abiLinkingInterop"], 100);
     assert.equal(amuRaw.scores["verificationSafetySoundness"], 100);
@@ -143,11 +144,11 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(amuRaw.evidenceBasis.includes("14-kernel subset 1.642529x"));
     assert.ok(amuRaw.evidenceBasis.includes("the <= 1.20x target is NOT met"));
     assert.ok(amuRaw.evidenceBasis.includes("devicePassCounted=false"));
-    assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 50.79 >= 50 (50.01 after amu#1960) (classifyMaturityLevel)
+    assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 51.00 >= 50 (50.79 before amu#1964, 50.01 after amu#1960) (classifyMaturityLevel)
     assert.equal(compReport.targetScore.trl, "TRL 6");
     assert.deepEqual(compReport.targetScore.zeroDimensions, ["hardwareValidationSignoff"]);
     assert.equal(compReport.dijkstraEngineering.reachedTarget, true);
-    assert.equal(compReport.dijkstraEngineering.endScore, 94.47);
+    assert.equal(compReport.dijkstraEngineering.endScore, 94.96);
     assert.equal(compReport.dijkstraEngineering.totalEffort, 0);
     assert.equal(compReport.dijkstraEngineering.includesOwnerGates, false);
     assert.equal(compReport.dijkstraEngineering.blockedByKotoba296Cap, false);
@@ -273,7 +274,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "tools/kotoba-d6-slo-kit.mts",
     ]);
     assert.equal(consistency.allToolingScriptsPresent, true);
-    assert.equal(consistency.nativeAmuRevision, "ea6ccf52c6f4484efd57265b4a0b6f86ec47b7f5");
+    assert.equal(consistency.nativeAmuRevision, "6c39b767f6fc878c2320fc8204322bf28974c8dc");
     assert.deepEqual(consistency.frontendHeadsMeasuredOnPinnedAmu, [":declaration-metadata", ":element-type-polymorphism"]);
     assert.equal(consistency.oacLayerWeightSumBp, 1000);
     assert.equal(consistency.oacSurfaceWeightSumBp, 1000);

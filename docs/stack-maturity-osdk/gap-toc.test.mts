@@ -153,7 +153,10 @@ test("TOC trees link only to known GapNodes and the TT follows the route", () =>
 
 test("owner decisions 2026-12-18 are scored objects whose computed best is the decided option", () => {
   const { decisions } = computeGapToc(ROOT);
-  assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split", "kotoba-1045-amu-aarch64-sysreg-allowlist"]);
+  assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split", "kotoba-1045-amu-aarch64-sysreg-allowlist",
+    "kotoba-1045-amu-uncalled-generic-check", "kotoba-1045-amu-element-type-variable", "kotoba-1045-amu-generic-as-value",
+    "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into",
+    "kotoba-1045-amu-x86-pvh-entry-shape"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -165,7 +168,40 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     const tops = Object.values(d.totals).filter((t) => t === Math.max(...Object.values(d.totals)));
     assert.equal(tops.length, 1, `${d.input.decisionId}: unique highest total`);
   }
-  assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr"]);
+  assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr",
+    "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
+    "closed-entry-artifact"]);
+});
+
+test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const items = decisions.slice(5, 11);
+  assert.equal(items.length, 6);
+  for (const d of items) {
+    assert.ok("leave-open" in d.totals, d.input.decisionId);
+    const rank = Object.keys(d.totals).sort((a, b) => d.totals[b]! - d.totals[a]!);
+    assert.equal(rank[rank.length - 1], "leave-open", d.input.decisionId);
+    assert.ok(d.totals[d.decidedOption]! > d.totals["leave-open"]!, d.input.decisionId);
+    assert.ok(d.metrics[d.decidedOption]!.engPoints > 0, d.input.decisionId);
+    assert.equal(d.metrics["leave-open"]!.engPoints, 0);
+    for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-amu-uncalled-generic-check": { "element-type-set": 125, "fixed-i64": 120, "leave-open": 110 },
+    "kotoba-1045-amu-element-type-variable": { "element-settled-any": 125, "type-variables": 115, "leave-open": 110 },
+    "kotoba-1045-amu-generic-as-value": { "eta-expand": 126, "spelling-only": 123, "leave-open": 110 },
+    "kotoba-1045-amu-generic-mutual-recursion": { "cycle-provisional": 126, "require-concrete": 124, "leave-open": 110 },
+    "kotoba-1045-amu-entry-generic-export": { "entry-refusal-intentional": 130, "fixed-specializations": 122, "leave-open": 110 },
+    "kotoba-1045-amu-keyword-set-into": { probe: 130, fix: 126, "leave-open": 110 },
+  });
+});
+
+test("ADR 0415 slice 2 (the 32-bit PVH entry) is decided by score: a closed entry artifact, W^X from the first table load", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-x86-pvh-entry-shape")!;
+  assert.deepEqual(d.totals, { "closed-entry-artifact": 124, "general-code32": 111, "identity-2m-then-remap": 116, "leave-open": 110 });
+  assert.equal(d.computedBest, "closed-entry-artifact");
+  for (const o of d.input.options) assert.ok("features" in o.gate, o.id);
 });
 
 test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both the asked and the recomputed scores; the owner gate is resolved", () => {
@@ -202,7 +238,9 @@ test("the SIR capacity node is unblocked and keeps Embench on the agent route; o
   const sir = nodes.find((n) => n.id === "amu-sir-capacity-655360")!;
   assert.equal(requiresOwner(sir), false);
   const ids = route.route.map((e) => e.nodeId);
-  assert.ok(ids.indexOf("amu-sir-capacity-655360") >= 0 && ids.indexOf("amu-sir-capacity-655360") < ids.indexOf("amu-s4-opt-regalloc-release-cli-qual"));
+  // done since amu#1953 merged 2520130d: off the route, and amu-s4 stays on it
+  assert.equal(sir.state, "done");
+  assert.ok(!ids.includes("amu-sir-capacity-655360") && ids.includes("amu-s4-opt-regalloc-release-cli-qual"));
   assert.ok(!ids.includes("os-asm-free-entry"));
   assert.ok(requiresOwner(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!));
 });
@@ -215,13 +253,14 @@ test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependent
     assert.ok(requiresOwner(by(id)), id);
     assert.ok(!ids.includes(id), id);
   }
-  assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && ids.includes("amu-s2-wasm32-matrix"));
+  assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("amu-s2-wasm32-matrix"));
+  assert.equal(by("amu-s2-wasm32-matrix").state, "done");
   for (const id of ["amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id);
     for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`);
   }
-  // The five targets share the step's isaTargetCoverage delta exactly.
+  // The four open targets share the step's remaining isaTargetCoverage delta exactly (12 less the counted wasm32 part).
   const parts = nodes.filter((n) => n.id.startsWith("amu-s2-"));
   assert.equal(parts.length, 5);
-  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 12) < 1e-9);
+  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 9.6) < 1e-9);
 });
