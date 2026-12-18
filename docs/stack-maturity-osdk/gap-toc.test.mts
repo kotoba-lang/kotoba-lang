@@ -158,6 +158,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-uncalled-generic-check", "kotoba-1045-amu-element-type-variable", "kotoba-1045-amu-generic-as-value",
     "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into",
     "kotoba-1045-amu-x86-pvh-entry-shape", "kotoba-1045-lang-s2-s3-roadmap-dependency", "kotoba-1045-private-metadata-on-records",
+    "kotoba-1045-lsp-type-hover-source", "kotoba-1045-lsp-host-catalog-source",
     "kotoba-1045-amu-nested-vector-spelling", "kotoba-1045-amu-any-fn-param", "kotoba-1045-amu-collection-set-items"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
@@ -173,6 +174,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr",
     "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
     "closed-entry-artifact", "drop-dependency", "module-local-by-construction",
+    "lsp-inference-adr0417", "generated-from-pinned-amu",
     "vector-as-list", "generic-fn-param", "word-compare-one-level"]);
 });
 
@@ -307,4 +309,28 @@ test("lang-s1 waits on amu nested element types; lang-s2 / lang-s3 drop the road
   const rec = decisions.find((d) => d.input.decisionId === "kotoba-1045-private-metadata-on-records")!;
   assert.deepEqual(rec.totals, { "module-local-by-construction": 126, "amu-honours-private-on-records": 125, "leave-open": 110 });
   for (const d of [dep, rec]) for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+});
+
+test("lang-s2 hover and catalog are done (kotoba#1439); the Marketplace third stays owner-gated and off the route", () => {
+  const { nodes, route, decisions } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const s2 = byId.get("lang-s2-kotoba-988-resident-lsp-diag")!;
+  assert.equal(s2.state, "done");
+  assert.deepEqual(s2.deltas, {});
+  assert.equal(s2.repo, "kotoba-lang/kotoba");
+  assert.ok(s2.stateRef.includes("34c9a89c70c2917c0c4edf81741c5fa9dac88498"));
+  const mp = byId.get("lang-s2-marketplace-publish")!;
+  assert.equal(mp.ownerGate?.gateId, "credential-provisioning");
+  assert.ok(Math.abs((mp.deltas["diagnosticsToolingLsp"] ?? 0) - 2.67) < 1e-9);
+  assert.ok(!route.route.some((r) => r.nodeId === s2.id || r.nodeId === mp.id));
+  assert.deepEqual(route.start.kotoba, { eng: 91.24, full: 58.4 });
+  assert.deepEqual(route.ceiling.kotoba, { eng: 97.01, full: 61.33 });
+  const hover = decisions.find((d) => d.input.decisionId === "kotoba-1045-lsp-type-hover-source")!;
+  assert.deepEqual(hover.totals, { "lsp-inference-adr0417": 117, "amu-type-query": 114, "leave-open": 110 });
+  const cat = decisions.find((d) => d.input.decisionId === "kotoba-1045-lsp-host-catalog-source")!;
+  assert.deepEqual(cat.totals, { "generated-from-pinned-amu": 117, "hand-curated": 111, "heads-errors-only": 106 });
+  for (const d of [hover, cat]) {
+    assert.equal(d.decidedOption, d.computedBest);
+    for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+  }
 });
