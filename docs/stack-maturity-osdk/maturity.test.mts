@@ -70,23 +70,25 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       }
     }
 
-    // Kotoba: KOTOBA-1045 follow-up Engineering Readiness (90.42 GeoMean / 90.44 Arith, #2/10; Wave 7 was 89.69),
-    // Full Maturity (57.97 GeoMean / 74.35 Arith, #10/10, L3 / TRL 6; Wave 7 was 57.60),
+    // Kotoba: KOTOBA-1045 follow-up Engineering Readiness (91.24 GeoMean / 91.27 Arith, #2/10; 90.42 before kotoba#1439; Wave 7 was 89.69),
+    // Full Maturity (58.40 GeoMean / 75.02 Arith, #10/10, L3 / TRL 6; 57.97 before kotoba#1439; Wave 7 was 57.60),
+    // kotoba#1439 (34c9a89c: LSP 0.2.3 type hover + host diagnostic catalog, 2/3 of lang-s2 = +5.33 diagnosticsToolingLsp),
     // amu#1951 (ab7bdea5) pinned: kotoba.lang.stdlib-set over one [:set :any] generic core (4,096 pairs, 0 failures) & 6 refusal cases;
     // kotoba-lang#978 (9351c2bd: DNS/TLS capability host 25/25, 26th native suite, k-of-n signed envelopes),
     // kotoba#1430 (1a2a5ee5: LSP 0.2.2 macro expansion hover + local VSIX) &
     // amu#1939 (d6a4c16e: 2 frontend heads in seed/, pinned here in the KOTOBA-1045 follow-up, both :implemented-partial) merged; D6 & external SLO untouched
     const kotobaRaw = LANGUAGE_DOMAIN.subjects[0]!;
-    assert.equal(langReport.targetScore.engineeringReadiness, 90.42);
-    assert.equal(langReport.targetScore.engineeringReadinessArithmetic, 90.44);
+    assert.equal(langReport.targetScore.engineeringReadiness, 91.24);
+    assert.equal(langReport.targetScore.engineeringReadinessArithmetic, 91.27);
     assert.equal(langReport.targetScore.engineeringRank, 2);
-    assert.equal(langReport.targetScore.fullWorldClassMaturity, 57.97);
-    assert.equal(langReport.targetScore.fullWorldClassMaturityArithmetic, 74.35);
+    assert.equal(langReport.targetScore.fullWorldClassMaturity, 58.4);
+    assert.equal(langReport.targetScore.fullWorldClassMaturityArithmetic, 75.02);
     assert.equal(langReport.targetScore.fullMaturityRank, 10);
     assert.equal(kotobaRaw.scores["specFormalSemantics"], 89);
     assert.equal(kotobaRaw.scores["typeEffectCapability"], 93);
     assert.equal(kotobaRaw.scores["stdlibCoreLibraries"], 90);
-    assert.equal(kotobaRaw.scores["diagnosticsToolingLsp"], 89);
+    assert.equal(kotobaRaw.scores["diagnosticsToolingLsp"], 94.33);
+    assert.ok(kotobaRaw.evidenceBasis.includes("kotoba-lang/kotoba#1439 (34c9a89c70c2917c0c4edf81741c5fa9dac88498"));
     assert.equal(kotobaRaw.scores["conformanceTesting"], 93);
     assert.equal(kotobaRaw.scores["packageSecuritySupplyChain"], 88);
     assert.equal(kotobaRaw.scores["externalUserValidation"], 12);
@@ -101,7 +103,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.deepEqual(langReport.targetScore.zeroDimensions, []);
     assert.equal(langReport.targetScore.externalUsersVerified, false);
     assert.equal(langReport.dijkstraEngineering.reachedTarget, true);
-    assert.equal(langReport.dijkstraEngineering.endScore, 90.42);
+    assert.equal(langReport.dijkstraEngineering.endScore, 91.24);
     assert.equal(langReport.dijkstraEngineering.totalEffort, 0);
     assert.equal(langReport.dijkstraEngineering.includesOwnerGates, false);
     assert.equal(langReport.dijkstraEngineering.blockedByKotoba296Cap, false);
