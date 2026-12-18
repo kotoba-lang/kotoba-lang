@@ -332,8 +332,10 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // marketplace distribution, diagnostic catalog); the one that needs a publisher
   // credential carries 1/3 of the step and is owner-gated.
   nodes.push(roadmapNode("kotoba", "lang-s1-kotoba-987-surface-stdlib", { repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], state: "open", stateRef: "kotoba-lang#986 landed kotoba.lang.stdlib-set; it exports its generics (amu#1959, measured at 6c39b767); ^:private on records decided (kotoba-1045-private-metadata-on-records); Q9 kotoba.set relations wait on amu-nested-collection-element-types", covers: ["Q9 kotoba.set relations", "exported generics"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result", "amu-nested-collection-element-types"] }));
-  nodes.push(roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: LANG, lockFiles: ["editors/vscode", "tools/kotoba-lsp"], state: "open", stateRef: "LSP v2.2 VSIX built; hover / catalog open", covers: ["LSP full type hover", "diagnostic catalog"] }, 2 / 3));
-  nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: LANG, lockFiles: ["editors/vscode"], state: "blocked", stateRef: "publisher token not provisioned", covers: ["LSP Marketplace publish"] }, 1 / 3), id: "lang-s2-marketplace-publish", title: "Publish the LSP VSIX to an IDE marketplace", prerequisites: ["lang-s2-kotoba-988-resident-lsp-diag"], ownerGate: GATE.marketplaceCredential });
+  // The hover and catalog parts landed in kotoba#1439 and are counted in maturity-data (+5.33);
+  // the step delta left there (2.67) is the Marketplace third, so that node takes scale 1.
+  nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: KOTOBA, lockFiles: ["tools/kotoba-lsp-server.mts", "tools/kotoba-host-diagnostic-catalog.mts", "tools/kotoba-host-diagnostic-catalog.json"], state: "done", stateRef: "kotoba#1439 merged 34c9a89c70c2917c0c4edf81741c5fa9dac88498: LSP 0.2.3 type hover (ADR 0417) and the host diagnostic catalog generated from amu 6c39b767 (161 codes, 166 heads); counted +5.33 diagnosticsToolingLsp", covers: ["LSP full type hover", "diagnostic catalog"] }), deltas: {} });
+  nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: LANG, lockFiles: ["editors/vscode"], state: "blocked", stateRef: "publisher token not provisioned", covers: ["LSP Marketplace publish"] }), id: "lang-s2-marketplace-publish", title: "Publish the LSP VSIX to an IDE marketplace", prerequisites: ["lang-s2-kotoba-988-resident-lsp-diag"], ownerGate: GATE.marketplaceCredential });
   nodes.push(roadmapNode("kotoba", "lang-s3-kotoba-989-io-registry-envelopes", { repo: LANG, lockFiles: ["registry", "lang/capabilities"], state: "open", stateRef: "kotoba-lang#978 9351c2bd landed the external DNS/TLS host and federated k-of-n envelopes; the public hosted multi-publisher registry is open", covers: ["external DNS/TLS Capability (host landed in #978)", "multi-publisher signed registry"] }));
   nodes.push({ id: "kotoba-d6-slo-kit", stack: "kotoba", title: "D6 study kit and SLO telemetry kit (tools/kotoba-d6-slo-kit.mts; counts nothing until humans run it)", deltas: {}, bp: 0, effort: 4, repo: LANG, lockFiles: ["docs/user-validation.edn"], prerequisites: [], state: "done", stateRef: "kotoba-lang#978 9351c2bd", covers: ["D6/SLO kit"], source: "item 1172 done-means" });
   const d6 = roadmapNode("kotoba", "lang-s4-d6-external-human-study", { repo: LANG, lockFiles: ["docs/user-validation.edn"], state: "blocked", stateRef: "D6 stays uncounted", covers: ["D6 external humans"], ownerGate: GATE.externalHumans });
@@ -1221,7 +1223,46 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "amu 6c39b767 probes (docs/evidence/kotoba-1045-k987-nested-element-types-20261218)",
   });
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8];
+  // 15-16. lang-s2 design choices (KOTOBA-988). Gain = the lang-s2 agent node's points: the
+  // node held open (counterfactual) against the current nodes.
+  const S2N = "lang-s2-kotoba-988-resident-lsp-diag";
+  const s2Open = nodes.map((n) => (n.id === S2N ? { ...n, state: "open" as const } : n));
+  const s2Base = ceilingSum(computeGapRoute(s2Open));
+  const s2Held = ceilingSum(computeGapRoute(withGate(s2Open, [S2N], ITEM_OPEN_GATE)));
+  const s2Gain = { engPoints: s2Base.eng - s2Held.eng, fullPoints: s2Base.full - s2Held.full };
+  const d9 = decide({
+    id: "kotoba-1045-lsp-type-hover-source",
+    question: "Where do the LSP's hover types for let / loop bindings and generic calls come from?",
+    options: [
+      { id: "lsp-inference-adr0417", title: "LSP-side inference: literals, typed calls, typed constructors, core heads and ADR 0417 generic settling; anything else is shown as not inferred", gate: { features: NO_GATE },
+        metrics: agent(s2Gain, 4, 0.1, "the LSP's rules can diverge from the checker's; ADR 0417 settling is mirrored and tested, and an unknown type is said, not guessed") },
+      { id: "amu-type-query", title: "Ask amu for the checked types (a new amu CLI type query)", gate: { features: NO_GATE },
+        metrics: agent(s2Gain, 10, 0.05, "amu lane work (a CLI surface the compiler does not have); exact types once it exists") },
+      open("let-binding and generic-call types (signatures only)"),
+    ],
+    decidedOption: "lsp-inference-adr0417",
+    linkedNodes: [S2N],
+    effect: "kotoba tools/kotoba-lsp-server.mts infers binding and call-site types (KOTOBA-988)",
+    evidence: "kotoba tools/kotoba-lsp-type-hover.test.mts",
+  });
+  const d10 = decide({
+    id: "kotoba-1045-lsp-host-catalog-source",
+    question: "What is the LSP's host diagnostic catalog generated from?",
+    options: [
+      { id: "generated-from-pinned-amu", title: "Generated from the pinned amu sources: seed/HEADS :errors, the 90-drv driver tables, route and CLI literals, each source's sha256 recorded and byte-compared", gate: { features: NO_GATE },
+        metrics: agent(s2Gain, 3, 0.05, "a new amu pin needs a regeneration; drift fails --check") },
+      { id: "hand-curated", title: "A hand-written list of codes and messages", gate: { features: NO_GATE },
+        metrics: agent(s2Gain, 4, 0.3, "drifts from the compiler with no check") },
+      { id: "heads-errors-only", title: "Only seed/HEADS :errors (misses the driver-only codes E2009 / E6027, the route and the CLI codes)", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 2, risk: 0.05, riskRef: "not complete, so the catalog clause does not close", ownerGateClass: null } },
+    ],
+    decidedOption: "generated-from-pinned-amu",
+    linkedNodes: [S2N],
+    effect: "kotoba tools/kotoba-host-diagnostic-catalog.json is generated from amu 6c39b767 and checked against it",
+    evidence: "kotoba tools/kotoba-host-diagnostic-catalog.mts --check",
+  });
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
