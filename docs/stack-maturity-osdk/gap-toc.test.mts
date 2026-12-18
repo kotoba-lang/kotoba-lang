@@ -228,7 +228,9 @@ test("the SIR capacity node is unblocked and keeps Embench on the agent route; o
   const sir = nodes.find((n) => n.id === "amu-sir-capacity-655360")!;
   assert.equal(requiresOwner(sir), false);
   const ids = route.route.map((e) => e.nodeId);
-  assert.ok(ids.indexOf("amu-sir-capacity-655360") >= 0 && ids.indexOf("amu-sir-capacity-655360") < ids.indexOf("amu-s4-opt-regalloc-release-cli-qual"));
+  // done since amu#1953 merged 2520130d: off the route, and amu-s4 stays on it
+  assert.equal(sir.state, "done");
+  assert.ok(!ids.includes("amu-sir-capacity-655360") && ids.includes("amu-s4-opt-regalloc-release-cli-qual"));
   assert.ok(!ids.includes("os-asm-free-entry"));
   assert.ok(requiresOwner(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!));
 });
