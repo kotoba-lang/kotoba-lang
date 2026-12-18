@@ -361,7 +361,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // [:map :keyword :keyword] are E2105, (keys m) E2104), and a map keyed by a map is E2105. Natural join over
   // i64-valued relations, rename, rename-keys, join with a key map and index have no spelling, so Q9
   // kotoba.set stays :blocked behind this node (select and project alone would be a smaller slice).
-  nodes.push({ id: "amu-map-key-enumeration-and-map-keys", stack: "amu", title: "Map key enumeration (typed-map-keys / keys) for every keyable value type, and one-level collection map keys compared word by word ([:map [:map K V] [:set ..]] for clojure.set/index)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/30-lower.kotoba"], prerequisites: [], state: "open", stateRef: "amu 4ebbe9a7: typed-map-keys on [:map :keyword :i64] / [:map :keyword :keyword] E2105, (keys m) E2104, [:map [:map :keyword :string] ..] E2105", covers: ["kotoba.set join / rename / rename-keys / index"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json" });
+  nodes.push({ id: "amu-map-key-enumeration-and-map-keys", stack: "amu", title: "Map key enumeration (typed-map-keys / keys) for every keyable value type, and one-level collection map keys compared word by word ([:map [:map K V] [:set ..]] for clojure.set/index)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/30-lower.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1969 merged 3f4ab7b1 (ADR 0420): typed-map-keys and (keys m) on [:map :keyword V] for V :string :i64 :bool :keyword :symbol, in the reference's printed order; one-level collection map keys compared word by word, so [:map [:map :keyword :string] [:set [:map :keyword :string]]] checks and runs; enumerating collection keys stays E2105 / E2104 (was: 4ebbe9a7 E2105 / E2104)", covers: ["kotoba.set join / rename / rename-keys / index"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json" });
   nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "done", stateRef: "amu#1962 merged 85fce332 (ADR 0415 slice 1: lidt, lgdt, CR3 and CR0 writes in the aiueos kernel object) and amu#1966 merged f948a99e (ADR 0418, slice 2: closed PVH entry artifact, booted on gad QEMU KVM and TCG with W^X 4 KiB tables); the exception stubs and the COM1 / debug-exit ports stay in m3_entry.S (ports wait on ADR 0400)", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   // Measured on amu 4ebbe9a7 (root c53235bd; docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218):
   // the rest of constraint amu-xg-scalar-and-legacy-provenance is amu work, so os-x86-kernel-codegen
@@ -1376,7 +1376,61 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "west-manifest 0394dda owner-gates-policy.mts REGISTERED_RELEASE_KEYS / SIGNING_SCHEMES / evaluateKeystoreSignedRelease; autonomous-org-policy.mts GATE_INVENTORY#credential-provisioning (b, owner-one-step)",
   });
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11];
+  // amu-map-key-enumeration-and-map-keys (kotoba-lang#1003): three open design choices, decided by score.
+  // Costs and risks measured on amu main 4ebbe9a7 with the candidate compiler (amu ADR 0420 probes).
+  const mapKeys = itemGain("amu-map-key-enumeration-and-map-keys");
+  const ADR0420 = "amu ADR 0420 (map key enumeration and collection map keys), probes on amu main 4ebbe9a7";
+  const mapKeyItems = [
+    decide({
+      id: "kotoba-1045-amu-keyword-key-order",
+      question: "In which order do typed-map-keys and (keys m) list the keys of a [:map :keyword V] for V other than :string (today E2105 / E2104)?",
+      options: [
+        { id: "printed-order-library", title: "The reference's printed order (UTF-16), through one library defn per keyable value type, as __r6-kwmkeys already does for :string; (keys m) on a keyword map desugars to the same defn by its checked type", gate: { features: NO_GATE },
+          metrics: agent(mapKeys, 2, 0.05, "the [:map :keyword :string] route generalised; keys of {:zeta :beta :alpha :mid} come out :alpha :beta :mid :zeta (probe m1)") },
+        { id: "seed-hash-order", title: "The seed's own order (FNV-1a of the spelling), with no library", gate: { features: NO_GATE },
+          metrics: agent(mapKeys, 1, 0.5, "keys come out in an order the reference never produces; a program that prints or zips keys diverges") },
+        { id: "generic-any-library", title: "One generic library defn over [:map :keyword :any]", gate: { features: NO_GATE },
+          metrics: agent(mapKeys, 8, 0.15, "[:map :keyword :any] parameters are E2105 on 4ebbe9a7; needs map poly parameters in ADR 0417 first") },
+        open("keyword-map key order"),
+      ],
+      decidedOption: "printed-order-library",
+      linkedNodes: ["amu-map-key-enumeration-and-map-keys", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "typed-map-keys and (keys m) work on [:map :keyword V] for every keyable V, in the reference's order",
+      evidence: ADR0420,
+    }),
+    decide({
+      id: "kotoba-1045-amu-collection-map-keys",
+      question: "How do maps compare keys that are collections ([:map [:map :keyword :string] [:set ..]], clojure.set/index's shape)?",
+      options: [
+        { id: "word-compare-one-level", title: "As ADR 0419 set items: one level, :vector-i64 / [:list K] / [:map K K], count then word by word (strings by bytes), through the same lowering loops", gate: { features: NO_GATE },
+          metrics: agent(mapKeys, 1, 0.05, "reuses the ADR 0419 compare; get / contains? / assoc on equal maps built in another order hit the same key (probe m3)") },
+        { id: "recursive-structural", title: "Arbitrary depth: a recursive structural compare in a new runtime routine", gate: { features: NO_GATE },
+          metrics: agent(mapKeys, 8, 0.2, "a new runtime entry in every backend and its pins") },
+        open("collection map keys"),
+      ],
+      decidedOption: "word-compare-one-level",
+      linkedNodes: ["amu-map-key-enumeration-and-map-keys", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "[:map [:map :keyword :string] [:set [:map :keyword :string]]] checks and runs",
+      evidence: ADR0420,
+    }),
+    decide({
+      id: "kotoba-1045-amu-collection-key-order-reads",
+      question: "May keys / vals / typed-map-keys enumerate a map whose keys are collections?",
+      options: [
+        { id: "refuse-order-reads", title: "No: the reference defines no order for collection keys, so order-observing reads stay E2105 / E2104 (as typed-set-nth on collection items in ADR 0419); get, contains?, assoc, dissoc and count work", gate: { features: NO_GATE },
+          metrics: agent(mapKeys, 0.5, 0.05, "index is consumed by lookups (join, get), not by enumerating its keys") },
+        { id: "seed-order", title: "Yes, in the seed's count-then-word order", gate: { features: NO_GATE },
+          metrics: agent(mapKeys, 0.5, 0.4, "an order the reference does not define becomes observable") },
+        open("enumeration of collection keys"),
+      ],
+      decidedOption: "refuse-order-reads",
+      linkedNodes: ["amu-map-key-enumeration-and-map-keys", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "collection-keyed maps are looked up, not enumerated",
+      evidence: ADR0420,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {

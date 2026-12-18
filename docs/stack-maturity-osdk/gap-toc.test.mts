@@ -160,7 +160,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-x86-pvh-entry-shape", "kotoba-1045-lang-s2-s3-roadmap-dependency", "kotoba-1045-private-metadata-on-records",
     "kotoba-1045-lsp-type-hover-source", "kotoba-1045-lsp-host-catalog-source",
     "kotoba-1045-amu-nested-vector-spelling", "kotoba-1045-amu-any-fn-param", "kotoba-1045-amu-collection-set-items",
-    "kotoba-1045-lang-s3-publisher-keys"]);
+    "kotoba-1045-lang-s3-publisher-keys",
+    "kotoba-1045-amu-keyword-key-order", "kotoba-1045-amu-collection-map-keys", "kotoba-1045-amu-collection-key-order-reads"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -176,7 +177,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
     "closed-entry-artifact", "drop-dependency", "module-local-by-construction",
     "lsp-inference-adr0417", "generated-from-pinned-amu",
-    "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open"]);
+    "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
+    "printed-order-library", "word-compare-one-level", "refuse-order-reads"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -359,7 +361,7 @@ test("lang-s3 has no counted agent path: publisher keys are a credential-provisi
   assert.deepEqual(keys.gate, { gateId: "credential-provisioning" });
 });
 
-test("lang-s1 now waits on amu-map-key-enumeration-and-map-keys: join / rename / rename-keys / index need map key enumeration and map-keyed maps (amu 4ebbe9a7)", () => {
+test("amu-map-key-enumeration-and-map-keys is done (amu#1969 3f4ab7b1, ADR 0420): every amu prerequisite of lang-s1 is done", () => {
   const { nodes, route } = computeGapToc(ROOT);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const s1 = byId.get("lang-s1-kotoba-987-surface-stdlib")!;
@@ -367,11 +369,28 @@ test("lang-s1 now waits on amu-map-key-enumeration-and-map-keys: join / rename /
   assert.ok(s1.prerequisites.includes("amu-map-key-enumeration-and-map-keys"));
   const amu = byId.get("amu-map-key-enumeration-and-map-keys")!;
   assert.equal(amu.stack, "amu");
-  assert.equal(amu.state, "open");
+  assert.equal(amu.state, "done");
+  assert.match(amu.stateRef, /amu#1969 merged 3f4ab7b1/);
   assert.equal(amu.repo, "kotoba-lang/amu");
   assert.equal(amu.ownerGate, undefined);
-  assert.equal(byId.get("amu-nested-collection-element-types")!.state, "done");
-  const rank = (id: string) => route.route.findIndex((r) => r.nodeId === id);
-  assert.ok(rank(amu.id) >= 0 && rank(amu.id) < rank(s1.id));
+  for (const p of s1.prerequisites) assert.equal(byId.get(p)!.state, "done", p);
+  assert.equal(route.route.findIndex((r) => r.nodeId === amu.id), -1);
+  assert.ok(route.route.findIndex((r) => r.nodeId === s1.id) >= 0);
   assert.deepEqual(route.ceiling.kotoba, { eng: 94.78, full: 60.2 });
+});
+
+test("amu-map-key-enumeration-and-map-keys: its three design choices are decided by score (amu ADR 0420)", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const ids = ["kotoba-1045-amu-keyword-key-order", "kotoba-1045-amu-collection-map-keys", "kotoba-1045-amu-collection-key-order-reads"];
+  const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
+  for (const d of items) {
+    assert.ok(d.linkedNodes.includes("amu-map-key-enumeration-and-map-keys"), d.input.decisionId);
+    assert.equal(d.computedBest, d.decidedOption, d.input.decisionId);
+    for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-amu-keyword-key-order": { "printed-order-library": 126, "seed-hash-order": 114, "generic-any-library": 120, "leave-open": 110 },
+    "kotoba-1045-amu-collection-map-keys": { "word-compare-one-level": 126, "recursive-structural": 120, "leave-open": 110 },
+    "kotoba-1045-amu-collection-key-order-reads": { "refuse-order-reads": 127, "seed-order": 118, "leave-open": 110 },
+  });
 });
