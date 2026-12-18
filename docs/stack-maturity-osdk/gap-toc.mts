@@ -1027,8 +1027,125 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "owner decision 2026-12-18 (Orca item 1172); west-manifest #405 a0cc5cc GATE_INVENTORY#amu-aarch64-sysreg-allowlist (agent-decides-by-rule); network-awai-apex #499 9e815d1",
   });
 
-  return [d1, d2, d3, d4, d5];
+  // 6-11. The open items of amu-frontend-heads and amu-generic-any-result (handoff msg_51f005db5051,
+  // owner standing rule: decided by score). Counterfactual for leaving an item open: its node can
+  // never be done, so lang-s1 (and lang-s2 / lang-s3 behind it) leave the agent route. Every other
+  // option resolves the item, so it keeps those points; the options then differ in cost and risk,
+  // each measured on amu main 85fce332 (probes in amu ADR 0417).
+  const itemGain = (node: string) => {
+    const held = computeGapRoute(withGate(nodes, [node], ITEM_OPEN_GATE));
+    return { engPoints: baseSum.eng - ceilingSum(held).eng, fullPoints: baseSum.full - ceilingSum(held).full };
+  };
+  const heads = itemGain("amu-frontend-heads");
+  const anyres = itemGain("amu-generic-any-result");
+  const open = (what: string): OptionSpec => ({ id: "leave-open", title: `Leave ${what} open as a design question`, gate: { features: NO_GATE },
+    metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change; the node is never done", ownerGateClass: null } });
+  const agent = (gain: { engPoints: number; fullPoints: number }, cost: number, risk: number, riskRef: string): GapMetrics =>
+    ({ ...gain, uncountedPoints: 0, cost, risk, riskRef, ownerGateClass: null });
+  const ADR0417 = "amu ADR 0417 (generic completion), probes on amu main 85fce332";
+  const items = [
+    decide({
+      id: "kotoba-1045-amu-uncalled-generic-check",
+      question: "How is a generic that no call specializes checked (today it is never checked)?",
+      options: [
+        { id: "element-type-set", title: "Check it in a scratch state at :i64, :symbol, :string and :keyword for every :any parameter; admitted when one checks, refused otherwise; nothing kept or lowered", gate: { features: NO_GATE },
+          metrics: agent(anyres, 3, 0.05, "refuses only a body no element type admits; the scratch specializations are dropped, so FN / SIR / output are unchanged (measured in ADR 0417)") },
+        { id: "fixed-i64", title: "Check it once at :i64 for every :any parameter", gate: { features: NO_GATE },
+          metrics: agent(anyres, 2, 0.25, "refuses valid generics whose body needs another element type, e.g. (string-length (nth s 0)) over [:set :any] (probe in ADR 0417)") },
+        open("uncalled-generic checking"),
+      ],
+      decidedOption: "element-type-set",
+      linkedNodes: ["amu-generic-any-result", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "an uncalled generic is checked at the element-type set; a body no element type admits is refused",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-element-type-variable",
+      question: "What closes :element-type-variable (one definition, many element types, the result tied to the element type)?",
+      options: [
+        { id: "element-settled-any", title: "A scalar :any result settles to the element type of the first :any collection parameter (pick over [:vector :any]); :any parameters and linker module type parameters (option C) are the element-type polymorphism, and a bare symbol in a type position stays reserved", gate: { features: NO_GATE },
+          metrics: agent(heads, 3, 0.05, "extends amu#1962's provisional settling; no grammar change, so no four-repo grammar wave") },
+        { id: "type-variables", title: "Type variables ([:set T]) with a unifier and per-call monomorphisation in the frontend (root ADR-2609113100 option A)", gate: { features: NO_GATE },
+          metrics: agent(heads, 12, 0.3, "a unifier in an inference engine that derives types from refusals; a sha-pinned grammar wave over four repositories") },
+        open(":element-type-variable"),
+      ],
+      decidedOption: "element-settled-any",
+      linkedNodes: ["amu-frontend-heads", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "a generic's scalar :any result is its collection parameter's element type; :element-type-variable leaves :missing",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-generic-as-value",
+      question: "May a generic (or any named defn) be used as a value (today E2134 / E2102)?",
+      options: [
+        { id: "eta-expand", title: "Where a [:fn [[P ..] R]] type is expected, a named generic or defn becomes (fn [p ..] (g p ..)), specialized at P", gate: { features: NO_GATE },
+          metrics: agent(anyres, 2, 0.05, "the same closure the explicit fn literal already compiles (measured: v6 answers 2); no new runtime form") },
+        { id: "spelling-only", title: "Keep E2134 and name the (fn [p ..] (g p ..)) spelling in its message", gate: { features: NO_GATE },
+          metrics: agent(anyres, 1, 0.15, "datalog.core's (merge-with set/union ..) shape stays refused as written") },
+        open("a generic used as a value"),
+      ],
+      decidedOption: "eta-expand",
+      linkedNodes: ["amu-generic-any-result", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "set/union can be passed as a value where the parameter type is known",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-generic-mutual-recursion",
+      question: "How does a generic :any result settle in mutual recursion (today E2126)?",
+      options: [
+        { id: "cycle-provisional", title: "A call to a specialization still being checked takes the same provisional type as a self call (the callee's parameter with the result's poly code); every call must agree", gate: { features: NO_GATE },
+          metrics: agent(anyres, 2, 0.05, "amu#1962's check-then-require rule unchanged: a wrong provisional type is refused before lowering") },
+        { id: "require-concrete", title: "Keep E2126; mutually recursive generics are written as concrete copies", gate: { features: NO_GATE },
+          metrics: agent(anyres, 0, 0.2, "valid mutually recursive generics stay refused") },
+        open("mutual recursion in generic :any results"),
+      ],
+      decidedOption: "cycle-provisional",
+      linkedNodes: ["amu-generic-any-result", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "mutually recursive generics settle their :any results",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-entry-generic-export",
+      question: "May an entry module export a generic (today E2183)?",
+      options: [
+        { id: "entry-refusal-intentional", title: "No: an entry's caller is outside the program and needs one fixed interface; libraries export generics (amu#1959), and the entry case is recorded as intentional", gate: { features: NO_GATE },
+          metrics: agent(heads, 0.5, 0, "no compiler change; E2183 stays with a reason") },
+        { id: "fixed-specializations", title: "Export one specialization per element type in a fixed list under derived names", gate: { features: NO_GATE },
+          metrics: agent(heads, 4, 0.2, "invents ABI names and exports code no caller asked for") },
+        open("entry-module generic export"),
+      ],
+      decidedOption: "entry-refusal-intentional",
+      linkedNodes: ["amu-frontend-heads", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: ":exported-generic leaves :missing (library export implemented, entry refusal intentional)",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-keyword-set-into",
+      question: "Does (into .. s) on a [:set :keyword] need a fix or a probe?",
+      options: [
+        { id: "probe", title: "Probe it: measured admitted on amu 85fce332 ((into #{:a} #{:b :c}) counts 3); add the probe to the receipt and the suite", gate: { features: NO_GATE },
+          metrics: agent(heads, 0.5, 0, "measurement only") },
+        { id: "fix", title: "Change the into head for [:set :keyword]", gate: { features: NO_GATE },
+          metrics: agent(heads, 2, 0.1, "changes a head that already answers correctly") },
+        open("into on [:set :keyword]"),
+      ],
+      decidedOption: "probe",
+      linkedNodes: ["amu-frontend-heads", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: ":keyword-set-friendly-heads leaves :missing once nth / first / into are probed",
+      evidence: ADR0417,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items];
 }
+
+const ITEM_OPEN_GATE: OwnerGate = {
+  gateId: "amu-generic-item-left-open",
+  features: NO_GATE,
+  route: "fail-closed-unknown-gate",
+  ownerOneStep: "Decide the open frontend / generic item.",
+  ref: "counterfactual: the item left open as a design question",
+};
 
 export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees; decisions: DesignDecision[] } {
   const nodes = deriveGapNodes(repoRoot);
