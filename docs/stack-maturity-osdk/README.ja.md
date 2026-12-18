@@ -39,6 +39,12 @@
 - ADR 0419 で、マップの集合を `nth` で走査でき、`[:fn [[:any] :bool]]` の述語も受け付けられるようになった。これで `select` と `project` は書ける。
 - 一方で `typed-map-keys` が使えるのは `[:map :keyword :string]` と `[:map :i64 V]` だけで、`[:map :keyword :i64]` と `[:map :keyword :keyword]` は E2105、`(keys m)` は E2104 になる。マップをキーにするマップも E2105。このため自然結合（i64 値の関係）、`rename`、`rename-keys`、キーマップ付きの `join`、`index` はまだ書けない（`docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json`）。
 - `select` と `project` だけを書くのは Q9 が禁じる部分移行になるため、Q9 kotoba.set は `:blocked` のまま。新しい amu ノード `amu-map-key-enumeration-and-map-keys` を lang-s1 の前提に加えた。lang-s1 は open のまま。agent 上限（Kotoba Eng 94.78 / Full 60.20）は変わらない。
+### KOTOBA-1045 os-x86-kernel-codegen は amu で止まる（スコアは変わらない）
+
+- カーネルレーンの先頭ノード `os-x86-kernel-codegen` の残り条件は、制約 `amu-xg-scalar-and-legacy-provenance` の 2 点だった。ホスト間の F1=F2=F3 は amu-s1 と amu `490f4e19e` で閉じている。
+- もう 1 点の xg-scalar E7102 を amu `4ebbe9a7`（root `c53235bd`）で測った（`docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218/receipt.json`）。カーネルオブジェクト経路は `:string` の戻り値・引数と `:f64` 型の export を E7102 で拒否する。`:f64` / `:f32` の private ヘルパーは通る。
+- 残りは amu の作業なので、新しい amu ノード `amu-x86-kernel-object-string-f64-export`（オーナーゲートなし）を `os-x86-kernel-codegen` の前提にし、ノードを `blocked` にした。カーネルレーンは直列なので、後続の 17 ノードもこのノードを待つ。
+- agent 上限（AIUEOS Eng 74.06 / Full 38.55）と開始値（63.07 / 33.90）は変わらない。
 
 ### KOTOBA-1045 lang-s3（KOTOBA-989、agent 経路から外れる）
 
