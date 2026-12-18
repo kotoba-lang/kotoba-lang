@@ -338,7 +338,10 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Kotoba (language). lang-s2's verification gate has three clauses (type hover,
   // marketplace distribution, diagnostic catalog); the one that needs a publisher
   // credential carries 1/3 of the step and is owner-gated.
-  nodes.push(roadmapNode("kotoba", "lang-s1-kotoba-987-surface-stdlib", { repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], state: "open", stateRef: "kotoba-lang#986 landed kotoba.lang.stdlib-set; it exports its generics (amu#1959, measured at 6c39b767); ^:private on records decided (kotoba-1045-private-metadata-on-records); the pinned amu 3f4ab7b1 (ADR 0419 + 0420): select, project, rename-keys, rename, index and join written over [:set [:map :keyword V]] for every keyable V, Q9 kotoba.set off :blocked (docs/evidence/kotoba-1045-k987-relations-20261218); done is recorded with the merge commit", covers: ["Q9 kotoba.set relations", "exported generics"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result", "amu-nested-collection-element-types", "amu-map-key-enumeration-and-map-keys"] }));
+  // lang-s1 landed in kotoba-lang#1006 (4e89b65b); its deltas (stdlibCoreLibraries +6, specFormalSemantics +9,
+  // typeEffectCapability +4) are in the Kotoba scores, and the roadmap step is gone. Design decisions about it and
+  // its prerequisites are scored as decided, with lang-s1 open and those deltas (LANG_S1_AS_DECIDED).
+  nodes.push({ id: "lang-s1-kotoba-987-surface-stdlib", stack: "kotoba", title: "KOTOBA-987: Close the remaining frontend gaps after amu#1951 and migrate Q9 kotoba.set relations (post kotoba.lang.stdlib-set)", deltas: {}, bp: 0, effort: 8, repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result", "amu-nested-collection-element-types", "amu-map-key-enumeration-and-map-keys"], state: "done", stateRef: "kotoba-lang#1006 merged 4e89b65b: amu pin 3f4ab7b1 (ADR 0419 + 0420); kotoba.set relational half over [:set [:map :keyword V]] for every keyable V; Q9 kotoba.set off :blocked; surface-status heads :implemented with empty :missing; native-typed SUCCESS", covers: ["Q9 kotoba.set relations", "exported generics"], source: "maturity-data.mts (step landed; its deltas are in the kotoba scores)" });
   // The hover and catalog parts landed in kotoba#1439 and are counted in maturity-data (+5.33);
   // the step delta left there (2.67) is the Marketplace third, so that node takes scale 1.
   nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: KOTOBA, lockFiles: ["tools/kotoba-lsp-server.mts", "tools/kotoba-host-diagnostic-catalog.mts", "tools/kotoba-host-diagnostic-catalog.json"], state: "done", stateRef: "kotoba#1439 merged 34c9a89c70c2917c0c4edf81741c5fa9dac88498: LSP 0.2.3 type hover (ADR 0417) and the host diagnostic catalog generated from amu 6c39b767 (161 codes, 166 heads); counted +5.33 diagnosticsToolingLsp", covers: ["LSP full type hover", "diagnostic catalog"] }), deltas: {} });
@@ -476,8 +479,15 @@ export interface StackScore {
 }
 
 /** Apply deltas (capped at 100). KOTOBA-296 caps hold unless the P5 physical gate is applied. */
+/**
+ * Landed steps whose deltas are already in maturity-data scores, while design decisions are scored as decided:
+ * the step is taken back out of the start scores and the node is open again with those deltas (asDecided).
+ */
+let landedOffsets: readonly { stack: StackId; deltas: Readonly<Record<string, number>> }[] = [];
+
 export function applyNodes(stack: StackId, applied: readonly GapNode[]): Record<string, number> {
   const cur = currentScores(stack);
+  for (const o of landedOffsets) if (o.stack === stack) for (const [k, v] of Object.entries(o.deltas)) cur[k] = (cur[k] ?? 0) - v;
   let hw = false;
   for (const n of applied) {
     if (n.stack !== stack) continue;
@@ -1483,10 +1493,30 @@ const ITEM_OPEN_GATE: OwnerGate = {
   ref: "counterfactual: the item left open as a design question",
 };
 
+/** lang-s1 (kotoba-lang#1006, 4e89b65b) as it stood when its decisions and its prerequisites' were made. */
+const LANG_S1_AS_DECIDED = { id: "lang-s1-kotoba-987-surface-stdlib", stack: "kotoba" as StackId,
+  deltas: { stdlibCoreLibraries: 6, specFormalSemantics: 9, typeEffectCapability: 4 } };
+
+/** Design decisions scored as decided: landed steps are open again and out of the start scores. */
+export function computeDesignDecisionsAsDecided(nodes: readonly GapNode[]): DesignDecision[] {
+  const landed = [LANG_S1_AS_DECIDED];
+  const asDecided = nodes.map((n) => {
+    const l = landed.find((x) => x.id === n.id);
+    return l && n.state === "done" ? { ...n, state: "open" as const, deltas: l.deltas } : n;
+  });
+  const saved = landedOffsets;
+  landedOffsets = landed.filter((l) => nodes.some((n) => n.id === l.id && n.state === "done"));
+  try {
+    return computeDesignDecisions(asDecided);
+  } finally {
+    landedOffsets = saved;
+  }
+}
+
 export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees; decisions: DesignDecision[] } {
   const nodes = deriveGapNodes(repoRoot);
   const route = computeGapRoute(nodes);
-  return { nodes, route, trees: buildTocTrees(nodes, route), decisions: computeDesignDecisions(nodes) };
+  return { nodes, route, trees: buildTocTrees(nodes, route), decisions: computeDesignDecisionsAsDecided(nodes) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
