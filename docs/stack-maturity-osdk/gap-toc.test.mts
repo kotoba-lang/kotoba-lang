@@ -157,7 +157,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-uncalled-generic-check", "kotoba-1045-amu-element-type-variable", "kotoba-1045-amu-generic-as-value",
     "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into",
     "kotoba-1045-amu-x86-pvh-entry-shape", "kotoba-1045-lang-s2-s3-roadmap-dependency", "kotoba-1045-private-metadata-on-records",
-    "kotoba-1045-lsp-type-hover-source", "kotoba-1045-lsp-host-catalog-source"]);
+    "kotoba-1045-lsp-type-hover-source", "kotoba-1045-lsp-host-catalog-source", "kotoba-1045-lang-s3-publisher-keys"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -172,7 +172,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr",
     "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
     "closed-entry-artifact", "drop-dependency", "module-local-by-construction",
-    "lsp-inference-adr0417", "generated-from-pinned-amu"]);
+    "lsp-inference-adr0417", "generated-from-pinned-amu", "leave-open"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -230,7 +230,7 @@ test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both th
 test("the Wave 7 target equals the recomputed agent ceiling and counts no owner-gated points", () => {
   const { route, decisions } = computeGapToc(ROOT);
   assert.deepEqual(wave7Target(route), { kotoba: route.ceiling.kotoba.eng, amu: route.ceiling.amu.eng, aiueos: route.ceiling.aiueos.eng });
-  assert.deepEqual(wave7Target(route), { kotoba: 97.01, amu: 97.96, aiueos: 74.06 });
+  assert.deepEqual(wave7Target(route), { kotoba: 94.78, amu: 97.96, aiueos: 74.06 }); // kotoba 97.01 before lang-s3 left the route (kotoba-1045-lang-s3-publisher-keys)
   assert.equal(decisions[0]!.metrics["agent-ceiling"]!.uncountedPoints, 0);
   assert.ok(decisions[0]!.metrics["flat-98"]!.uncountedPoints > 0);
 });
@@ -279,8 +279,9 @@ test("lang-s1 waits on amu nested element types; lang-s2 / lang-s3 drop the road
   assert.equal(amu.ownerGate, undefined);
   assert.ok(!byId.get("lang-s2-kotoba-988-resident-lsp-diag")!.prerequisites.includes(s1.id));
   assert.deepEqual(byId.get("lang-s3-kotoba-989-io-registry-envelopes")!.prerequisites, ["lang-s2-kotoba-988-resident-lsp-diag"]);
-  // The agent ceiling is unchanged: the amu node is agent work, so lang-s1 stays reachable.
-  assert.equal(route.ceiling.kotoba.eng, 97.01);
+  // The amu node is agent work, so lang-s1 stays on the route (the ceiling, 94.78, no longer has lang-s3).
+  assert.ok(route.route.some((r) => r.nodeId === s1.id));
+  assert.equal(route.ceiling.kotoba.eng, 94.78);
   const dep = decisions.find((d) => d.input.decisionId === "kotoba-1045-lang-s2-s3-roadmap-dependency")!;
   assert.deepEqual(dep.totals, { "drop-dependency": 106, "keep-dependency": 102 });
   assert.equal(dep.metrics["keep-dependency"]!.cost, 16); // lang-s1 (8) + amu-nested-collection-element-types (8)
@@ -302,7 +303,6 @@ test("lang-s2 hover and catalog are done (kotoba#1439); the Marketplace third st
   assert.ok(Math.abs((mp.deltas["diagnosticsToolingLsp"] ?? 0) - 2.67) < 1e-9);
   assert.ok(!route.route.some((r) => r.nodeId === s2.id || r.nodeId === mp.id));
   assert.deepEqual(route.start.kotoba, { eng: 91.24, full: 58.4 });
-  assert.deepEqual(route.ceiling.kotoba, { eng: 97.01, full: 61.33 });
   const hover = decisions.find((d) => d.input.decisionId === "kotoba-1045-lsp-type-hover-source")!;
   assert.deepEqual(hover.totals, { "lsp-inference-adr0417": 117, "amu-type-query": 114, "leave-open": 110 });
   const cat = decisions.find((d) => d.input.decisionId === "kotoba-1045-lsp-host-catalog-source")!;
@@ -311,4 +311,24 @@ test("lang-s2 hover and catalog are done (kotoba#1439); the Marketplace third st
     assert.equal(d.decidedOption, d.computedBest);
     for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
   }
+});
+
+test("lang-s3 has no counted agent path: publisher keys are a credential-provisioning owner gate (KOTOBA-989)", () => {
+  const { nodes, route, decisions } = computeGapToc(ROOT);
+  const s3 = nodes.find((n) => n.id === "lang-s3-kotoba-989-io-registry-envelopes")!;
+  assert.equal(s3.state, "blocked");
+  assert.equal(s3.ownerGate?.gateId, "credential-provisioning");
+  assert.equal(classifyGate(s3.ownerGate!.features), "b");
+  assert.equal(s3.ownerGate?.route, "owner-one-step");
+  assert.ok(!route.route.some((r) => r.nodeId === s3.id));
+  assert.ok(route.ownerGated.some((g) => g.nodeId === s3.id && g.engDelta === 2.23 && g.fullDelta === 1.13));
+  assert.deepEqual(route.ceiling.kotoba, { eng: 94.78, full: 60.2 });
+  assert.equal(route.isolationVerified, true);
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-lang-s3-publisher-keys")!;
+  assert.deepEqual(d.totals, { "owner-registered-publisher-keys": 102, "single-registered-key": 52, "agent-file-keys": 47, "leave-open": 110 });
+  assert.equal(d.computedBest, "leave-open");
+  assert.equal(d.decidedOption, d.computedBest);
+  // The score does not set requiresOwner: the keys option carries the inventory gate.
+  const keys = d.input.options.find((o) => o.id === "owner-registered-publisher-keys")!;
+  assert.deepEqual(keys.gate, { gateId: "credential-provisioning" });
 });

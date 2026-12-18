@@ -108,6 +108,13 @@ const GATE = {
     ownerOneStep: "Sign the prepared Windows evaluation licence.",
     ref: "amu-s2 matrix: Windows PE32+ native run needs an evaluation licence (contract)",
   },
+  publisherKeys: {
+    gateId: "credential-provisioning",
+    features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-one-step",
+    ownerOneStep: "Approve creating the prepared non-exportable registry publisher keys on 21mbp and registering their public fingerprints in KeyCustody (owner-gates-policy.mts REGISTERED_RELEASE_KEYS).",
+    ref: "KOTOBA-989; GATE_INVENTORY#credential-provisioning; gap-toc decision kotoba-1045-lang-s3-publisher-keys",
+  },
   iosSigning: {
     gateId: "credential-provisioning",
     features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
@@ -336,7 +343,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // the step delta left there (2.67) is the Marketplace third, so that node takes scale 1.
   nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: KOTOBA, lockFiles: ["tools/kotoba-lsp-server.mts", "tools/kotoba-host-diagnostic-catalog.mts", "tools/kotoba-host-diagnostic-catalog.json"], state: "done", stateRef: "kotoba#1439 merged 34c9a89c70c2917c0c4edf81741c5fa9dac88498: LSP 0.2.3 type hover (ADR 0417) and the host diagnostic catalog generated from amu 6c39b767 (161 codes, 166 heads); counted +5.33 diagnosticsToolingLsp", covers: ["LSP full type hover", "diagnostic catalog"] }), deltas: {} });
   nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: LANG, lockFiles: ["editors/vscode"], state: "blocked", stateRef: "publisher token not provisioned", covers: ["LSP Marketplace publish"] }), id: "lang-s2-marketplace-publish", title: "Publish the LSP VSIX to an IDE marketplace", prerequisites: ["lang-s2-kotoba-988-resident-lsp-diag"], ownerGate: GATE.marketplaceCredential });
-  nodes.push(roadmapNode("kotoba", "lang-s3-kotoba-989-io-registry-envelopes", { repo: LANG, lockFiles: ["registry", "lang/capabilities"], state: "open", stateRef: "kotoba-lang#978 9351c2bd landed the external DNS/TLS host and federated k-of-n envelopes; the public hosted multi-publisher registry is open", covers: ["external DNS/TLS Capability (host landed in #978)", "multi-publisher signed registry"] }));
+  nodes.push(roadmapNode("kotoba", "lang-s3-kotoba-989-io-registry-envelopes", { repo: LANG, lockFiles: ["registry", "lang/capabilities"], state: "blocked", stateRef: "kotoba-lang#978 9351c2bd landed the external DNS/TLS host and federated k-of-n envelopes (ephemeral test keys); the public registry needs registered publisher keys, which KeyCustody does not hold (kotoba-1045-lang-s3-publisher-keys)", covers: ["external DNS/TLS Capability (host landed in #978)", "multi-publisher signed registry"], ownerGate: GATE.publisherKeys }));
   nodes.push({ id: "kotoba-d6-slo-kit", stack: "kotoba", title: "D6 study kit and SLO telemetry kit (tools/kotoba-d6-slo-kit.mts; counts nothing until humans run it)", deltas: {}, bp: 0, effort: 4, repo: LANG, lockFiles: ["docs/user-validation.edn"], prerequisites: [], state: "done", stateRef: "kotoba-lang#978 9351c2bd", covers: ["D6/SLO kit"], source: "item 1172 done-means" });
   const d6 = roadmapNode("kotoba", "lang-s4-d6-external-human-study", { repo: LANG, lockFiles: ["docs/user-validation.edn"], state: "blocked", stateRef: "D6 stays uncounted", covers: ["D6 external humans"], ownerGate: GATE.externalHumans });
   nodes.push({ ...d6, prerequisites: [...d6.prerequisites, "kotoba-d6-slo-kit"] });
@@ -1226,7 +1233,8 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
   // 15-16. lang-s2 design choices (KOTOBA-988). Gain = the lang-s2 agent node's points: the
   // node held open (counterfactual) against the current nodes.
   const S2N = "lang-s2-kotoba-988-resident-lsp-diag";
-  const s2Open = nodes.map((n) => (n.id === S2N ? { ...n, state: "open" as const } : n));
+  // Scored as decided: before kotoba#1439 closed lang-s2 and before lang-s3's publisher-key gate.
+  const s2Open = withGate(nodes, ["lang-s3-kotoba-989-io-registry-envelopes"], undefined).map((n) => (n.id === S2N ? { ...n, state: "open" as const } : n));
   const s2Base = ceilingSum(computeGapRoute(s2Open));
   const s2Held = ceilingSum(computeGapRoute(withGate(s2Open, [S2N], ITEM_OPEN_GATE)));
   const s2Gain = { engPoints: s2Base.eng - s2Held.eng, fullPoints: s2Base.full - s2Held.full };
@@ -1262,7 +1270,38 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "kotoba tools/kotoba-host-diagnostic-catalog.mts --check",
   });
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10];
+  // 17. lang-s3 (KOTOBA-989): whose keys sign the public multi-publisher registry? Gain = the
+  // lang-s3 node's points (the node held open against it as open agent work). KeyCustody
+  // (owner-gates-policy.mts REGISTERED_RELEASE_KEYS, west-manifest 0394dda) holds one release key
+  // (awai-release-21mbp, Secure Enclave P-256, ssh-sig) and three Awai Store RSA keys; both were
+  // registered on owner approval, no GATE_INVENTORY rule registers a new key, SIGNING_SCHEMES has no
+  // Ed25519, and evaluateKeystoreSignedRelease refuses an unregistered key.
+  const S3 = "lang-s3-kotoba-989-io-registry-envelopes";
+  // Scored as decided, with the node as open agent work (before its gate was recorded).
+  const s3Open = withGate(nodes, [S3], undefined);
+  const s3Base = ceilingSum(computeGapRoute(s3Open));
+  const s3Held = ceilingSum(computeGapRoute(withGate(s3Open, [S3], ITEM_OPEN_GATE)));
+  const s3Gain = { engPoints: s3Base.eng - s3Held.eng, fullPoints: s3Base.full - s3Held.full };
+  const s3Points = s3Gain.engPoints + s3Gain.fullPoints;
+  const d11 = decide({
+    id: "kotoba-1045-lang-s3-publisher-keys",
+    question: "Which keys sign the public multi-publisher registry's release envelopes (lang-s3)?",
+    options: [
+      { id: "owner-registered-publisher-keys", title: "Two or more non-exportable publisher keys created on 21mbp and registered in KeyCustody (owner approves), envelopes published as signed Release assets of an owned repo under evaluateKeystoreSignedRelease", gate: { gateId: "credential-provisioning" },
+        metrics: { ...s3Gain, uncountedPoints: 0, cost: 10, risk: 0.1, riskRef: "keys never leave the keystore; a release is yanked and restored (prod-signed-release rollback)", ownerGateClass: "b" } },
+      { id: "single-registered-key", title: "Sign with the one registered release key (awai-release-21mbp, P-256 ssh-sig) only", gate: { gateId: "prod-signed-release" },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: s3Points, cost: 8, risk: 0.2, riskRef: "one publisher and no Ed25519: the multi-publisher clause does not close, and the Awai release key would sign another org's packages", ownerGateClass: "a" } },
+      { id: "agent-file-keys", title: "Agent-generated Ed25519 keys kept outside the keystore", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: s3Points, cost: 6, risk: 0.6, riskRef: "exportable private keys outside KeyCustody (ADR-0093); evaluateKeystoreSignedRelease refuses them", ownerGateClass: null } },
+      open("the publisher keys (lang-s3 stays without a counted agent path)"),
+    ],
+    decidedOption: "leave-open",
+    linkedNodes: [S3, "lang-s5-external-ecosystem-slo"],
+    effect: "lang-s3 has no counted agent path: it leaves the agent route with the credential-provisioning gate recorded; the owner is not asked now",
+    evidence: "west-manifest 0394dda owner-gates-policy.mts REGISTERED_RELEASE_KEYS / SIGNING_SCHEMES / evaluateKeystoreSignedRelease; autonomous-org-policy.mts GATE_INVENTORY#credential-provisioning (b, owner-one-step)",
+  });
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, d11];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
