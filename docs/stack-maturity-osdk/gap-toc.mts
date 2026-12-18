@@ -362,7 +362,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   nodes.push(s2part("amu-s2-l1-android-physical", "Run seed-emitted Android output on an inventoried physical device (ADR-0410 L1)", { effort: 2, state: "blocked", stateRef: "no Comet Q / Lab LAN Android device in inventory", ownerGate: GATE.androidPhysical, lockFiles: [] }));
   // s3 runs on Cuttlefish linker64 (a VM) and s4 measures x86_64 / aarch64: both need only
   // the agent part of amu-s2, never the Windows / iOS / Android-physical targets.
-  nodes.push({ ...roadmapNode("amu", "amu-s3-dynamic-elf64-pic-plt-got", { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed ET_DYN at amu#1939", covers: ["seed ET_DYN"] }), prerequisites: ["amu-s2-aarch64-smp-mmio"] });
+  nodes.push({ id: "amu-s3-dynamic-elf64-pic-plt-got", stack: "amu", title: "Live-execute seed-built multi-module ELF64 ET_DYN with DT_VERNEED and General-Dynamic PT_TLS on Cuttlefish linker64", deltas: {}, bp: 0, effort: 10, repo: AMU, lockFiles: ["seed/emit"], prerequisites: [], state: "done", stateRef: "amu#1960 merged 825aca45: live bionic linker64 run of seed-built ET_DYN + GD TLS", covers: ["seed ET_DYN"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   // Owner decision 2026-12-18 (DECISIONS[1]): the static SIR capacity raise is approved
   // and same-kind raises are agent-decided under the safety bar, so this node has no gate.
   nodes.push({ id: "amu-sir-capacity-655360", stack: "amu", title: "Raise the amu static SIR capacity 589824 -> 655360 (seed/MEMORY-MAP override; MM-WORDS 32768000 < 2^25)", deltas: {}, bp: 0, effort: 1, repo: AMU, lockFiles: ["seed/MEMORY-MAP", "seed/00-ns-static.kotoba"], prerequisites: [], state: "in-progress", stateRef: "amu#1953 (open); E3001 SIR table full without it", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["static SIR capacity"], source: "amu#1953; owner decision 2026-12-18" });
@@ -989,7 +989,7 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
         metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: ceilingSum(allAgent).eng + ceilingSum(allAgent).full - baseSum.eng - baseSum.full, cost: 0, risk: 0.2, riskRef: "counts contract / credential / physical-device targets the agent cannot verify", ownerGateClass: null } },
     ],
     decidedOption: "split-agent-and-owner-l1",
-    linkedNodes: [...AMU_S2_PARTS, "os-aarch64-smp-kernel", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual"],
+    linkedNodes: [...AMU_S2_PARTS, "os-aarch64-smp-kernel", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual"], // amu-s3 landed later without amu-s2 (amu#1960)
     effect: "os-aarch64-smp-kernel, amu-s3 and amu-s4 depend on amu-s2-aarch64-smp-mmio only; the three L1 owner nodes stay off the route and uncounted",
     evidence: "amu lane B finding 2026-12-18 (handoff msg_51de72afda94); maturity-data amu-s2 verificationGate",
   });

@@ -137,7 +137,7 @@ test("node set: #1437 C part done, the handed-off levers in progress, cycles ref
     assert.equal(by(id).state, "in-progress", id);
     assert.equal(by(id).heldBy, "dispatch:ctx_e91a5597ff43");
   }
-  const cyc = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, prerequisites: ["amu-s3-dynamic-elf64-pic-plt-got"] } : n));
+  const cyc = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, prerequisites: ["amu-s4-opt-regalloc-release-cli-qual"] } : n));
   assert.throws(() => validateGapNodes(cyc), /prerequisite cycle/);
 });
 
@@ -195,7 +195,7 @@ test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependent
     assert.ok(!ids.includes(id), id);
   }
   assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && ids.includes("amu-s2-wasm32-matrix"));
-  for (const id of ["amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
+  for (const id of ["amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id);
     for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`);
   }
