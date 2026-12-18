@@ -1,4 +1,4 @@
-// Primary-Source Research Portfolio Baseline (Measured 2026-12-15)
+// Primary-Source Research Portfolio Baseline (Wave 1 Synced 2026-12-16)
 // 1:1 isomorphic to lang/research-portfolio-ontology.kotoba.
 //
 // Scope: owned GitHub orgs only (kotoba-lang, network-awai, cloud-itonami,
@@ -22,9 +22,9 @@ export const RESEARCH_SITES: readonly ResearchSite[] = [
     owningOrg: "network-awai",
     researchIndexUrl: "https://awai.network/research/",
     hasResearchIndex: true,
-    asOfDate: "2026-12-15",
+    asOfDate: "2026-12-16",
     siteSummary:
-      "Has live /research/ hub with strong storage/methodology/MCP dApps entries (4 sufficient), 9 plan-only/isolated/drifted themes, and 9 missing core mission tracks.",
+      "Has live /research/ hub with 4 sufficient storage/methodology/MCP dApps entries, 11 insufficient themes (including newly landed /research/network-protocol/ #421/#450, /research/identity-auth-web3/ #428, ADR-0011 Android 17 synced /network/{readiness,anatomy,os}/ with 0 retired-premise drift, and cross-linked /research/{runtime,languages,security}/ #450), and 7 missing core mission tracks.",
   },
   {
     siteId: "site/kotoba-lang-org",
@@ -32,10 +32,10 @@ export const RESEARCH_SITES: readonly ResearchSite[] = [
     siteDomain: "kotoba-lang.org",
     owningOrg: "kotoba-lang",
     researchIndexUrl: "https://kotoba-lang.org/research/",
-    hasResearchIndex: false,
-    asOfDate: "2026-12-15",
+    hasResearchIndex: true,
+    asOfDate: "2026-12-16",
     siteSummary:
-      "Lacks a live /research/ index page (404) despite 5 strong OaC/sandbox/disk/security/OSDK artifacts; 9 themes are insufficient or disqualified and 8 foundational tracks are missing.",
+      "Publishes bilingual /research/ portfolio index (KOTOBA-1054 Wave 1) alongside /research/disk-format-filesystem-20261201/ and /ns/kotoba/ (Phase 3 lang/claims.kotoba cutover #961); 5 sufficient themes, 9 insufficient themes (Wave 6 maturity #973 & Amu SIMD #979 landed), and 8 missing foundational tracks.",
   },
 ];
 
@@ -155,17 +155,17 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     retiredPremiseDrift: false,
     vmPremise: "not-applicable",
     owningRepos: ["network-awai/network-awai-apex"],
-    linearRefs: ["AWAI-4435", "AWAI-4438"],
-    observedDate: "2026-12-14",
+    linearRefs: ["AWAI-4435", "AWAI-4438", "AWAI-4475"],
+    observedDate: "2026-12-16",
     knownDefeats: [
       "100k cold unfiltered rangeScan returns HTTP 422 under memory guard",
       "Pure-TS Zstd adds +0.73..+4.05 ms CPU overhead",
-      "Prod Worker deploy pending owner approval (AWAI-4438)",
+      "Live CF Worker rollout (version 0d591816, network-awai-apex#446) verified on existing routes under handan-deploy-policy.mts; DNS/custom-domain cutovers remain owner-gated",
       "3rd-party security audit unperformed and write durability/crash matrix in progress",
     ],
     dependsOnTheme: ["theme/awai-benchmark-methodology"],
     themeSummary:
-      "6-Arm local + live Backblaze B2 WAN up to 100k entities / 1.412M datoms / 126.78 MiB, CARv2 0x0401 BLAKE3+SHA-256 870 B parity, Per-Page Zstd (-79.66%), Per-Page AEAD (0.14% decrypted, fail-closed HTTP 400 on opaque rangeScan), 2026 cost model ($1.42/mo vs R2 $36.60).",
+      "6-Arm local + live Backblaze B2 WAN up to 100k entities / 1.412M datoms / 126.78 MiB, CARv2 0x0401 BLAKE3+SHA-256 870 B parity, Per-Page Zstd (-79.66%), Per-Page AEAD (0.14% decrypted, fail-closed HTTP 400 on opaque rangeScan), 2026 cost model ($1.42/mo vs R2 $36.60); registered in ontology/*.kotoba with live 0d591816 B2 status (network-awai-apex#420/#446).",
   },
   {
     themeId: "theme/awai-encrypted-storage-awaifs",
@@ -241,7 +241,7 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
   },
 
   // ==========================================================================
-  // awai.network — Insufficient (9)
+  // awai.network — Insufficient (11)
   // ==========================================================================
   {
     themeId: "theme/awai-distributed-runtime",
@@ -250,21 +250,21 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     siteId: "site/awai-network",
     pillarId: "pillar/runtime-and-sandboxes",
     sufficiencyStatus: "insufficient",
-    evidenceTier: "e1",
+    evidenceTier: "e2",
     hasPublicPage: true,
     publicUrl: "https://awai.network/research/runtime/",
     retiredPremiseDrift: false,
     vmPremise: "awai-vm-android",
     owningRepos: ["network-awai/network-awai-apex"],
-    linearRefs: ["AWAI-4199", "KOTOBA-1041"],
-    observedDate: "2026-11-28",
+    linearRefs: ["AWAI-4199", "KOTOBA-1041", "KOTOBA-1054"],
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "Zero empirical runtime measurements; literature survey and theoretical 10k-agent memory calc only",
-      "Completely disconnected from kotoba-lang Fast Sandbox live Wave 1-2 measurements (KOTOBA-1041)",
+      "Wave 1 bridge hydrated /research/runtime/ with canonical metadata fix and cross-links to KOTOBA-1041 Fast Sandbox and Awai OS Android 17 Cuttlefish (network-awai-apex#450), but empirical multi-agent runtime measurements remain open",
+      "Head-to-head same-hardware p95 comparison vs OpenSandbox and Cloudflare Sandbox remains unknown",
     ],
     dependsOnTheme: ["theme/kotoba-fast-sandbox-dual-plane", "theme/awai-benchmark-methodology"],
     themeSummary:
-      "15-project Wasm literature comparison plus theoretical 10k-agent memory calc (network-awai-apex#397); lacks live measurements and Fast Sandbox cross-link.",
+      "15-project Wasm literature comparison (#397) hydrated with KOTOBA-1041 Fast Sandbox and Awai OS Cuttlefish cross-links (#450); empirical multi-agent runtime benchmarks remain open.",
   },
   {
     themeId: "theme/awai-consensus",
@@ -299,22 +299,23 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     siteId: "site/awai-network",
     pillarId: "pillar/languages-compilers-and-safety",
     sufficiencyStatus: "insufficient",
-    evidenceTier: "e0",
+    evidenceTier: "e1",
     hasPublicPage: true,
     publicUrl: "https://awai.network/research/languages/",
     retiredPremiseDrift: false,
     vmPremise: "not-applicable",
     owningRepos: ["network-awai/network-awai-apex", "kotoba-lang/kotoba-lang"],
-    linearRefs: ["KOTOBA-985"],
-    observedDate: "2026-12-15",
+    linearRefs: ["KOTOBA-985", "KOTOBA-1054"],
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "Plan-only stub (~364 chars) with zero cross-links to kotoba-lang.org Embench, Amu selfhost, or OaC evidence",
+      "Wave 1 bridge hydrated /research/languages/ with canonical metadata fix and cross-links to kotoba/oac/v1 (#960/#964), Amu SIMD SHA-256/BLAKE3 (amu#1932, kotoba-lang#979), and Wave 6 maturity (#973: 86.54/86.27/59.94) in network-awai-apex#450, but full empirical language/compiler comparative suite on awai.network remains open",
     ],
     dependsOnTheme: [
       "theme/kotoba-ontology-as-code-v1",
       "theme/kotoba-compiler-and-runtime-benchmarks",
     ],
-    themeSummary: "364-char stub lacking synthesis or cross-links to kotoba-lang.org primary evidence.",
+    themeSummary:
+      "Hydrated in network-awai-apex#450 with verified links to kotoba/oac/v1, Amu SIMD, and Wave 6 maturity; full cross-language comparative benchmarks remain open.",
   },
   {
     themeId: "theme/awai-security",
@@ -323,21 +324,21 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     siteId: "site/awai-network",
     pillarId: "pillar/security-capabilities-and-pqc",
     sufficiencyStatus: "insufficient",
-    evidenceTier: "e0",
+    evidenceTier: "e1",
     hasPublicPage: true,
     publicUrl: "https://awai.network/research/security/",
     retiredPremiseDrift: false,
     vmPremise: "not-applicable",
     owningRepos: ["network-awai/network-awai-apex", "network-awai/awai-os", "cloud-itonami/itonami"],
-    linearRefs: ["JUN-1826"],
-    observedDate: "2026-12-15",
+    linearRefs: ["JUN-1826", "KOTOBA-1054"],
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "Plan-only stub (~356 chars) failing to surface Green-Cross (ADR-2608130100), Credential Cards (ADR-0093), hybrid PQC vaults, cyber-policy.mts (JUN-1826), or awai-os quantum crypto research (#405)",
-      "Zero 3rd-party security audits performed",
+      "Wave 1 bridge hydrated /research/security/ with Green-Cross (ADR-2608130100), Credential Cards (ADR-0093), cyber-policy.mts (JUN-1826), and Kotoba T1-T8/CSF 2.0 cross-links (network-awai-apex#450), but empirical PQC overhead benchmarks remain open",
+      "Zero 3rd-party cryptographic or penetration audits performed",
     ],
     dependsOnTheme: ["theme/kotoba-capability-security-and-csf2"],
     themeSummary:
-      "356-char stub disconnected from substantial internal security specifications and CSF 2.0 threat models.",
+      "Hydrated in network-awai-apex#450 with Green-Cross, Credential Cards, cyber-policy.mts, and Kotoba CSF 2.0/T1-T8 links; empirical PQC benchmarks and 3rd-party audits remain open.",
   },
   {
     themeId: "theme/awai-agents",
@@ -437,29 +438,74 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
   {
     themeId: "theme/awai-node-readiness-and-anatomy",
     themeKey: "awai:node-readiness-and-anatomy",
-    displayName: "Node Readiness, Cell Anatomy & OS Surface (Retired-Premise Drift)",
+    displayName: "Node Readiness, Cell Anatomy & OS Surface (ADR-0011 Synced)",
     siteId: "site/awai-network",
     pillarId: "pillar/os-and-virtualization",
     sufficiencyStatus: "insufficient",
     evidenceTier: "e2",
     hasPublicPage: true,
     publicUrl: "https://awai.network/network/readiness/",
-    retiredPremiseDrift: true,
-    vmPremise: "retired-premise-drift",
+    retiredPremiseDrift: false,
+    vmPremise: "awai-vm-android",
     owningRepos: ["network-awai/network-awai-apex", "network-awai/awai-os"],
-    linearRefs: [],
-    observedDate: "2026-10-24",
+    linearRefs: ["KOTOBA-1054"],
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "Retired-premise drift (ADR-0011): live pages (/network/anatomy/, /network/readiness/, /network/os/) still describe NixOS / arm64 Linux VM (2026-10-24 review) instead of Awai OS Meiji Android/LineageOS 24 + awai-vm-android Cuttlefish on bare-metal KVM gad",
-      "Full Cell recovery and Web Bridge integration remain unaccepted",
+      "Retired Linux/NixOS VM drift eliminated across /network/{readiness,anatomy,os}/ and all 9 i18n catalogs in network-awai-apex#450, synced to Awai OS Android 17 Cuttlefish (awai-vm-android on gad, AWAI-4358 89/89 PASS) + 7735HS RC 132 RADV Vulkan",
+      "Full Cell recovery, Web Bridge integration, and physical 7735HS P5 hardware boot remain unaccepted",
     ],
     dependsOnTheme: [],
     themeSummary:
-      "Flagged for :retired-premise-drift against ADR-0011 Android OS VM architecture; requires premise sync and Cell recovery validation.",
+      "Synced to ADR-0011 Awai OS Android 17 Cuttlefish + 7735HS RC 132 in network-awai-apex#450 (0 retired-premise drift); Cell recovery and Web Bridge validation remain open.",
+  },
+  {
+    themeId: "theme/awai-overlay-networking-and-privacy-transport",
+    themeKey: "awai:overlay-networking-and-privacy-transport",
+    displayName: "Overlay Networking & Quiet-by-Design Privacy Transport",
+    siteId: "site/awai-network",
+    pillarId: "pillar/consensus-network-and-transport",
+    sufficiencyStatus: "insufficient",
+    evidenceTier: "e2",
+    hasPublicPage: true,
+    publicUrl: "https://awai.network/research/network-protocol/",
+    retiredPremiseDrift: false,
+    vmPremise: "not-applicable",
+    owningRepos: ["cloud-itonami/itonami", "network-awai/network-awai-apex", "kotoba-lang/kotoba-lang"],
+    linearRefs: ["AWAI-4479", "KOTOBA-1054"],
+    observedDate: "2026-12-16",
+    knownDefeats: [
+      "Live /research/network-protocol/ page (network-awai-apex#421, #450; CF versions 0b43f2da / 9231b4fa) and canonical pure S-form OaC model (kotoba-lang#964) landed, but Murakumo QUIC adapter, IPNI/Bitswap/Trustless HTTP metadata-leakage resistance benchmarks, and Web Bridge security evaluations remain unmeasured",
+      "3rd-party protocol and cryptographic audit unperformed",
+    ],
+    dependsOnTheme: ["theme/awai-security", "theme/awai-benchmark-methodology"],
+    themeSummary:
+      "Published /research/network-protocol/ comparison & OSDK scoring (network-awai-apex#421/#450; CF versions 0b43f2da / 9231b4fa) synced with canonical pure S-form OaC model (kotoba-lang#964); empirical metadata-leakage and Murakumo QUIC transport measurements remain open.",
+  },
+  {
+    themeId: "theme/awai-decentralized-identity-and-epistemic-integrity",
+    themeKey: "awai:decentralized-identity-and-epistemic-integrity",
+    displayName: "Decentralized Identity, Auth/Web3 & Epistemic Integrity (Aozora / Mikurabe / Hyakka)",
+    siteId: "site/awai-network",
+    pillarId: "pillar/economy-society-and-epistemics",
+    sufficiencyStatus: "insufficient",
+    evidenceTier: "e2",
+    hasPublicPage: true,
+    publicUrl: "https://awai.network/research/identity-auth-web3/",
+    retiredPremiseDrift: false,
+    vmPremise: "not-applicable",
+    owningRepos: ["network-awai/network-awai-apex", "cloud-itonami/itonami"],
+    linearRefs: ["KOTOBA-1054"],
+    observedDate: "2026-12-16",
+    knownDefeats: [
+      "Live /research/identity-auth-web3/ page (network-awai-apex#428) covers Identity/Auth/Keys/Web3 computable OSDK scoring (Passkey/WebAuthn/DID/EIP-6963/ERC-1271/ERC-6492, ADR-0028 #429-#431), but aozora.app (AT Protocol PDS/AppView/XRPC), app-mikurabe comparative narrative framing, app-hyakka sourced claim graph, and disinformation/sybil provenance verification remain unmeasured",
+    ],
+    dependsOnTheme: ["theme/awai-security", "theme/kotoba-ontology-as-code-v1"],
+    themeSummary:
+      "Published /research/identity-auth-web3/ OSDK comparison (network-awai-apex#428) and ADR-0028 Passkey/Smart Wallet auth (#429-#431); Aozora/Mikurabe/Hyakka epistemic provenance benchmarks remain open.",
   },
 
   // ==========================================================================
-  // awai.network — Missing (9)
+  // awai.network — Missing (7)
   // ==========================================================================
   {
     themeId: "theme/awai-distributed-inference-and-training",
@@ -528,27 +574,6 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
       "Missing ADR-0011-aligned Android OS virtualization and hardware trust research page.",
   },
   {
-    themeId: "theme/awai-overlay-networking-and-privacy-transport",
-    themeKey: "awai:overlay-networking-and-privacy-transport",
-    displayName: "Overlay Networking & Quiet-by-Design Privacy Transport",
-    siteId: "site/awai-network",
-    pillarId: "pillar/consensus-network-and-transport",
-    sufficiencyStatus: "missing",
-    evidenceTier: "e0",
-    hasPublicPage: false,
-    publicUrl: null,
-    retiredPremiseDrift: false,
-    vmPremise: "not-applicable",
-    owningRepos: ["cloud-itonami/itonami", "network-awai/network-awai-apex"],
-    linearRefs: [],
-    observedDate: "2026-12-15",
-    knownDefeats: [
-      "No dedicated /research/ theme covers app-kekkai overlay, unlanded Murakumo QUIC adapter, IPNI/Bitswap/Trustless HTTP metadata-leakage resistance, or Web Bridge security",
-    ],
-    dependsOnTheme: ["theme/awai-security", "theme/awai-benchmark-methodology"],
-    themeSummary: "Missing privacy transport and metadata-leakage resistance research theme.",
-  },
-  {
     themeId: "theme/awai-well-becoming-system-dynamics-and-global-ontology",
     themeKey: "awai:well-becoming-system-dynamics-and-global-ontology",
     displayName: "Collective Well-Becoming System Dynamics & Global Ontology",
@@ -591,28 +616,6 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     dependsOnTheme: ["theme/awai-models-basho-hokusai"],
     themeSummary:
       "Missing empirical multilingual and cultural-fidelity evaluation track backing the 99% population claim.",
-  },
-  {
-    themeId: "theme/awai-decentralized-identity-and-epistemic-integrity",
-    themeKey: "awai:decentralized-identity-and-epistemic-integrity",
-    displayName: "Decentralized Identity & Epistemic Integrity (Aozora / Mikurabe / Hyakka)",
-    siteId: "site/awai-network",
-    pillarId: "pillar/economy-society-and-epistemics",
-    sufficiencyStatus: "missing",
-    evidenceTier: "e0",
-    hasPublicPage: false,
-    publicUrl: null,
-    retiredPremiseDrift: false,
-    vmPremise: "not-applicable",
-    owningRepos: ["network-awai/network-awai-apex", "cloud-itonami/itonami"],
-    linearRefs: [],
-    observedDate: "2026-12-15",
-    knownDefeats: [
-      "No /research/ theme covers aozora.app (AT Protocol PDS/AppView/XRPC), app-mikurabe comparative narrative framing, app-hyakka sourced claim graph, or disinformation/sybil/provenance verification",
-    ],
-    dependsOnTheme: ["theme/awai-security", "theme/kotoba-ontology-as-code-v1"],
-    themeSummary:
-      "Missing research track on decentralized social identity, narrative comparison, and epistemic provenance.",
   },
   {
     themeId: "theme/awai-human-ai-decision-governance",
@@ -678,15 +681,15 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     retiredPremiseDrift: false,
     vmPremise: "not-applicable",
     owningRepos: ["kotoba-lang/kotoba-lang"],
-    linearRefs: ["KOTOBA-985"],
-    observedDate: "2026-12-14",
+    linearRefs: ["KOTOBA-985", "KOTOBA-160"],
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "Phase 3 claims cutover remains in progress",
-      "Cloudflare Pages live deploy pending explicit owner approval (KOTOBA-1023 D6)",
+      "Phase 3 direct lang/claims.kotoba cutover landed (PR #961) and /ns/kotoba/ is live (HTTP 200); reversible owned-site updates follow handan-deploy-policy.mts / KOTOBA-160 while DNS/custom-domain cutovers remain owner-gated",
+      "Mechanized L2 operational semantics proof remains open",
     ],
     dependsOnTheme: [],
     themeSummary:
-      "Pure Kotoba S-form on IPLD, 9 disjoint typed CIDs, 17 invariants, :kotoba/spec-markdown zero-drift doc generation, /ns/kotoba + /.well-known/kotoba-ontology.json, Amu-native conformance (PR #945/#951/#952).",
+      "Pure Kotoba S-form on IPLD, 9 disjoint typed CIDs, 17 invariants, :kotoba/spec-markdown zero-drift doc generation, /ns/kotoba + /.well-known/kotoba-ontology.json, Phase 3 lang/claims.kotoba direct cutover, and Amu-native conformance (PR #945/#951/#952/#961/#964/#965/#966).",
   },
   {
     themeId: "theme/kotoba-fast-sandbox-dual-plane",
@@ -723,16 +726,15 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     publicUrl: "https://kotoba-lang.org/research/disk-format-filesystem-20261201/",
     retiredPremiseDrift: false,
     vmPremise: "not-applicable",
-    owningRepos: ["kotoba-lang/kotoba-lang"],
-    linearRefs: ["KOTOBA-993", "KOTOBA-1001", "KOTOBA-984"],
-    observedDate: "2026-12-14",
+    owningRepos: ["kotoba-lang/kotoba-lang", "kotoba-lang/amu"],
+    linearRefs: ["KOTOBA-993", "KOTOBA-1001", "KOTOBA-984", "AWAI-533"],
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "Amu native selfhost qualification remains in progress (Track 2)",
-      "Currently the only research paper reachable under /research/ on kotoba-lang.org",
+      "Amu hardware SIMD SHA-256/BLAKE3 builtins landed in snapshot_v2_bridge (kotoba-lang#979, amu#1932), while full end-to-end E1-E4 native selfhost qualification remains in progress (Track 2)",
     ],
     dependsOnTheme: [],
     themeSummary:
-      "L1-L5 separation, 5 disjoint IDs, E1-E4 hosted measurements, plus PR #947/#948 real-data comparison of Row DAG, Column DAG, Paged CSR, Merkle B+, Prolly, and CARv2.",
+      "L1-L5 separation, 5 disjoint IDs, E1-E4 hosted measurements, PR #947/#948/#958 real-data Row/Column DAG, Paged CSR, Merkle B+, Prolly, CARv2 0x0401 comparison, plus Amu hardware SIMD bytes-sha256/bytes-blake3 in snapshot_v2_bridge (kotoba-lang#979, amu#1932).",
   },
   {
     themeId: "theme/kotoba-capability-security-and-csf2",
@@ -792,20 +794,21 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     siteId: "site/kotoba-lang-org",
     pillarId: "pillar/benchmarks-and-methodology",
     sufficiencyStatus: "insufficient",
-    evidenceTier: "e0",
-    hasPublicPage: false,
-    publicUrl: null,
+    evidenceTier: "e2",
+    hasPublicPage: true,
+    publicUrl: "https://kotoba-lang.org/research/",
     retiredPremiseDrift: false,
     vmPremise: "not-applicable",
     owningRepos: ["kotoba-lang/kotoba-lang"],
-    linearRefs: ["KOTOBA-1023", "KOTOBA-985"],
-    observedDate: "2026-12-15",
+    linearRefs: ["KOTOBA-1023", "KOTOBA-985", "KOTOBA-1054"],
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "https://kotoba-lang.org/research/ returns 404 (no index page exists)",
-      "Only 1 standalone paper is web-reachable while 6+ major 2026-12 research docs and OaC ontologies remain unpublished in docs/ and lang/",
+      "Bilingual /research/ index page added in Wave 1 (KOTOBA-1054) covering Fast Sandbox, kotoba/oac/v1, IPLD/CARv2 + Amu SIMD, OSDK-TS, Kana, and AIUEOSxAOSP Wave 6",
+      "Dedicated standalone web article routes for Fast Sandbox, OSDK-TS, Kana, and Symbol Index papers remain Wave 2 work beyond /research/ and /research/disk-format-filesystem-20261201/",
     ],
     dependsOnTheme: ["theme/kotoba-ontology-as-code-v1"],
-    themeSummary: "Critical discoverability bottleneck: no /research/ index page on kotoba-lang.org.",
+    themeSummary:
+      "Wave 1 bilingual /research/ index page published on kotoba-lang.org (KOTOBA-1054), resolving the 404 index bottleneck while standalone article routes remain Wave 2 work.",
   },
   {
     themeId: "theme/kotoba-compiler-and-runtime-benchmarks",
@@ -847,14 +850,14 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     vmPremise: "awai-vm-android",
     owningRepos: ["kotoba-lang/kotoba-lang", "kotoba-lang/aiueos", "kotoba-lang/kotoba", "kotoba-lang/amu"],
     linearRefs: ["KOTOBA-1045", "KOTOBA-1046", "KOTOBA-296", "KOTOBA-1036"],
-    observedDate: "2026-12-15",
+    observedDate: "2026-12-16",
     knownDefeats: [
-      "OS execution remains QEMU/OVMF diagnostic only (36/1000 bp strict verified vs 202/1000 bp QEMU foundation)",
-      "Physical AMD Ryzen 7 7735HS P5 bare-metal boot, 60 Hz display, dynamic ELF64/PIC/PLT/GOT, Bionic/ART/Binder, and CTS/VTS parity remain unverified (KOTOBA-296)",
+      "Wave 6 consolidated Engineering Readiness reached Kotoba 86.54 / Amu 86.27 / AIUEOS 59.94 (PR #973, 24/24 native stdlib suites #971, Gate J Zygote/ART/DEX oracle on gad Cuttlefish aiueos#550, 93/93 10-gate P5 readiness), but strictHardwareVerified remains false and physicalScorePct=0",
+      "Physical AMD Ryzen 7 7735HS P5 bare-metal boot, 60 Hz display, dynamic ELF64/PIC/PLT/GOT, Bionic/ART/Binder, and CTS/VTS parity remain unverified on real hardware (KOTOBA-296)",
     ],
     dependsOnTheme: ["theme/kotoba-ontology-as-code-v1"],
     themeSummary:
-      "Strong 150-declaration OaC gap ontology and 7735HS reference spec, but real-device P5 boot and Android runtime parity remain unverified.",
+      "Wave 6 merged proofs (PR #973: Kotoba 86.54 / Amu 86.27 / AIUEOS 59.94) + 150-declaration OaC gap ontology + Gate J Cuttlefish oracle (aiueos#550); real-device 7735HS P5 physical boot remains unverified.",
   },
   {
     themeId: "theme/kotoba-code-identity-and-symbol-index",
@@ -1178,19 +1181,19 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
 export const EVIDENCE_ARTIFACTS: readonly EvidenceArtifact[] = [
   {
     evidenceId: "ev/awai-yataverse-6arm-b2",
-    displayName: "Yataverse 6-Arm Local + Backblaze B2 WAN Benchmark",
+    displayName: "Yataverse 6-Arm Local + Backblaze B2 WAN Benchmark & Live 0d591816 Status",
     themeId: "theme/awai-yataverse-storage",
     evidenceTier: "e4",
     qualified: true,
-    observedDate: "2026-12-14",
-    sourceRef: "network-awai/network-awai-apex#420:/research/yataverse-storage/",
+    observedDate: "2026-12-16",
+    sourceRef: "network-awai/network-awai-apex#420,#446:/research/yataverse-storage/",
     knownDefeats: [
       "100k cold unfiltered rangeScan returns HTTP 422",
       "Pure-TS Zstd adds +0.73..+4.05 ms CPU overhead",
-      "Prod Worker deploy pending owner approval (AWAI-4438)",
+      "Live CF version 0d591816 verified on existing routes; DNS/custom-domain cutover and 3rd-party security audit remain open",
     ],
     evidenceSummary:
-      "100k entities / 1,412,000 datoms / 126.78 MiB, CARv2 0x0401 BLAKE3+SHA-256 870 B CLJS/TS/Go parity, Zstd -79.66%, AEAD 4/2,875 pages (0.14%), $1.42/mo vs R2 $36.60.",
+      "100k entities / 1,412,000 datoms / 126.78 MiB, CARv2 0x0401 BLAKE3+SHA-256 870 B CLJS/TS/Go parity, Zstd -79.66%, AEAD 4/2,875 pages (0.14%), $1.42/mo vs R2 $36.60; registered in ontology/*.kotoba with live 0d591816 B2 status (#446).",
   },
   {
     evidenceId: "ev/awai-awaifs-10k-bench",
@@ -1236,42 +1239,74 @@ export const EVIDENCE_ARTIFACTS: readonly EvidenceArtifact[] = [
   },
   {
     evidenceId: "ev/awai-runtime-lit-survey",
-    displayName: "15-Project Wasm Literature Survey (Unmeasured)",
+    displayName: "15-Project Wasm Survey + Wave 1 Fast Sandbox Bridge (Unmeasured Runtime)",
     themeId: "theme/awai-distributed-runtime",
-    evidenceTier: "e1",
-    qualified: false,
-    observedDate: "2026-11-28",
-    sourceRef: "network-awai/network-awai-apex#397:/research/runtime/",
-    knownDefeats: ["Zero runtime measurements; disconnected from KOTOBA-1041 Fast Sandbox"],
-    evidenceSummary: "Literature comparison and theoretical 10k-agent memory estimate only.",
-  },
-  {
-    evidenceId: "ev/awai-readiness-drifted-page",
-    displayName: "Observed Retired Linux/NixOS VM Drift on /network/readiness/",
-    themeId: "theme/awai-node-readiness-and-anatomy",
     evidenceTier: "e2",
     qualified: false,
-    observedDate: "2026-10-24",
-    sourceRef: "network-awai/network-awai-apex:/network/readiness/",
+    observedDate: "2026-12-16",
+    sourceRef: "network-awai/network-awai-apex#397,#450:/research/runtime/",
     knownDefeats: [
-      "Contradicts ADR-0011 Android OS VM architecture (awai-vm-android / Cuttlefish KVM gad)",
+      "Wave 1 #450 linked KOTOBA-1041 Fast Sandbox and Awai OS Cuttlefish, but empirical multi-agent runtime measurements remain open",
     ],
-    evidenceSummary: "Live pages still describe retired NixOS / arm64 Linux VM premise from 2026-10-24.",
+    evidenceSummary:
+      "Literature comparison hydrated with KOTOBA-1041 KRS1/Cuttlefish links; same-hardware head-to-head measurements remain open.",
+  },
+  {
+    evidenceId: "ev/awai-readiness-adr0011-synced",
+    displayName: "ADR-0011 Android 17 Cuttlefish & 7735HS RC 132 Sync on /network/{readiness,anatomy,os}/",
+    themeId: "theme/awai-node-readiness-and-anatomy",
+    evidenceTier: "e2",
+    qualified: true,
+    observedDate: "2026-12-16",
+    sourceRef: "network-awai/network-awai-apex#450:/network/readiness/",
+    knownDefeats: [
+      "Full Cell recovery, Web Bridge integration, and physical 7735HS P5 hardware boot remain unaccepted",
+    ],
+    evidenceSummary:
+      "Eliminated retired NixOS/Linux guest VM premises across /network/{readiness,anatomy,os}/ and 9 i18n catalogs; aligned to Awai OS Android 17 Cuttlefish (AWAI-4358 89/89 PASS) + 7735HS RC 132.",
+  },
+  {
+    evidenceId: "ev/awai-network-protocol-oac-live",
+    displayName: "Awai Network Protocol Comparison Page & Pure S-Form OaC Specification",
+    themeId: "theme/awai-overlay-networking-and-privacy-transport",
+    evidenceTier: "e2",
+    qualified: true,
+    observedDate: "2026-12-16",
+    sourceRef: "network-awai/network-awai-apex#421,#450;kotoba-lang/kotoba-lang#964:/research/network-protocol/",
+    knownDefeats: [
+      "Murakumo QUIC adapter, metadata-leakage empirical benchmarks, and 3rd-party protocol audit remain unperformed",
+    ],
+    evidenceSummary:
+      "Live /research/network-protocol/ page (CF versions 0b43f2da / 9231b4fa, network-awai-apex#421/#450) backed by canonical pure S-form OaC specification and conformance suite (kotoba-lang#964).",
+  },
+  {
+    evidenceId: "ev/awai-identity-auth-web3-live",
+    displayName: "Identity/Auth/Keys/Web3 Comparison & Computable OSDK Scoring",
+    themeId: "theme/awai-decentralized-identity-and-epistemic-integrity",
+    evidenceTier: "e2",
+    qualified: true,
+    observedDate: "2026-12-16",
+    sourceRef: "network-awai/network-awai-apex#428:/research/identity-auth-web3/",
+    knownDefeats: [
+      "Aozora AT Protocol, Mikurabe comparative framing, Hyakka claim graph, and epistemic provenance benchmarks remain open",
+    ],
+    evidenceSummary:
+      "Published /research/identity-auth-web3/ comparison & computable OSDK scoring (Passkey/WebAuthn/DID/EIP-6963/ERC-1271/ERC-6492, ADR-0028 #429-#431).",
   },
   {
     evidenceId: "ev/kotoba-oac-v1-conformance",
-    displayName: "kotoba/oac/v1 Core Ontology & Amu-Native Conformance",
+    displayName: "kotoba/oac/v1 Core Ontology, Phase 3 Claims Cutover & Amu-Native Conformance",
     themeId: "theme/kotoba-ontology-as-code-v1",
     evidenceTier: "e4",
     qualified: true,
-    observedDate: "2026-12-14",
-    sourceRef: "kotoba-lang/kotoba-lang#952:lang/ontology-as-code.kotoba",
+    observedDate: "2026-12-16",
+    sourceRef: "kotoba-lang/kotoba-lang#952,#961:lang/ontology-as-code.kotoba",
     knownDefeats: [
-      "Phase 3 claims cutover in progress",
-      "Cloudflare Pages live deploy pending owner approval",
+      "Mechanized L2 operational semantics proof remains open",
+      "DNS/custom-domain cutovers remain owner-gated while reversible site updates follow handan-deploy-policy.mts / KOTOBA-160",
     ],
     evidenceSummary:
-      "Pure S-form on IPLD, 9 disjoint typed CIDs, 17 invariants, :kotoba/spec-markdown zero-drift doc generation, /ns/kotoba.",
+      "Pure S-form on IPLD, 9 disjoint typed CIDs, 17 invariants, :kotoba/spec-markdown zero-drift doc generation, /ns/kotoba live HTTP 200, and Phase 3 lang/claims.kotoba direct cutover (#961).",
   },
   {
     evidenceId: "ev/kotoba-fast-sandbox-wave2",
@@ -1290,15 +1325,16 @@ export const EVIDENCE_ARTIFACTS: readonly EvidenceArtifact[] = [
   },
   {
     evidenceId: "ev/kotoba-disk-format-ipld",
-    displayName: "Disk Format Filesystem Paper & PR #947 IPLD Layout Measurements",
+    displayName: "Disk Format Filesystem Paper, PR #947 IPLD Layouts & Amu SIMD Hash Builtins",
     themeId: "theme/kotoba-disk-format-and-ipld-layouts",
     evidenceTier: "e4",
     qualified: true,
-    observedDate: "2026-12-14",
-    sourceRef: "kotoba-lang/kotoba-lang#947:docs/disk-format-filesystem-research-20261201.md",
-    knownDefeats: ["Amu native selfhost qualification in progress (Track 2)"],
+    observedDate: "2026-12-16",
+    sourceRef:
+      "kotoba-lang/kotoba-lang#947,#979;kotoba-lang/amu#1932:docs/disk-format-filesystem-research-20261201.md",
+    knownDefeats: ["End-to-end E1-E4 Amu native selfhost qualification remains in progress (Track 2)"],
     evidenceSummary:
-      "L1-L5 separation, 5 disjoint IDs, E1-E4 hosted measurements, plus real-data Row/Column DAG, Paged CSR, Merkle B+, Prolly, CARv2 comparison.",
+      "L1-L5 separation, 5 disjoint IDs, E1-E4 hosted measurements, real-data Row/Column DAG, Paged CSR, Merkle B+, Prolly, CARv2 0x0401 comparison, plus hardware SIMD bytes-sha256/bytes-blake3 in snapshot_v2_bridge (#979 / amu#1932).",
   },
   {
     evidenceId: "ev/kotoba-csf2-t1-t8",
@@ -1348,18 +1384,18 @@ export const EVIDENCE_ARTIFACTS: readonly EvidenceArtifact[] = [
   },
   {
     evidenceId: "ev/kotoba-aiueos-oac-baseline",
-    displayName: "AIUEOS AOSP Compat OaC Baseline (36/1000 bp Strict, 202/1000 bp QEMU)",
+    displayName: "AIUEOS AOSP Compat OaC & Wave 6 Stack Maturity (86.54 / 86.27 / 59.94)",
     themeId: "theme/kotoba-aiueos-aosp-selfhost-os",
     evidenceTier: "e2",
     qualified: false,
-    observedDate: "2026-12-15",
-    sourceRef: "kotoba-lang/kotoba-lang#954:lang/aiueos-aosp-compat-ontology.kotoba",
+    observedDate: "2026-12-16",
+    sourceRef: "kotoba-lang/kotoba-lang#954,#973;kotoba-lang/aiueos#550:docs/stack-maturity-osdk/",
     knownDefeats: [
-      "Physical 7735HS P5 boot 0% unverified (KOTOBA-296)",
-      "Dynamic ELF64/PIC/PLT/GOT, Bionic/ART/Binder, CTS/VTS unverified",
+      "Physical 7735HS P5 bare-metal boot strictHardwareVerified=false and physicalScorePct=0 (KOTOBA-296)",
+      "Dynamic ELF64/PIC/PLT/GOT, Bionic/ART/Binder, and CTS/VTS real-device parity unverified",
     ],
     evidenceSummary:
-      "150-declaration OaC gap accounting with 7735HS owner-confirmed reference spec; real-device OS parity unverified.",
+      "Wave 6 consolidated Engineering Readiness Kotoba 86.54 / Amu 86.27 / AIUEOS 59.94 (#973), 24/24 native suites (#971), Gate J Cuttlefish oracle (aiueos#550, 93/93 10-gate P5 readiness), and 150-declaration OaC gap accounting; real-device P5 boot unverified.",
   },
 ];
 
@@ -1367,21 +1403,39 @@ export const RESEARCH_GAPS: readonly ResearchGap[] = [
   // Wave 1
   {
     gapId: "gap/kotoba-research-index-404",
-    displayName: "Publish kotoba-lang.org /research/ Index & 6+ Unpublished 2026-12 Research Artifacts",
+    displayName: "Publish Standalone Web Routes for 6+ 2026-12 Research Papers Beyond /research/ Index",
     themeId: "theme/kotoba-research-portal-and-discoverability",
     gapKind: "publication-missing",
-    severity: "critical",
+    severity: "high",
     targetWave: "wave-1",
     engineeringControllable: true,
     requiresOwner: false,
     retiredPremiseDrift: false,
     effortCost: 6,
-    impactWeight: 95,
-    linearRefs: ["KOTOBA-985", "KOTOBA-1023"],
+    impactWeight: 88,
+    linearRefs: ["KOTOBA-985", "KOTOBA-1023", "KOTOBA-1054"],
     gapSummary:
-      "kotoba-lang.org/research/ returns 404 while Fast Sandbox, OaC v1, OSDK TS, Kana/Inc, Symbol Index, and AIUEOS research sit unpublished in repo.",
+      "Bilingual /research/ index landed in Wave 1 (KOTOBA-1054), resolving the 404 index bottleneck; dedicated standalone article routes for Fast Sandbox, OSDK-TS, Kana/Inc, Symbol Index, and AIUEOS remain unpublished beyond the index and /research/disk-format-filesystem-20261201/.",
     exitGate:
-      "Native site generator builds /research/ index and individual research routes with zero drift; live deploy awaits explicit owner approval (KOTOBA-1023 D6).",
+      "Native site generator builds standalone research article routes with zero drift and passes reversible deploy + live HTTP 200 probes under handan-deploy-policy.mts / KOTOBA-160.",
+  },
+  {
+    gapId: "gap/autonomous-reversible-owned-site-publications",
+    displayName: "Autonomous Reversible Owned-Site Research Publications (handan-deploy-policy.mts / KOTOBA-160)",
+    themeId: "theme/kotoba-research-portal-and-discoverability",
+    gapKind: "publication-missing",
+    severity: "medium",
+    targetWave: "wave-1",
+    engineeringControllable: true,
+    requiresOwner: false,
+    retiredPremiseDrift: false,
+    effortCost: 4,
+    impactWeight: 76,
+    linearRefs: ["KOTOBA-160", "KOTOBA-1054", "KOTOBA-1023"],
+    gapSummary:
+      "Reversible merged owned-site static and existing-route Worker deploys (passing deploy-gate, rollback version record, and live HTTP probes) execute autonomously under handan-deploy-policy.mts / KOTOBA-160 (requiresOwner: false), separated from owner-gated external audits and DNS cutovers.",
+    exitGate:
+      "Each merged Wave 1/2 research route passes native/static build verification, reversible wrangler deploy on existing routes, and live HTTP 200 readback.",
   },
   {
     gapId: "gap/kotoba-benchmarks-quiet-host-requalify",
@@ -1403,57 +1457,57 @@ export const RESEARCH_GAPS: readonly ResearchGap[] = [
   },
   {
     gapId: "gap/awai-node-readiness-adr0011-sync",
-    displayName: "Eliminate Retired Linux/NixOS VM Drift on awai.network /network/{readiness,anatomy,os}/",
+    displayName: "Validate Cell Recovery & Web Bridge on ADR-0011 Synced /network/{readiness,anatomy,os}/",
     themeId: "theme/awai-node-readiness-and-anatomy",
-    gapKind: "retired-premise-drift",
-    severity: "critical",
+    gapKind: "plan-stub-unmeasured",
+    severity: "high",
     targetWave: "wave-1",
     engineeringControllable: true,
     requiresOwner: false,
-    retiredPremiseDrift: true,
+    retiredPremiseDrift: false,
     effortCost: 5,
-    impactWeight: 90,
-    linearRefs: [],
+    impactWeight: 82,
+    linearRefs: ["KOTOBA-1054"],
     gapSummary:
-      "Live pages still describe NixOS / arm64 Linux VM (2026-10-24) contradicting ADR-0011 Android OS VM (Awai OS Meiji + Cuttlefish KVM gad).",
+      "Retired Linux/NixOS VM drift was eliminated in network-awai-apex#450 (synced to Awai OS Android 17 Cuttlefish + 7735HS RC 132); full Cell recovery and Web Bridge acceptance measurements remain open.",
     exitGate:
-      "All /network/ pages accurately reflect Android OS VM (awai-vm-android) and flag Cell recovery / Web Bridge limits honestly.",
+      "Cell recovery and Web Bridge acceptance tests pass on awai-vm-android Cuttlefish and publish updated evidence.",
   },
   {
     gapId: "gap/awai-languages-security-stub-sync",
-    displayName: "Hydrate awai.network /research/languages/ & /research/security/ with Primary Cross-Links",
+    displayName: "Add Empirical PQC & Language Comparison Measurements to /research/{languages,security}/",
     themeId: "theme/awai-security",
-    gapKind: "cross-site-disconnected",
+    gapKind: "plan-stub-unmeasured",
     severity: "high",
     targetWave: "wave-1",
     engineeringControllable: true,
     requiresOwner: false,
     retiredPremiseDrift: false,
     effortCost: 6,
-    impactWeight: 85,
-    linearRefs: ["JUN-1826"],
+    impactWeight: 80,
+    linearRefs: ["JUN-1826", "KOTOBA-1054"],
     gapSummary:
-      "356-char /research/security/ and 364-char /research/languages/ stubs omit existing Green-Cross, Credential Cards, CSF 2.0, OaC, and Embench evidence.",
+      "Wave 1 network-awai-apex#450 hydrated /research/languages/ and /research/security/ with Green-Cross, Credential Cards, CSF 2.0, kotoba/oac/v1, Amu SIMD (#1932/#979), and Wave 6 maturity (#973) cross-links; empirical PQC overhead and language-runtime comparison benchmarks remain open.",
     exitGate:
-      "Both pages publish grounded summaries, TCB/defeat disclosures, and bidirectional cross-links to kotoba-lang.org.",
+      "Both pages publish reproducible empirical PQC and comparative language-runtime datasets wired into /research/benchmarks/.",
   },
   {
     gapId: "gap/awai-runtime-connect-fast-sandbox",
-    displayName: "Connect awai.network /research/runtime/ to Kotoba Fast Sandbox Live Measurements",
+    displayName: "Measure Multi-Agent Runtime & Same-Hardware Head-to-Head on /research/runtime/",
     themeId: "theme/awai-distributed-runtime",
-    gapKind: "cross-site-disconnected",
+    gapKind: "plan-stub-unmeasured",
     severity: "high",
     targetWave: "wave-1",
     engineeringControllable: true,
     requiresOwner: false,
     retiredPremiseDrift: false,
     effortCost: 7,
-    impactWeight: 86,
-    linearRefs: ["AWAI-4199", "KOTOBA-1041"],
+    impactWeight: 84,
+    linearRefs: ["AWAI-4199", "KOTOBA-1041", "KOTOBA-1054"],
     gapSummary:
-      "/research/runtime/ has zero measurements and ignores KOTOBA-1041 KRS1/Cuttlefish Wave 1-2 measurements.",
+      "Wave 1 network-awai-apex#450 linked /research/runtime/ to KOTOBA-1041 Fast Sandbox and Awai OS Cuttlefish, but empirical multi-agent runtime measurements and same-hardware head-to-head comparisons remain open.",
     exitGate:
-      "Runtime page incorporates KRS1 warm-turn/fork/Cuttlefish evidence and adds same-hardware head-to-head comparison plan.",
+      "Runtime page publishes reproducible KRS1/Cuttlefish multi-agent measurements and same-hardware head-to-head p95 results.",
   },
   {
     gapId: "gap/kotoba-fast-sandbox-head-to-head-and-publish",
@@ -1469,13 +1523,13 @@ export const RESEARCH_GAPS: readonly ResearchGap[] = [
     impactWeight: 84,
     linearRefs: ["KOTOBA-1041"],
     gapSummary:
-      "Strong Wave 1-2 measurements remain unpublished on kotoba-lang.org and lack same-hardware p95 comparison vs OpenSandbox/Cloudflare Sandbox.",
+      "Wave 1-2 measurements are summarized on /research/ index but lack a standalone /research/fast-sandbox/ article and same-hardware p95 comparison vs OpenSandbox/Cloudflare Sandbox.",
     exitGate:
       "Published under /research/fast-sandbox/ with quiet-host head-to-head p95 measurements and defeats disclosed.",
   },
   {
     gapId: "gap/owner-site-deploy-and-external-audit",
-    displayName: "Owner-Gated Production Site Deploy, Worker Deploy (AWAI-4438) & 3rd-Party Security Audits",
+    displayName: "Owner-Gated DNS/Custom-Domain Cutovers & 3rd-Party Security/Cryptographic Audits",
     themeId: "theme/awai-yataverse-storage",
     gapKind: "owner-approval-or-audit-pending",
     severity: "high",
@@ -1485,10 +1539,11 @@ export const RESEARCH_GAPS: readonly ResearchGap[] = [
     retiredPremiseDrift: false,
     effortCost: 12,
     impactWeight: 80,
-    linearRefs: ["AWAI-4438", "KOTOBA-1023", "KOTOBA-159"],
+    linearRefs: ["AWAI-4438", "KOTOBA-159"],
     gapSummary:
-      "Site deploys (KOTOBA-1023 D6), Yataverse prod Worker deploy (AWAI-4438), and independent 3rd-party cryptographic/pentest audits require explicit owner approval and budget.",
-    exitGate: "Explicit owner deployment instruction and signed 3rd-party audit receipts recorded.",
+      "Independent 3rd-party cryptographic/pentest audits (KOTOBA-159, Yataverse/Awai FS/network-protocol) and any DNS or new custom-domain production route cutovers require explicit owner approval and budget. Reversible owned-site/Worker publications on existing routes are separated under handan-deploy-policy.mts / KOTOBA-160 (requiresOwner: false).",
+    exitGate:
+      "Signed 3rd-party audit receipts and explicit owner approval for any DNS/custom-domain cutover recorded.",
   },
 
   // Wave 2
@@ -1751,20 +1806,20 @@ export const CROSS_SITE_BRIDGES: readonly CrossSiteBridge[] = [
     displayName: "Distributed Runtime <-> Fast Sandbox Dual-Plane",
     sourceThemeId: "theme/kotoba-fast-sandbox-dual-plane",
     targetThemeId: "theme/awai-distributed-runtime",
-    bridgeStatus: "disconnected",
+    bridgeStatus: "partial",
     bridgeDirection: "kotoba-to-awai",
     bridgeSummary:
-      "kotoba-lang holds live Wave 1-2 KRS1/Cuttlefish measurements (KOTOBA-1041) that are completely absent from awai.network/research/runtime/.",
+      "Wave 1 network-awai-apex#450 linked /research/runtime/ to KOTOBA-1041 KRS1/Cuttlefish and kotoba-lang.org/research/ index; same-hardware head-to-head benchmarks remain open.",
   },
   {
     bridgeId: "bridge/languages-to-oac",
     displayName: "Ontology-as-Code v1 <-> awai.network /research/languages/",
     sourceThemeId: "theme/kotoba-ontology-as-code-v1",
     targetThemeId: "theme/awai-languages",
-    bridgeStatus: "disconnected",
+    bridgeStatus: "partial",
     bridgeDirection: "kotoba-to-awai",
     bridgeSummary:
-      "awai.network/research/languages/ is a 364-char stub with zero links to kotoba-lang.org OaC, Amu, or Embench evidence.",
+      "Wave 1 network-awai-apex#450 hydrated /research/languages/ with kotoba/oac/v1 (#960/#964), Amu SIMD (#1932/#979), and Wave 6 maturity (#973) links; empirical comparative suite remains open.",
   },
   {
     bridgeId: "bridge/storage-to-disk-format",
@@ -1774,17 +1829,17 @@ export const CROSS_SITE_BRIDGES: readonly CrossSiteBridge[] = [
     bridgeStatus: "partial",
     bridgeDirection: "bidirectional",
     bridgeSummary:
-      "Both sites measure CARv2/IPLD layouts independently; shared cross-linking and unified codec vectors remain partial.",
+      "Both sites measure CARv2 0x0401/IPLD layouts and cross-link via /research/ index and #446/#979 (Amu SIMD SHA-256/BLAKE3); unified native selfhost codec vectors remain partial.",
   },
   {
     bridgeId: "bridge/security-to-capability-csf2",
     displayName: "Capability Security & CSF 2.0 <-> awai.network /research/security/",
     sourceThemeId: "theme/kotoba-capability-security-and-csf2",
     targetThemeId: "theme/awai-security",
-    bridgeStatus: "disconnected",
+    bridgeStatus: "partial",
     bridgeDirection: "bidirectional",
     bridgeSummary:
-      "/research/security/ stub fails to connect Kotoba T1-T8/CSF 2.0 with Awai Green-Cross, Credential Cards, and hybrid PQC.",
+      "Wave 1 network-awai-apex#450 linked /research/security/ with Green-Cross (ADR-2608130100), Credential Cards (ADR-0093), cyber-policy.mts (JUN-1826), and Kotoba T1-T8/CSF 2.0; empirical PQC benchmarks & 3rd-party audits remain open.",
   },
   {
     bridgeId: "bridge/consensus-to-inga",
@@ -1804,7 +1859,7 @@ export const CROSS_SITE_BRIDGES: readonly CrossSiteBridge[] = [
     bridgeStatus: "partial",
     bridgeDirection: "awai-to-kotoba",
     bridgeSummary:
-      "Awai OS Meiji LineageOS 24 serves as AIUEOS Otehon oracle, but awai.network lacks an Android VM research page and retains retired Linux VM drift.",
+      "Awai OS Android 17 Cuttlefish serves as AIUEOS Otehon oracle (Gate J verified in aiueos#550; ADR-0011 synced in network-awai-apex#450 eliminating Linux VM drift), while dedicated Android VM research page and physical 7735HS P5 boot remain open.",
   },
   {
     bridgeId: "bridge/mcp-dapps-to-osdk-ts",
@@ -1870,7 +1925,7 @@ export const CROSS_SITE_BRIDGES: readonly CrossSiteBridge[] = [
 
 export const RESEARCH_PORTFOLIO_DATASET: ResearchPortfolioDataset = {
   schemaVersion: "kotoba.research-portfolio-osdk/v1",
-  asOf: "2026-12-15",
+  asOf: "2026-12-16",
   sites: RESEARCH_SITES,
   pillars: RESEARCH_PILLARS,
   themes: RESEARCH_THEMES,

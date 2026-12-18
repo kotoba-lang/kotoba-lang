@@ -124,6 +124,7 @@ def observe(build,reference=None,port_reference=None):
  if sha(build/'inputs.json')!=receipt['inputsSha256']:raise ValueError('input manifest drift')
  build_inputs=json.loads((build/'inputs.json').read_text())
  if not any(k.endswith('/lang/claims.kotoba') for k in build_inputs):raise ValueError('Phase 3 cutover missing lang/claims.kotoba in build inputs')
+ if not any(k.endswith('/lang/site-registries.kotoba') for k in build_inputs):raise ValueError('Phase 4A cutover missing lang/site-registries.kotoba in build inputs')
  if any(k.endswith('/lang/safety-claims.edn') or k.endswith('/lang/product-defaults.edn') for k in build_inputs):
   raise ValueError('Phase 3 cutover violation: legacy safety-claims.edn or product-defaults.edn staged in build inputs')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')
@@ -197,19 +198,25 @@ def observe(build,reference=None,port_reference=None):
   from check_docs import observe_pages
   report['docs']=observe_pages(build)
  if receipt.get('researchFiles'):
-  expected_research=['research/disk-format-filesystem-20261201/index.html','ja/research/disk-format-filesystem-20261201/index.html']
+  expected_research_routes=(
+   ('en','research/index.html','research/'),
+   ('ja','ja/research/index.html','research/'),
+   ('en','research/disk-format-filesystem-20261201/index.html','research/disk-format-filesystem-20261201/'),
+   ('ja','ja/research/disk-format-filesystem-20261201/index.html','research/disk-format-filesystem-20261201/'),
+  )
+  expected_research=[rel for _,rel,_ in expected_research_routes]
   if receipt.get('researchPages')!=expected_research or receipt.get('researchFiles')!=expected_research:raise ValueError('research route set mismatch')
-  for tag,rel_path in (('en',expected_research[0]),('ja',expected_research[1])):
-   canonical='https://kotoba-lang.org/'+('' if tag=='en' else 'ja/')+'research/disk-format-filesystem-20261201/'
+  for tag,rel_path,base_slug in expected_research_routes:
+   canonical='https://kotoba-lang.org/'+('' if tag=='en' else 'ja/')+base_slug
    page_node=dom((root/rel_path).read_bytes(),canonical,True)
    if dict(one(page_node,'html')[1]).get('lang')!=tag:raise ValueError('research lang '+rel_path)
    one(page_node,'h1')
    head_links=[dict(n[1]) for n in find(one(page_node,'head'),'link')]
    if [l.get('href') for l in head_links if l.get('rel')=='canonical']!=[canonical]:raise ValueError('research canonical '+rel_path)
-   for lang,exp_url in (('en','https://kotoba-lang.org/research/disk-format-filesystem-20261201/'),('ja','https://kotoba-lang.org/ja/research/disk-format-filesystem-20261201/')):
+   for lang,exp_url in (('en','https://kotoba-lang.org/'+base_slug),('ja','https://kotoba-lang.org/ja/'+base_slug)):
     if not any(l.get('rel')=='alternate' and l.get('hreflang')==lang and l.get('href')==exp_url for l in head_links):raise ValueError('research alternate '+rel_path)
    anchors=[dict(n[1]) for n in find(page_node,'a')]
-   for lang,exp_url in (('en','https://kotoba-lang.org/research/disk-format-filesystem-20261201/'),('ja','https://kotoba-lang.org/ja/research/disk-format-filesystem-20261201/')):
+   for lang,exp_url in (('en','https://kotoba-lang.org/'+base_slug),('ja','https://kotoba-lang.org/ja/'+base_slug)):
     if not any(a.get('hreflang')==lang and a.get('href')==exp_url for a in anchors):raise ValueError('research switcher '+rel_path)
    docs_expected='https://kotoba-lang.org/'+('ja/' if tag=='ja' else '')+'docs/amu/'
    if not any(a.get('href')==docs_expected for a in anchors):raise ValueError('research docs link '+rel_path)

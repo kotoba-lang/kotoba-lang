@@ -213,7 +213,7 @@ const reqStrArr = (description: string): OsdkPropertyDef => ({ type: "string[]",
 export const RESEARCH_PORTFOLIO_OSDK_SCHEMA: ResearchPortfolioOntologySchema = {
   schemaVersion: "kotoba.research-portfolio-osdk/v1",
   oacSourcePath: "lang/research-portfolio-ontology.kotoba",
-  asOf: "2026-12-15",
+  asOf: "2026-12-16",
   typedCidKinds: [":cid/research-theme", ":cid/research-gap", ":cid/research-snapshot"],
   objectTypes: {
     ResearchSite: {
@@ -426,7 +426,7 @@ export const RESEARCH_PORTFOLIO_OSDK_SCHEMA: ResearchPortfolioOntologySchema = {
       authoritySource: "host-grant-intersection",
       receiptRequired: true,
       capabilities: ["host/research-publication-propose", "host/ledger-append"],
-      description: "Emits a proposal-only publication receipt; live site deploy always requires explicit owner instruction (KOTOBA-1023 D6).",
+      description: "Emits a proposal-only publication receipt; reversible owned-site publications on existing routes follow handan-deploy-policy.mts / KOTOBA-160 (requiresOwner: false), while DNS or custom-domain cutovers stay requiresOwner: true.",
     },
   ],
   invariants: [

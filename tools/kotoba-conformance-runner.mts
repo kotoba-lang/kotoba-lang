@@ -32,31 +32,57 @@ import {
   auditNativeJsonPins,
   canonicalJson,
   cidv1FromSha256Hex,
+  createCanonicalDualIsaArtifacts,
   createCanonicalFixture,
+  createFederatedTrustRoot,
   generateEphemeralEd25519KeyPair,
   generateSbomLedger,
   isValidCidV1,
   isValidSha256Hex,
   packCarV2Bundle,
+  packReleaseEnvelope,
+  rotatePublisherKey,
   runCanonicalNegativeControls,
   runCli as runPkgRegistryCli,
+  runFederatedEnvelopeNegativeControls,
   runSignedNegativeControls,
   sha256Hex,
   signPackageBundle,
   unpackCarV2Bundle,
+  unpackReleaseEnvelopeCarV2,
   verifySignedBundle,
+  verifySignedReleaseEnvelope,
   type SignedPackageBundle,
 } from "./kotoba-pkg-registry.mts";
 import { lintKotoba } from "./kotoba-fmt-lint.mts";
 import { runAsyncIoSelfTest } from "./kotoba-async-io-host.mts";
+import {
+  SONZAI_CID_KINDS,
+  SonzaiStore,
+  SonzaiValidationError,
+  parseOntologyModule,
+  parsePureSForms,
+  validateCidSlot,
+  validateSonzaiValue,
+} from "./sonzai-sdk.mts";
+import { runCodegenCli } from "./sonzai-codegen.mts";
+import { checkD6SloReadiness } from "./kotoba-d6-slo-kit.mts";
 
 export const KOTOBA_CONFORMANCE_RECEIPT_SCHEMA = "kotoba.conformance-matrix.receipt.v1";
+export const KOTOBA_DUAL_ISA_CONFORMANCE_SCHEMA = "kotoba.conformance-dual-isa.receipt.v1";
 
 export type PlatformTag = "darwin-arm64" | "x86_64-linux" | string;
 
 export interface ConformanceCheckRow {
   readonly id: string;
-  readonly domain: "pkg-registry" | "fmt-lint" | "native-inventory" | "async-io-host";
+  readonly domain:
+    | "pkg-registry"
+    | "fmt-lint"
+    | "native-inventory"
+    | "async-io-host"
+    | "sonzai-sdk"
+    | "sonzai-codegen"
+    | "d6-slo-kit";
   readonly polarity: "positive" | "negative";
   readonly ok: boolean;
   readonly detail: string;
@@ -88,6 +114,10 @@ export interface ConformanceReceiptBody {
       readonly carV2BlockCount: number;
       readonly sbomDigestSha256: string;
       readonly sbomDigestCid: string;
+      readonly dualIsaEnvelopePayloadCid: string;
+      readonly federatedNegativeControlsPassed: number;
+      readonly federatedNegativeControlsTotal: number;
+      readonly keyRotationVerified: boolean;
     };
     readonly fmtLint: {
       readonly ok: boolean;
@@ -120,11 +150,55 @@ export interface ConformanceReceiptBody {
       readonly secretsExposed: number;
       readonly cleanupVerified: boolean;
     };
+    readonly sonzaiSdk: {
+      readonly ok: boolean;
+      readonly sonzaiOntologyCid: string;
+      readonly maturityOntologyCid: string;
+      readonly cidKindsCount: number;
+      readonly positiveChecksPassed: number;
+      readonly negativeControlsPassed: number;
+      readonly negativeControlsTotal: number;
+    };
+    readonly sonzaiCodegen: {
+      readonly ok: boolean;
+      readonly sonzaiCid: string;
+      readonly maturityCid: string;
+      readonly checkedPathsCount: number;
+      readonly driftedPathsCount: number;
+    };
+    readonly d6SloKit: {
+      readonly ok: boolean;
+      readonly ontologyCid: string;
+      readonly externalUserValidation: number;
+      readonly ecosystemProductionSlo: number;
+      readonly d6RequiresOwner: boolean;
+      readonly sloRequiresOwner: boolean;
+      readonly negativeControlsPassed: number;
+      readonly negativeControlsTotal: number;
+      readonly receiptCid: string;
+    };
   };
   readonly checks: readonly ConformanceCheckRow[];
 }
 
 export interface ConformanceReceipt extends ConformanceReceiptBody {
+  readonly digest: {
+    readonly dagCborByteLength: number;
+    readonly dagCborSha256: string;
+    readonly dagCborCid: string;
+    readonly canonicalJsonSha256: string;
+  };
+}
+
+export interface DualIsaConformanceReceipt {
+  readonly schema: typeof KOTOBA_DUAL_ISA_CONFORMANCE_SCHEMA;
+  readonly mode: "dry-run" | "verify";
+  readonly ok: boolean;
+  readonly platforms: readonly ["darwin-arm64", "x86_64-linux"];
+  readonly receipts: {
+    readonly "darwin-arm64": ConformanceReceipt;
+    readonly "x86_64-linux": ConformanceReceipt;
+  };
   readonly digest: {
     readonly dagCborByteLength: number;
     readonly dagCborSha256: string;
@@ -373,6 +447,75 @@ function runPkgRegistryDomain(repoRoot: string): {
     detail: `components=${sbom1.components.length} sbomCid=${sbom1.digest.cidv1}`,
   });
 
+  // 5. Federated multi-publisher 2-of-3 quorum + key rotation + dual-ISA envelope + 9 negative controls
+  const dualTargets = createCanonicalDualIsaArtifacts(fx.lockfile);
+  const kpAlpha = generateEphemeralEd25519KeyPair("ed25519:pub-alpha:k1");
+  const kpBeta = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k1");
+  const kpGamma = generateEphemeralEd25519KeyPair("ed25519:pub-gamma:k1");
+  const kpBeta2 = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k2");
+
+  const fedRootV1 = createFederatedTrustRoot({
+    rootEpoch: 1,
+    quorumThreshold: 2,
+    keys: [
+      { keyId: kpAlpha.keyId, publisherId: "pub-alpha", algorithm: "Ed25519", publicKeyPem: kpAlpha.publicKeyPem, epoch: 1, status: "active" },
+      { keyId: kpBeta.keyId, publisherId: "pub-beta", algorithm: "Ed25519", publicKeyPem: kpBeta.publicKeyPem, epoch: 1, status: "active" },
+      { keyId: kpGamma.keyId, publisherId: "pub-gamma", algorithm: "Ed25519", publicKeyPem: kpGamma.publicKeyPem, epoch: 1, status: "active" },
+    ],
+  });
+  const packedEnv = packReleaseEnvelope({
+    bundle: fx,
+    targets: dualTargets,
+    signers: [
+      { keyId: kpAlpha.keyId, publisherId: "pub-alpha", privateKey: kpAlpha.privateKeyPem },
+      { keyId: kpBeta.keyId, publisherId: "pub-beta", privateKey: kpBeta.privateKeyPem },
+    ],
+  });
+  const unpackedEnv = unpackReleaseEnvelopeCarV2(packedEnv.carV2.bytes);
+  const verifiedEnv = verifySignedReleaseEnvelope(unpackedEnv.envelope, fedRootV1, {
+    artifactBytesByTarget: unpackedEnv.artifactBytesByTarget,
+  });
+  const rotatedFed = rotatePublisherKey(fedRootV1, {
+    oldKeyId: kpBeta.keyId,
+    newKeyId: kpBeta2.keyId,
+    newPublicKeyPem: kpBeta2.publicKeyPem,
+    revokeOldKey: true,
+    oldPrivateKey: kpBeta.privateKeyPem,
+  });
+  const packedEnvV2 = packReleaseEnvelope({
+    bundle: fx,
+    targets: dualTargets,
+    signers: [
+      { keyId: kpAlpha.keyId, publisherId: "pub-alpha", privateKey: kpAlpha.privateKeyPem },
+      { keyId: kpBeta2.keyId, publisherId: "pub-beta", privateKey: kpBeta2.privateKeyPem },
+    ],
+  });
+  const verifiedEnvV2 = verifySignedReleaseEnvelope(packedEnvV2.envelope, rotatedFed.trustRoot, {
+    artifactBytesByTarget: Object.fromEntries(dualTargets.map((t) => [t.target, t.bytes])),
+  });
+  const keyRotationVerified =
+    verifiedEnv.ok &&
+    verifiedEnvV2.ok &&
+    verifiedEnv.payloadDagCborCid === verifiedEnvV2.payloadDagCborCid &&
+    rotatedFed.trustRoot.rootEpoch === 2;
+  checks.push({
+    id: "pkg-registry.pos.federated-dual-isa-envelope-and-rotation",
+    domain: "pkg-registry",
+    polarity: "positive",
+    ok: keyRotationVerified,
+    detail: `payloadCid=${verifiedEnv.payloadDagCborCid} quorum=2/3 targets=${verifiedEnv.targetsVerified.join(",")}`,
+  });
+
+  const fedNegs = runFederatedEnvelopeNegativeControls();
+  const fedNegPassed = fedNegs.filter((c) => c.matched).length;
+  checks.push({
+    id: "pkg-registry.neg.federated-envelope-9-controls",
+    domain: "pkg-registry",
+    polarity: "negative",
+    ok: fedNegPassed === fedNegs.length && fedNegs.length === 9,
+    detail: `matched=${fedNegPassed}/${fedNegs.length}`,
+  });
+
   const ok = checks.every((c) => c.ok);
   return {
     summary: {
@@ -388,6 +531,10 @@ function runPkgRegistryDomain(repoRoot: string): {
       carV2BlockCount: car1.blockCount,
       sbomDigestSha256: sbom1.digest.sha256,
       sbomDigestCid: sbom1.digest.cidv1,
+      dualIsaEnvelopePayloadCid: verifiedEnv.payloadDagCborCid,
+      federatedNegativeControlsPassed: fedNegPassed,
+      federatedNegativeControlsTotal: fedNegs.length,
+      keyRotationVerified,
     },
     checks,
   };
@@ -533,6 +680,21 @@ function runNativeInventoryDomain(repoRoot: string): {
     detail: `wave6Suites=${wave6Suites.length} present=${wave6Present}`,
   });
 
+  const wave7Suites = [
+    "native/test/kotoba/lang/sonzai_test.kotoba",
+    "native/test/kotoba/lang/stdlib_dns_tls_envelope_test.kotoba",
+  ];
+  const wave7Present =
+    tests.length >= 26 &&
+    wave7Suites.every((s) => tests.includes(s) && existsSync(join(repoRoot, s)));
+  checks.push({
+    id: "native-inventory.pos.wave7-26-suites-present",
+    domain: "native-inventory",
+    polarity: "positive",
+    ok: wave7Present,
+    detail: `registered=${tests.length} wave7Suites=${wave7Suites.length} present=${wave7Present}`,
+  });
+
   // Negative control: verify tampered receipt digest detection fails closed
   const dummyTamperCheck = verifyConformanceReceiptDigest({
     schema: KOTOBA_CONFORMANCE_RECEIPT_SCHEMA,
@@ -632,6 +794,40 @@ async function runAsyncIoHostDomain(): Promise<{
     detail: nurseryNegOk ? "aborted=1 cancelledByFailure=true" : "unexpected-nursery-result",
   });
 
+  const dnsTlsPosOk =
+    byId.get("async-io.pos.dns-loopback-lookup")?.ok === true &&
+    byId.get("async-io.pos.tls-loopback-exchange")?.ok === true;
+  checks.push({
+    id: "async-io-host.pos.dns-and-tls-loopback",
+    domain: "async-io-host",
+    polarity: "positive",
+    ok: dnsTlsPosOk,
+    detail: `dns+tls=${dnsTlsPosOk}`,
+  });
+
+  const dnsTlsNegIds = [
+    "async-io.neg.dns-egress-off-denied",
+    "async-io.neg.dns-disallowed-host",
+    "async-io.neg.dns-ssrf-ip-and-rebind",
+    "async-io.neg.dns-loopback-without-flag",
+    "async-io.neg.tls-egress-off-no-socket",
+    "async-io.neg.tls-disallowed-host-and-port",
+    "async-io.neg.tls-ssrf-private-and-metadata",
+    "async-io.neg.tls-version-mismatch-and-min12",
+    "async-io.neg.tls-untrusted-cert-and-no-disable",
+    "async-io.neg.tls-timeout-and-abort",
+    "async-io.neg.tls-oversized-payload",
+    "async-io.neg.tls-unredacted-secret-refused",
+  ];
+  const dnsTlsNegPassed = dnsTlsNegIds.filter((id) => byId.get(id)?.ok === true).length;
+  checks.push({
+    id: "async-io-host.neg.dns-tls-12-controls",
+    domain: "async-io-host",
+    polarity: "negative",
+    ok: dnsTlsNegPassed === dnsTlsNegIds.length,
+    detail: `matched=${dnsTlsNegPassed}/${dnsTlsNegIds.length}`,
+  });
+
   const ok = checks.every((c) => c.ok) && st.ok && st.secretsExposed === 0 && st.cleanupVerified;
   return {
     summary: {
@@ -649,6 +845,261 @@ async function runAsyncIoHostDomain(): Promise<{
   };
 }
 
+function runSonzaiSdkDomain(repoRoot: string): {
+  summary: ConformanceReceiptBody["domains"]["sonzaiSdk"];
+  checks: ConformanceCheckRow[];
+} {
+  const checks: ConformanceCheckRow[] = [];
+  const sonzaiSrc = readFileSync(join(repoRoot, "lang", "sonzai.kotoba"), "utf8");
+  const maturitySrc = readFileSync(join(repoRoot, "lang", "stack-maturity-ontology.kotoba"), "utf8");
+  const sonzaiMod = parseOntologyModule(sonzaiSrc, "lang/sonzai.kotoba");
+  const maturityMod = parseOntologyModule(maturitySrc, "lang/stack-maturity-ontology.kotoba");
+
+  const ontOk =
+    isValidCidV1(sonzaiMod.ontologyCid) &&
+    isValidCidV1(maturityMod.ontologyCid) &&
+    SONZAI_CID_KINDS.length === 10;
+  checks.push({
+    id: "sonzai-sdk.pos.ontologies-and-10-cid-kinds",
+    domain: "sonzai-sdk",
+    polarity: "positive",
+    ok: ontOk,
+    detail: `sonzaiCid=${sonzaiMod.ontologyCid} maturityCid=${maturityMod.ontologyCid} cidKinds=${SONZAI_CID_KINDS.length}`,
+  });
+
+  const store = new SonzaiStore();
+  store.registerObjectType({
+    apiName: "BenchmarkSubject",
+    displayName: "Benchmark Subject",
+    pluralDisplayName: "Benchmark Subjects",
+    primaryKey: "subjectId",
+    titleProperty: "displayName",
+    fields: {
+      subjectId: ":sonzai/String",
+      strictHardwareVerified: ":sonzai/Bool",
+      hardwareGateScore: ":sonzai/I64",
+      hardwareDrivers: ":sonzai/I64",
+    },
+    required: ["subjectId", "strictHardwareVerified", "hardwareGateScore", "hardwareDrivers"],
+    closed: true,
+  });
+  store.registerActionType({
+    apiName: "promotePhysicalHardwareGate",
+    displayName: "Promote Physical Hardware Gate",
+    modes: ["VALIDATE_ONLY", "VALIDATE_AND_EXECUTE"],
+    authoritySource: "host-grant-intersection",
+    receiptRequired: true,
+    effectRow: [":maturity/promote-hardware-gate"],
+    capabilities: [":host/physical-p5-promote"],
+    paramSchema: {
+      kind: ":sonzai/Record",
+      fields: { subjectId: ":sonzai/String", strictHardwareVerified: ":sonzai/Bool", hardwareGateScore: ":sonzai/I64" },
+      required: ["subjectId", "strictHardwareVerified", "hardwareGateScore"],
+      closed: true,
+    },
+    execute: () => {},
+  });
+
+  const admitted = store.admitObject("BenchmarkSubject", {
+    subjectId: "aiueos",
+    strictHardwareVerified: false,
+    hardwareGateScore: 0,
+    hardwareDrivers: 14,
+  });
+  const grant = {
+    actor: "owner:7735hs",
+    grantSource: "host-grant-intersection" as const,
+    grantedCapabilities: [":host/physical-p5-promote"],
+  };
+  const valRes = store.validateAction(
+    "promotePhysicalHardwareGate",
+    { subjectId: "aiueos", strictHardwareVerified: false, hardwareGateScore: 0 },
+    grant,
+  );
+  const execRes = store.executeAction(
+    "promotePhysicalHardwareGate",
+    { subjectId: "aiueos", strictHardwareVerified: true, hardwareGateScore: 100 },
+    grant,
+  );
+  const storeOk =
+    isValidCidV1(admitted.valueCid) &&
+    valRes.ok === true &&
+    execRes.verdict === "executed" &&
+    execRes.ambientAuthorityMinted === false &&
+    isValidCidV1(execRes.receiptCid);
+  checks.push({
+    id: "sonzai-sdk.pos.store-admission-and-two-phase-action",
+    domain: "sonzai-sdk",
+    polarity: "positive",
+    ok: storeOk,
+    detail: `receiptCid=${execRes.receiptCid}`,
+  });
+
+  // 5 fail-closed negative controls: L0 #inst, CID-kind conflation, :ambient/all, cid-possession, KOTOBA-296
+  const negSpecs: readonly { id: string; code: string; fn: () => unknown }[] = [
+    {
+      id: "sonzai-sdk.neg.l0-reader-tag-refused",
+      code: "oac/non-pure-form-syntax",
+      fn: () => parsePureSForms('(ontology bad (:t #inst "2026-12-16"))'),
+    },
+    {
+      id: "sonzai-sdk.neg.cid-kind-conflation",
+      code: "sonzai/cid-kind-conflation",
+      fn: () =>
+        validateCidSlot(":cid/ontology", {
+          cidKind: ":cid/source-form",
+          cid: maturityMod.ontologyCid,
+        }),
+    },
+    {
+      id: "sonzai-sdk.neg.ambient-capability-refused",
+      code: "sonzai/authority-mint-from-cid",
+      fn: () => validateSonzaiValue(":sonzai/CapabilitySet", [":ambient/all"]),
+    },
+    {
+      id: "sonzai-sdk.neg.cid-possession-authority-refused",
+      code: "sonzai/authority-mint-from-cid",
+      fn: () =>
+        store.executeAction(
+          "promotePhysicalHardwareGate",
+          { subjectId: "aiueos", strictHardwareVerified: false, hardwareGateScore: 0 },
+          { actor: "rogue", grantSource: "cid-possession", grantedCapabilities: [":host/physical-p5-promote"] },
+        ),
+    },
+    {
+      id: "sonzai-sdk.neg.kotoba-296-hardware-conflation",
+      code: "sonzai/kotoba-296-hardware-conflation",
+      fn: () =>
+        store.admitObject("BenchmarkSubject", {
+          subjectId: "aiueos-bad",
+          strictHardwareVerified: false,
+          hardwareGateScore: 1,
+          hardwareDrivers: 14,
+        }),
+    },
+  ];
+
+  let negPassed = 0;
+  for (const spec of negSpecs) {
+    let matched = false;
+    let actual = "UNEXPECTED_ALLOW";
+    try {
+      spec.fn();
+    } catch (err) {
+      if (err instanceof SonzaiValidationError) {
+        actual = err.code;
+        matched = err.code === spec.code;
+      } else {
+        actual = "UNEXPECTED_ERROR";
+      }
+    }
+    if (matched) negPassed++;
+    checks.push({
+      id: spec.id,
+      domain: "sonzai-sdk",
+      polarity: "negative",
+      ok: matched,
+      detail: matched ? `refused=${actual}` : `expected=${spec.code} actual=${actual}`,
+    });
+  }
+
+  const positiveChecksPassed = checks.filter((c) => c.polarity === "positive" && c.ok).length;
+  const ok = checks.every((c) => c.ok);
+  return {
+    summary: {
+      ok,
+      sonzaiOntologyCid: sonzaiMod.ontologyCid,
+      maturityOntologyCid: maturityMod.ontologyCid,
+      cidKindsCount: SONZAI_CID_KINDS.length,
+      positiveChecksPassed,
+      negativeControlsPassed: negPassed,
+      negativeControlsTotal: negSpecs.length,
+    },
+    checks,
+  };
+}
+
+function runSonzaiCodegenDomain(repoRoot: string): {
+  summary: ConformanceReceiptBody["domains"]["sonzaiCodegen"];
+  checks: ConformanceCheckRow[];
+} {
+  const res = runCodegenCli(["--check"], repoRoot);
+  const ok =
+    res.exitCode === 0 &&
+    res.driftedPaths.length === 0 &&
+    res.checkedPaths.length === 3 &&
+    isValidCidV1(res.sonzaiCid) &&
+    isValidCidV1(res.maturityCid);
+  const checks: ConformanceCheckRow[] = [
+    {
+      id: "sonzai-codegen.pos.zero-drift-3-layers",
+      domain: "sonzai-codegen",
+      polarity: "positive",
+      ok,
+      detail: `checked=${res.checkedPaths.length} drifted=${res.driftedPaths.length} sonzaiCid=${res.sonzaiCid} maturityCid=${res.maturityCid}`,
+    },
+  ];
+  return {
+    summary: {
+      ok,
+      sonzaiCid: res.sonzaiCid,
+      maturityCid: res.maturityCid,
+      checkedPathsCount: res.checkedPaths.length,
+      driftedPathsCount: res.driftedPaths.length,
+    },
+    checks,
+  };
+}
+
+function runD6SloKitDomain(repoRoot: string): {
+  summary: ConformanceReceiptBody["domains"]["d6SloKit"];
+  checks: ConformanceCheckRow[];
+} {
+  const res = checkD6SloReadiness(repoRoot, { mode: "check-readiness" });
+  const posOk =
+    res.ok &&
+    res.ontology.userValidationDocVerified &&
+    res.maturityDataFloorPreserved &&
+    res.scores.externalUserValidation === 12 &&
+    res.scores.ecosystemProductionSlo === 8 &&
+    res.d6Gate.requiresOwner === true &&
+    res.sloGate.requiresOwner === true &&
+    res.d6Gate.verifiedExternalUsers === 0;
+  const negOk =
+    res.negativeControlsTotal >= 10 &&
+    res.negativeControlsPassed === res.negativeControlsTotal;
+  const checks: ConformanceCheckRow[] = [
+    {
+      id: "d6-slo-kit.pos.ontology-and-honest-floor-12-8",
+      domain: "d6-slo-kit",
+      polarity: "positive",
+      ok: posOk,
+      detail: `ontCid=${res.ontology.ontologyCid} d6=${res.scores.externalUserValidation} slo=${res.scores.ecosystemProductionSlo} requiresOwner=true`,
+    },
+    {
+      id: "d6-slo-kit.neg.synthetic-and-inflation-refused",
+      domain: "d6-slo-kit",
+      polarity: "negative",
+      ok: negOk,
+      detail: `matched=${res.negativeControlsPassed}/${res.negativeControlsTotal}`,
+    },
+  ];
+  return {
+    summary: {
+      ok: posOk && negOk,
+      ontologyCid: res.ontology.ontologyCid,
+      externalUserValidation: res.scores.externalUserValidation,
+      ecosystemProductionSlo: res.scores.ecosystemProductionSlo,
+      d6RequiresOwner: res.d6Gate.requiresOwner,
+      sloRequiresOwner: res.sloGate.requiresOwner,
+      negativeControlsPassed: res.negativeControlsPassed,
+      negativeControlsTotal: res.negativeControlsTotal,
+      receiptCid: res.digest.dagCborCid,
+    },
+    checks,
+  };
+}
+
 // ── Public Matrix Runner & CLI ──────────────────────────────────────────────
 
 export async function runConformanceMatrix(options: {
@@ -661,12 +1112,18 @@ export async function runConformanceMatrix(options: {
   const lint = runFmtLintDomain(options.repoRoot);
   const inv = runNativeInventoryDomain(options.repoRoot);
   const asyncIo = await runAsyncIoHostDomain();
+  const sonzaiSdk = runSonzaiSdkDomain(options.repoRoot);
+  const sonzaiCodegen = runSonzaiCodegenDomain(options.repoRoot);
+  const d6SloKit = runD6SloKitDomain(options.repoRoot);
 
   const checks: ConformanceCheckRow[] = [
     ...pkg.checks,
     ...lint.checks,
     ...inv.checks,
     ...asyncIo.checks,
+    ...sonzaiSdk.checks,
+    ...sonzaiCodegen.checks,
+    ...d6SloKit.checks,
   ];
   const positiveChecks = checks.filter((c) => c.polarity === "positive").length;
   const negativeChecks = checks.filter((c) => c.polarity === "negative").length;
@@ -677,7 +1134,10 @@ export async function runConformanceMatrix(options: {
     pkg.summary.ok &&
     lint.summary.ok &&
     inv.summary.ok &&
-    asyncIo.summary.ok;
+    asyncIo.summary.ok &&
+    sonzaiSdk.summary.ok &&
+    sonzaiCodegen.summary.ok &&
+    d6SloKit.summary.ok;
 
   const body: ConformanceReceiptBody = {
     schema: KOTOBA_CONFORMANCE_RECEIPT_SCHEMA,
@@ -696,6 +1156,9 @@ export async function runConformanceMatrix(options: {
       fmtLint: lint.summary,
       nativeInventory: inv.summary,
       asyncIoHost: asyncIo.summary,
+      sonzaiSdk: sonzaiSdk.summary,
+      sonzaiCodegen: sonzaiCodegen.summary,
+      d6SloKit: d6SloKit.summary,
     },
     checks,
   };
@@ -703,15 +1166,63 @@ export async function runConformanceMatrix(options: {
   return sealConformanceReceipt(body);
 }
 
+export async function runDualIsaConformanceReceipts(options: {
+  readonly repoRoot: string;
+  readonly mode: "dry-run" | "verify";
+}): Promise<DualIsaConformanceReceipt> {
+  const rDarwin = await runConformanceMatrix({
+    repoRoot: options.repoRoot,
+    mode: options.mode,
+    platform: "darwin-arm64",
+  });
+  const rLinux = await runConformanceMatrix({
+    repoRoot: options.repoRoot,
+    mode: options.mode,
+    platform: "x86_64-linux",
+  });
+  const ok =
+    rDarwin.ok &&
+    rLinux.ok &&
+    verifyConformanceReceiptDigest(rDarwin).ok &&
+    verifyConformanceReceiptDigest(rLinux).ok;
+  const body = {
+    schema: KOTOBA_DUAL_ISA_CONFORMANCE_SCHEMA,
+    mode: options.mode,
+    ok,
+    platforms: ["darwin-arm64", "x86_64-linux"] as const,
+    receipts: {
+      "darwin-arm64": rDarwin,
+      "x86_64-linux": rLinux,
+    },
+  };
+  const dagCborBytes = encodeCanonicalDagCbor(body);
+  const dagCborSha256 = sha256Hex(dagCborBytes);
+  const dagCborCid = cidv1FromSha256Hex(dagCborSha256, CODEC_DAG_CBOR);
+  const canonicalJsonSha256 = sha256Hex(canonicalJson(body));
+  return {
+    ...body,
+    digest: {
+      dagCborByteLength: dagCborBytes.length,
+      dagCborSha256,
+      dagCborCid,
+      canonicalJsonSha256,
+    },
+  };
+}
+
 export async function runCli(
   argv: readonly string[],
   repoRoot: string,
 ): Promise<{
   readonly exitCode: number;
-  readonly receipt: ConformanceReceipt | { readonly ok: false; readonly reason: string };
+  readonly receipt:
+    | ConformanceReceipt
+    | DualIsaConformanceReceipt
+    | { readonly ok: false; readonly reason: string };
 }> {
   const dryRun = argv.includes("--dry-run");
   const verify = argv.includes("--verify");
+  const dualIsa = argv.includes("--dual-isa");
   const platIdx = argv.indexOf("--platform");
   const platform = platIdx >= 0 ? argv[platIdx + 1] : undefined;
   const inIdx = argv.indexOf("--input");
@@ -719,7 +1230,7 @@ export async function runCli(
 
   if (!dryRun && !verify) {
     throw new Error(
-      "Usage: node tools/kotoba-conformance-runner.mts (--dry-run | --verify [--input <receipt.json>]) [--platform <tag>]",
+      "Usage: node tools/kotoba-conformance-runner.mts (--dry-run | --verify [--input <receipt.json>]) [--platform <tag>] [--dual-isa]",
     );
   }
 
@@ -733,6 +1244,14 @@ export async function runCli(
       return { exitCode: 1, receipt: { ok: false, reason: "Input conformance receipt reports ok=false" } };
     }
     return { exitCode: 0, receipt: parsed };
+  }
+
+  if (dualIsa) {
+    const dual = await runDualIsaConformanceReceipts({
+      repoRoot,
+      mode: dryRun ? "dry-run" : "verify",
+    });
+    return { exitCode: dual.ok ? 0 : 1, receipt: dual };
   }
 
   const receipt = await runConformanceMatrix({

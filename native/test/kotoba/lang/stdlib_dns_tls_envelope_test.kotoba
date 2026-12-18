@@ -1,0 +1,141 @@
+;; Native Amu-selfhost conformance test suite for kotoba.lang.stdlib-dns-tls-envelope
+;; (KOTOBA-987 / KOTOBA-989 / KOTOBA-1045 / ADR-2608130100 / ADR-0093).
+;; Returns total failure count (0 = all pass).
+(ns kotoba.lang.stdlib-dns-tls-envelope-test
+  (:require [kotoba.lang.stdlib-dns-tls-envelope :as dte]
+            [kotoba.lang.pkg-lock-verifier :as plv]))
+
+(defn- check [b :bool] :i64 (if b 0 1))
+(defn- kw [k :keyword] :document (document-keyword k))
+
+(defn- at [m :document k :keyword] :document
+  (option-value-of [:option :document] (document-get m (kw k)) (document-null)))
+
+(defn- kw-of [d :document] :keyword
+  (option-value-of [:option :keyword] (document-keyword-value d) :none))
+
+(defn- i64-of [d :document] :i64
+  (option-value-of [:option :i64] (document-i64-value d) 0))
+
+(defn- verdict-is? [res :document v :keyword c :keyword] :bool
+  (and (= v (kw-of (at res :verdict)))
+       (= c (kw-of (at res :code)))))
+
+(defn- test-ssrf-and-tls-versions [] :i64
+  (+ (check (= :ssrf/cgnat-100-64 (dte/classify-ssrf-cidr "100.64.0.1")))
+     (check (= :ssrf/cgnat-100-64 (dte/classify-ssrf-cidr "100.127.255.254")))
+     (check (= :ssrf/cgnat-100-64 (dte/classify-ssrf-cidr "::ffff:100.64.0.1")))
+     (check (= :ssrf/public-ok (dte/classify-ssrf-cidr "100.128.0.1")))
+     (check (= :ssrf/multicast-reserved (dte/classify-ssrf-cidr "224.0.0.1")))
+     (check (= :ssrf/ipv6-multicast (dte/classify-ssrf-cidr "ff02::1")))
+     (check (= :ssrf/link-local-metadata (dte/classify-ssrf-cidr "169.254.169.254")))
+     (check (= :ssrf/rfc1918-10 (dte/classify-ssrf-cidr "10.0.0.1")))
+     (check (= :ssrf/public-ok (dte/classify-ssrf-cidr "172.15.255.254")))
+     (check (= :ssrf/public-ok (dte/classify-ssrf-cidr "registry.kotoba-lang.org")))
+     (check (= 13 (dte/tls-version-rank "TLSv1.3")))
+     (check (= 12 (dte/tls-version-rank "TLSv1.2")))
+     (check (= 11 (dte/tls-version-rank "TLSv1.1")))
+     (check (dte/tls-version-admitted? "TLSv1.2" "TLSv1.3" "TLSv1.3"))
+     (check (dte/tls-version-admitted? "TLSv1.2" "TLSv1.3" "TLSv1.2"))
+     (check (not (dte/tls-version-admitted? "TLSv1.1" "TLSv1.3" "TLSv1.2")))
+     (check (not (dte/tls-version-admitted? "TLSv1.3" "TLSv1.3" "TLSv1.2")))
+     (check (not (dte/tls-version-admitted? "TLSv1.3" "TLSv1.2" "TLSv1.3")))))
+
+(defn- test-dns-admission [] :i64
+  (let [pol-off (dte/make-dns-tls-policy :off false (document-edn-read "[\"registry.kotoba-lang.org\"]") (document-edn-read "[443]") "TLSv1.2" 65536)
+        pol-pub (dte/make-dns-tls-policy :allowlisted false (document-edn-read "[\"registry.kotoba-lang.org\"]") (document-edn-read "[443]") "TLSv1.2" 65536)
+        pol-lb (dte/make-dns-tls-policy :allowlisted true (document-edn-read "[\"localhost\"]") (document-edn-read "[443]") "TLSv1.2" 65536)
+        q-pub (document-edn-read "{:record-type :a :hostname \"registry.kotoba-lang.org\" :resolved-ips [\"93.184.216.34\"]}")
+        q-lb (document-edn-read "{:record-type :lookup :hostname \"localhost\" :resolved-ips [\"127.0.0.1\" \"::1\"]}")
+        q-bad-rt (document-edn-read "{:record-type :any :hostname \"registry.kotoba-lang.org\"}")
+        q-unlisted (document-edn-read "{:record-type :a :hostname \"evil.example.org\"}")
+        q-gftd (document-edn-read "{:record-type :a :hostname \"api.gftd.org\"}")
+        q-rebind-meta (document-edn-read "{:record-type :a :hostname \"registry.kotoba-lang.org\" :resolved-ips [\"169.254.169.254\"]}")
+        q-rebind-cgnat (document-edn-read "{:record-type :a :hostname \"registry.kotoba-lang.org\" :resolved-ips [\"100.64.1.2\"]}")]
+    (+
+      (check (verdict-is? (dte/evaluate-dns-query pol-pub q-pub) :allow :dns/admitted))
+      (check (verdict-is? (dte/evaluate-dns-query pol-lb q-lb) :allow :dns/admitted))
+      (check (verdict-is? (dte/evaluate-dns-query pol-off q-pub) :deny :dns/egress-denied))
+      (check (verdict-is? (dte/evaluate-dns-query pol-pub q-bad-rt) :deny :dns/invalid-record-type))
+      (check (verdict-is? (dte/evaluate-dns-query pol-pub q-unlisted) :deny :dns/host-not-allowlisted))
+      (check (verdict-is? (dte/evaluate-dns-query pol-pub q-gftd) :deny :dns/forbidden-host))
+      (check (verdict-is? (dte/evaluate-dns-query pol-pub q-rebind-meta) :deny :dns/ssrf-blocked))
+      (check (verdict-is? (dte/evaluate-dns-query pol-pub q-rebind-cgnat) :deny :dns/ssrf-blocked))
+      (check (verdict-is? (dte/evaluate-dns-query (dte/make-dns-tls-policy :allowlisted false (document-edn-read "[\"localhost\"]") (document-edn-read "[443]") "TLSv1.2" 65536) q-lb) :deny :dns/ssrf-blocked))
+      (check (verdict-is? (dte/evaluate-dns-query (dte/make-dns-tls-policy :allowlisted false (document-edn-read "[\"*\"]") (document-edn-read "[443]") "TLSv1.2" 65536) q-pub) :deny :dns/wildcard-forbidden)))))
+
+(defn- test-tls-envelope [] :i64
+  (let [pol-off (dte/make-dns-tls-policy :off false (document-edn-read "[\"registry.kotoba-lang.org\"]") (document-edn-read "[443]") "TLSv1.2" 4096)
+        pol-pub (dte/make-dns-tls-policy :allowlisted false (document-edn-read "[\"registry.kotoba-lang.org\"]") (document-edn-read "[443]") "TLSv1.2" 4096)
+        pol-lb (dte/make-dns-tls-policy :allowlisted true (document-edn-read "[\"127.0.0.1\"]") (document-edn-read "[8443]") "TLSv1.2" 4096)
+        r-pub (document-edn-read "{:host \"registry.kotoba-lang.org\" :port 443 :verify-peer true :min-version \"TLSv1.2\" :max-version \"TLSv1.3\" :negotiated-version \"TLSv1.3\" :payload-bytes 512 :secrets-exposed 0 :contains-secret false}")
+        r-lb (document-edn-read "{:host \"127.0.0.1\" :port 8443 :verify-peer true :min-version \"TLSv1.2\" :negotiated-version \"TLSv1.2\" :payload-bytes 128 :secrets-exposed 0}")
+        r-8788 (document-edn-read "{:host \"registry.kotoba-lang.org\" :port 8788 :verify-peer true :payload-bytes 10}")
+        r-gftd (document-edn-read "{:host \"osdk.gftd.org\" :port 443 :verify-peer true :payload-bytes 10}")
+        r-unlisted (document-edn-read "{:host \"other.example.com\" :port 443 :verify-peer true :payload-bytes 10}")
+        r-badport (document-edn-read "{:host \"registry.kotoba-lang.org\" :port 8443 :verify-peer true :payload-bytes 10}")
+        r-nopeer (document-edn-read "{:host \"registry.kotoba-lang.org\" :port 443 :verify-peer false :payload-bytes 10}")
+        r-tls11 (document-edn-read "{:host \"registry.kotoba-lang.org\" :port 443 :verify-peer true :min-version \"TLSv1.1\" :payload-bytes 10}")
+        r-big (document-edn-read "{:host \"registry.kotoba-lang.org\" :port 443 :verify-peer true :payload-bytes 4097}")
+        r-sec (document-edn-read "{:host \"registry.kotoba-lang.org\" :port 443 :verify-peer true :payload-bytes 10 :contains-secret true}")
+        r-rebind (document-edn-read "{:host \"registry.kotoba-lang.org\" :resolved-ip \"100.64.0.1\" :port 443 :verify-peer true :payload-bytes 10}")]
+    (+
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-pub) :allow :tls/admitted))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-lb r-lb) :allow :tls/admitted))
+      (check (= 0 (i64-of (at (dte/evaluate-tls-envelope pol-pub r-pub) :secrets-exposed))))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-off r-pub) :deny :tls/egress-denied))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-8788) :deny :tls/forbidden-port-8788))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-gftd) :deny :tls/forbidden-gftd-host))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-unlisted) :deny :tls/host-not-allowlisted))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-badport) :deny :tls/port-not-allowlisted))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-nopeer) :deny :tls/peer-verify-disabled))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-tls11) :deny :tls/version-insecure))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-big) :deny :tls/payload-budget-exceeded))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-sec) :deny :tls/secret-exposure-refused))
+      (check (verdict-is? (dte/evaluate-tls-envelope pol-pub r-rebind) :deny :tls/ssrf-blocked)))))
+
+(defn- test-signed-release-envelope [] :i64
+  (let [psha (plv/compute-module-sha256 "hello")
+        pcid (plv/compute-def-cid psha)
+        trust (document-edn-read "{:quorum-k 2 :trusted-keys [\"pub-a:k1\" \"pub-b:k1\" \"pub-c:k1\"] :revoked-keys [\"pub-rev:k0\"]}")
+        t-dar (document-map (kw :isa) (document-string "darwin-arm64") (kw :sha256) (document-string psha) (kw :cid) (document-string pcid))
+        t-lin (document-map (kw :isa) (document-string "x86_64-linux") (kw :sha256) (document-string psha) (kw :cid) (document-string pcid))
+        targets-dual (document-vector t-dar t-lin)
+        targets-single (document-vector t-dar)
+        sig-a (document-edn-read "{:alg \"Ed25519\" :key-id \"pub-a:k1\" :publisher \"pub-a\" :sig-valid true}")
+        sig-b (document-edn-read "{:alg \"Ed25519\" :key-id \"pub-b:k1\" :publisher \"pub-b\" :sig-valid true}")
+        sig-rev (document-edn-read "{:alg \"Ed25519\" :key-id \"pub-rev:k0\" :publisher \"pub-rev\" :sig-valid true}")
+        sig-rogue (document-edn-read "{:alg \"Ed25519\" :key-id \"rogue:k9\" :publisher \"rogue\" :sig-valid true}")
+        sig-bad (document-edn-read "{:alg \"Ed25519\" :key-id \"pub-b:k1\" :publisher \"pub-b\" :sig-valid false}")
+        env-ok (document-map
+                 (kw :schema) (document-string "kotoba.release-envelope.v1")
+                 (kw :payload-sha256) (document-string psha)
+                 (kw :payload-cid) (document-string pcid)
+                 (kw :require-dual-isa) (document-bool true)
+                 (kw :targets) targets-dual
+                 (kw :signatures) (document-vector sig-a sig-b))
+        env-bad-schema (document-assoc env-ok (kw :schema) (document-string "bad.v0"))
+        env-bad-cid (document-assoc env-ok (kw :payload-cid) (document-string "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"))
+        env-single-isa (document-assoc env-ok (kw :targets) targets-single)
+        env-revoked (document-assoc env-ok (kw :signatures) (document-vector sig-a sig-rev))
+        env-rogue (document-assoc env-ok (kw :signatures) (document-vector sig-a sig-rogue))
+        env-badsig (document-assoc env-ok (kw :signatures) (document-vector sig-a sig-bad))
+        env-dup (document-assoc env-ok (kw :signatures) (document-vector sig-a sig-a))
+        env-lowq (document-assoc env-ok (kw :signatures) (document-vector sig-a))]
+    (+
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-ok) :allow :env/admitted))
+      (check (= 2 (i64-of (at (dte/evaluate-signed-release-envelope trust env-ok) :valid-signers))))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-bad-schema) :deny :env/invalid-schema))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-bad-cid) :deny :env/payload-cid-mismatch))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-single-isa) :deny :env/missing-dual-isa-target))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-revoked) :deny :env/revoked-signer-key))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-rogue) :deny :env/untrusted-signer-key))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-badsig) :deny :env/invalid-signature))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-dup) :deny :env/duplicate-signer-key))
+      (check (verdict-is? (dte/evaluate-signed-release-envelope trust env-lowq) :deny :env/insufficient-quorum)))))
+
+(defn main [] :i64
+  (+ (test-ssrf-and-tls-versions)
+     (test-dns-admission)
+     (test-tls-envelope)
+     (test-signed-release-envelope)))

@@ -1,0 +1,1399 @@
+// Gap ontology for the Kotoba / Amu / AIUEOS stack (KOTOBA-1045, Orca item 1172).
+//
+// It answers "what work is left, in what order, and how far does it get us without
+// the owner" as data, not prose:
+//
+//   GapNode     one unit of remaining work: stack, score deltas, cost, repo and lock
+//               files, prerequisites, state, and the owner gate if it has one.
+//   TOC trees   CRT / EC / FRT / NBR / PRT / TT objects linked to GapNode ids.
+//   Route       ADR-0012-style multi-path Dijkstra over the prerequisite DAG. Owner-
+//               gated nodes, and every node that needs one transitively, are isolated:
+//               they never appear on the agent route and their points are never
+//               counted in the agent ceiling.
+//
+// Scores are never copied by hand. Current scores and rubrics come from
+// maturity-data.mts and scoreVector (compute.mts); roadmap deltas come from the
+// roadmap steps there; the AIUEOS deltas come from the CompatSurface instances in
+// lang/aiueos-aosp-compat-ontology.kotoba by the headroom rule in osSurfaceDeltas.
+// What is hand-authored here is structural: which surfaces form one lever, which
+// repo and files a lever locks, lever states with their PR refs, and the owner-gate
+// features. Each of those carries a ref.
+//
+// Nothing in this module grants authority or changes a score in maturity-data.mts.
+// The route is a proposal (proposalOnly); KOTOBA-296 stays in force.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { scoreVector } from "./compute.mts";
+import { ALL_DOMAINS } from "./maturity-data.mts";
+import type { DomainDataset, RoadmapStep } from "./ontology.mts";
+import { parsePureSForms, sformNodeToJs } from "../../tools/sonzai-sdk.mts";
+
+export const GAP_TOC_SCHEMA = "kotoba.gap-toc/v1" as const;
+export const GAP_TOC_AS_OF = "2026-12-18" as const;
+export const GAP_TOC_SCOPE = "codex:KOTOBA-1045" as const;
+export const GOAL_SCORE = 98;
+
+export type StackId = "kotoba" | "amu" | "aiueos";
+export const STACKS: readonly StackId[] = ["kotoba", "amu", "aiueos"];
+const STACK_DOMAIN: Record<StackId, DomainDataset["domain"]> = { kotoba: "language", amu: "compiler", aiueos: "os" };
+
+// ---------------------------------------------------------------- owner gates
+
+/** Mirror of west-manifest docs/process-cycle/ontology/autonomous-org-policy.mts (origin/main e328d57). */
+export type GateClass = "a" | "b" | "c";
+export type GateFeatures = {
+  physicalPresence: boolean;
+  legalOrContract: boolean;
+  realMoney: boolean;
+  thirdPartyImpact: boolean;
+};
+
+/** Same rule as autonomous-org-policy.mts#classifyGate: physical wins, then legal/money/third party. */
+export function classifyGate(f: GateFeatures): GateClass {
+  for (const k of ["physicalPresence", "legalOrContract", "realMoney", "thirdPartyImpact"] as const) {
+    if (typeof f[k] !== "boolean") throw Error(`gate feature ${k} must be an explicit boolean`);
+  }
+  if (f.physicalPresence) return "b";
+  if (f.legalOrContract || f.realMoney || f.thirdPartyImpact) return "c";
+  return "a";
+}
+
+/** routeGate results observed against GATE_INVENTORY digest 1495a6d5… (west-manifest 57f8fede, #403). */
+export type GateRoute = "owner-one-step" | "fail-closed-unknown-gate" | "owner-gate-until-wave" | "owner-hold";
+
+export interface OwnerGate {
+  /** GATE_INVENTORY id, or a proposed id that routeGate does not know (fails closed). */
+  readonly gateId: string;
+  readonly features: GateFeatures;
+  readonly route: GateRoute;
+  readonly ownerOneStep: string;
+  readonly ref: string;
+}
+
+const GATE = {
+  p5Physical: {
+    gateId: "hardware-power-and-cabling",
+    features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-one-step",
+    ownerOneStep: "Power and cable the prepared 7735HS for the P5 boot; KOTOBA-296 stays requiresOwner until the receipt is admitted.",
+    ref: "KOTOBA-296 / KOTOBA-1036; autonomous-org-policy.mts GATE_INVENTORY#hardware-power-and-cabling",
+  },
+  externalHumans: {
+    gateId: "contact-individual",
+    features: { physicalPresence: false, legalOrContract: false, realMoney: false, thirdPartyImpact: true },
+    route: "owner-one-step",
+    ownerOneStep: "Approve sending the prepared recruitment message (D6 external users / external SLO adopters).",
+    ref: "KOTOBA-154 recruitment rule; GATE_INVENTORY#contact-individual",
+  },
+  marketplaceCredential: {
+    gateId: "credential-provisioning",
+    features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-one-step",
+    ownerOneStep: "Approve the passkey / 2FA prompt that creates the IDE marketplace publisher token.",
+    ref: "KOTOBA-988; GATE_INVENTORY#credential-provisioning",
+  },
+  portAllowlist: {
+    gateId: "amu-adr0400-port-allowlist",
+    features: { physicalPresence: false, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-hold",
+    ownerOneStep: "Decide whether out-u8 COM1 (0x3f8..) and 0xf4 join the ADR 0400 literal port allowlist (today E7107).",
+    ref: "amu ADR 0400 (owner decision JUN-600); GATE_INVENTORY#amu-adr0400-port-allowlist owner-hold, 'no change for now' (owner 2026-12-18)",
+  },
+  windowsLicence: {
+    gateId: "external-contract-or-submission",
+    features: { physicalPresence: false, legalOrContract: true, realMoney: false, thirdPartyImpact: true },
+    route: "owner-one-step",
+    ownerOneStep: "Sign the prepared Windows evaluation licence.",
+    ref: "amu-s2 matrix: Windows PE32+ native run needs an evaluation licence (contract)",
+  },
+  publisherKeys: {
+    gateId: "credential-provisioning",
+    features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-one-step",
+    ownerOneStep: "Approve creating the prepared non-exportable registry publisher keys on 21mbp and registering their public fingerprints in KeyCustody (owner-gates-policy.mts REGISTERED_RELEASE_KEYS).",
+    ref: "KOTOBA-989; GATE_INVENTORY#credential-provisioning; gap-toc decision kotoba-1045-lang-s3-publisher-keys",
+  },
+  iosSigning: {
+    gateId: "credential-provisioning",
+    features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-one-step",
+    ownerOneStep: "Approve the passkey / 2FA prompt that creates the iOS developer signing identity.",
+    ref: "amu-s2 matrix: iOS native run needs a developer signing identity (credential)",
+  },
+  androidPhysical: {
+    gateId: "hardware-power-and-cabling",
+    features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-one-step",
+    ownerOneStep: "Attach an inventoried Comet Q or Lab LAN Android device (owner rule 16); the moto g05 on 21mbp USB is neither and stays untouched.",
+    ref: "ADR 0410 L1 Android physical; owner-gates-policy.mts rule 16",
+  },
+} as const satisfies Record<string, OwnerGate>;
+
+// ---------------------------------------------------------------- GapNode
+
+export type GapState = "done" | "in-progress" | "blocked" | "open";
+
+export interface GapNode {
+  readonly id: string;
+  readonly stack: StackId;
+  readonly title: string;
+  /** Dimension deltas on this stack's rubric, before caps. */
+  readonly deltas: Readonly<Record<string, number>>;
+  /** Compat-surface remaining strict bp this node closes (AIUEOS only). */
+  readonly bp: number;
+  /** Agent effort (same unit as RoadmapStep.effort and CompatSurface :effort-cost). */
+  readonly effort: number;
+  readonly repo: string;
+  readonly lockFiles: readonly string[];
+  readonly prerequisites: readonly string[];
+  readonly state: GapState;
+  readonly stateRef: string;
+  /** Lane that holds the node now (dispatch id), if any. */
+  readonly heldBy?: string;
+  readonly ownerGate?: OwnerGate;
+  readonly covers: readonly string[];
+  readonly source: string;
+}
+
+export function requiresOwner(n: GapNode): boolean {
+  return n.ownerGate !== undefined;
+}
+
+// ---------------------------------------------------------------- inputs
+
+function domainFor(stack: StackId): DomainDataset {
+  const d = ALL_DOMAINS.find((x) => x.domain === STACK_DOMAIN[stack]);
+  if (!d) throw Error(`no domain for ${stack}`);
+  return d;
+}
+
+export function currentScores(stack: StackId): Record<string, number> {
+  const d = domainFor(stack);
+  const s = d.subjects.find((x) => x.subjectId === d.targetSubjectId);
+  if (!s) throw Error(`no target subject for ${stack}`);
+  return { ...s.scores };
+}
+
+function roadmapStep(stack: StackId, stepId: string): RoadmapStep {
+  const st = domainFor(stack).roadmapSteps.find((x) => x.stepId === stepId);
+  if (!st) throw Error(`roadmap step ${stepId} missing from maturity-data.mts`);
+  return st;
+}
+
+function stepDeltas(st: RoadmapStep, scale = 1): Record<string, number> {
+  const out: Record<string, number> = { [st.dimensionId]: st.scoreDelta * scale };
+  for (const [k, v] of Object.entries(st.additionalDeltas ?? {})) out[k] = (out[k] ?? 0) + v * scale;
+  return out;
+}
+
+export interface CompatSurface {
+  readonly id: string;
+  readonly layer: string;
+  readonly weightBp: number;
+  readonly strictBp: number;
+  readonly effort: number;
+  readonly dependsOn: readonly string[];
+  readonly qualificationState: string;
+}
+
+export function readCompatSurfaces(repoRoot: string): CompatSurface[] {
+  const src = readFileSync(join(repoRoot, "lang/aiueos-aosp-compat-ontology.kotoba"), "utf8");
+  const top = sformNodeToJs(parsePureSForms(src)[0]!) as unknown[];
+  const out: CompatSurface[] = [];
+  for (const f of top) {
+    if (!Array.isArray(f) || f[0] !== "instance" || f[1] !== ":aiueos/CompatSurface") continue;
+    const p = Object.fromEntries((f.slice(3) as unknown[][]).map((c) => [c[0], c[1]])) as Record<string, unknown>;
+    const strip = (s: unknown) => String(s).replace(/^:surface\//, "");
+    out.push({
+      id: strip(f[2]),
+      layer: String(p[":layer-ref"]).replace(/^:layer\//, ""),
+      weightBp: Number(p[":surface-weight-bp"]),
+      strictBp: Number(p[":strict-compat-bp"]),
+      effort: Number(p[":effort-cost"]),
+      dependsOn: ((p[":depends-on"] as unknown[]) ?? []).map(strip),
+      qualificationState: String(p[":qualification-state"]).replace(/^:/, ""),
+    });
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * Which OS rubric dimension a compat surface moves. L0 kernel codegen and L2 memory
+ * feed kernel isolation; the L2 scheduler, L3 and the L4 IPC surfaces feed the
+ * scheduler/IPC/syscall ABI; L1 and the L4 security surfaces feed verified boot; the
+ * L2 driver surfaces and the vendor BSP feed hardware drivers; L5 HALs through L9 apps
+ * (and the user-space dynamic-ELF surface) feed runtime compatibility; CTS/VTS feeds the
+ * oracle dimension.
+ */
+export function surfaceDimension(id: string): string {
+  if (id === "l0-amu-dynamic-elf-pic") return "runtimeAppCompat";
+  if (id.startsWith("l0-") || id === "l2-pmm-vmm-wx-paging") return "kernelMemoryIsolation";
+  if (id === "l2-storage-net-block-drivers" || id === "l2-gpu-input-audio-drivers" || id === "l5-vendor-bsp-qcom-moto") return "hardwareDrivers";
+  if (id === "l2-preemptive-sched-smp-irq" || id.startsWith("l3-") || id === "l4-binder-ipc-driver" || id === "l4-ashmem-dmabuf-shared-mem") return "schedIpcSyscallAbi";
+  if (id.startsWith("l1-") || id === "l4-selinux-grant-bridge" || id === "l4-keystore-keymint-trusty") return "securityVerifiedBoot";
+  if (id === "l9-cts-vts-android-vm-oracle") return "oracleVerificationCi";
+  return "runtimeAppCompat";
+}
+
+/**
+ * Headroom rule: a dimension's headroom (100 - current score) is shared among the
+ * surfaces mapped to it in proportion to each surface's remaining strict bp
+ * (weight - strict). Closing every surface of a dimension takes it to 100 at most;
+ * the KOTOBA-296 cap is applied later, when deltas are applied.
+ */
+export function osSurfaceDeltas(surfaces: readonly CompatSurface[]): Map<string, { dimension: string; delta: number; remainingBp: number }> {
+  const scores = currentScores("aiueos");
+  const byDim = new Map<string, number>();
+  for (const s of surfaces) byDim.set(surfaceDimension(s.id), (byDim.get(surfaceDimension(s.id)) ?? 0) + (s.weightBp - s.strictBp));
+  const out = new Map<string, { dimension: string; delta: number; remainingBp: number }>();
+  for (const s of surfaces) {
+    const dim = surfaceDimension(s.id);
+    const rem = s.weightBp - s.strictBp;
+    const total = byDim.get(dim)!;
+    out.set(s.id, { dimension: dim, remainingBp: rem, delta: total > 0 ? ((100 - scores[dim]!) * rem) / total : 0 });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- lever table (structure only)
+
+const KOTOBA = "kotoba-lang/kotoba";
+const AMU = "kotoba-lang/amu";
+const LANG = "kotoba-lang/kotoba-lang";
+const OS_LOCK = "lib/kotoba.aiueos/local-changes.json";
+const OS_LANE = "dispatch:ctx_e91a5597ff43";
+
+interface OsLeverSpec {
+  id: string;
+  title: string;
+  surfaces: string[];
+  lockFiles: string[];
+  state: GapState;
+  stateRef: string;
+  heldBy?: string;
+  extraPrereqs?: string[];
+  ownerGate?: OwnerGate;
+  covers?: string[];
+}
+
+/** AIUEOS levers: groups of compat surfaces that land as one change in one repo. */
+const OS_LEVERS: readonly OsLeverSpec[] = [
+  { id: "os-x86-kernel-codegen", title: "Amu x86_64 kernel codegen surface on the AIUEOS route", surfaces: ["l0-amu-x86-64-kernel-codegen"], lockFiles: [OS_LOCK], state: "blocked", stateRef: "constraint amu-xg-scalar-and-legacy-provenance; :implemented-partial. Stopped 2026-12-18 on amu (docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218): cross-host F1=F2=F3 is closed (amu-s1, amu 490f4e19e) and :f64 private helpers compile, but the kernel object route still refuses :string and :f64-typed exports with E7102 at amu 4ebbe9a7", extraPrereqs: ["amu-x86-kernel-object-string-f64-export"] },
+  { id: "os-aarch64-smp-kernel", title: "AArch64 kernel codegen and SMP / MMIO / sysreg on the Amu route", surfaces: ["l0-amu-aarch64-kernel-codegen", "l0-amu-smp-mmio-sysreg"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-no-aarch64-kernel-et-rel" },
+  { id: "os-uefi-pe32-boot", title: "UEFI PE32+ boot on the Amu route", surfaces: ["l1-uefi-pe32-boot"], lockFiles: [OS_LOCK], state: "open", stateRef: "qemu-only today" },
+  { id: "os-cfree-pmm-vmm", title: "C-free PMM / VMM / W^X paging", surfaces: ["l2-pmm-vmm-wx-paging"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint aiueos-c-tcb-62392-loc" },
+  // The handoff's "syscall/VFS/SMP" lever is two nodes: the OaC makes l3-vfs depend on
+  // l2-storage-net, which depends on l2-sched, so one node would be a cycle.
+  { id: "os-smp-sched-syscall", title: "Preemptive SMP scheduler and the Linux syscall ABI", surfaces: ["l2-preemptive-sched-smp-irq", "l3-linux-syscall-compat"], lockFiles: [OS_LOCK], state: "in-progress", stateRef: "handoff msg_aa1d05ba940d (2026-12-18)", heldBy: OS_LANE, covers: ["syscall/VFS/SMP sched: SMP + syscall"] },
+  { id: "os-vfs-proc-sys-dev", title: "/proc /sys /dev VFS (after the block drivers, per the OaC)", surfaces: ["l3-vfs-proc-sys-dev-fs"], lockFiles: [OS_LOCK], state: "in-progress", stateRef: "handoff msg_aa1d05ba940d (2026-12-18)", heldBy: OS_LANE, covers: ["syscall/VFS/SMP sched: VFS"] },
+  { id: "os-virtio-e1000e", title: "virtio / e1000e storage, net, GPU and input drivers on KVM (capped at hardwareDrivers 15 by KOTOBA-296)", surfaces: ["l2-storage-net-block-drivers", "l2-gpu-input-audio-drivers"], lockFiles: [OS_LOCK], state: "in-progress", stateRef: "kotoba#1438 (52d9e236c2c6b989ad12d7ce0d7da1cd0fb1a073): C-free Kotoba e1000e NIC driver on the M3 boot path, gad KVM + TCG (hardwareDrivers 14 -> 15, the KOTOBA-296 cap); virtio, storage, GPU and input drivers open", heldBy: OS_LANE },
+  { id: "os-binder-ashmem", title: "Binder IPC driver and ashmem / dma-buf", surfaces: ["l4-binder-ipc-driver", "l4-ashmem-dmabuf-shared-mem"], lockFiles: [OS_LOCK], state: "in-progress", stateRef: "unblocked by kotoba#1437; handoff msg_aa1d05ba940d", heldBy: OS_LANE },
+  { id: "os-avb2-ab-kvm", title: "AVB 2.0 verified boot and A/B OTA recovery on KVM", surfaces: ["l1-avb2-verified-boot", "l1-ab-ota-recovery"], lockFiles: [OS_LOCK], state: "in-progress", stateRef: "stopped 2026-12-18 on the route's prerequisites (os-uefi-pe32-boot -> amu nodes); fixture and trusted-key RSA object kept on kotoba branch feat/kotoba-1045-o1-avb2-ab, not booted", heldBy: OS_LANE },
+  { id: "os-init-netstack", title: "Android init.rc and network stack", surfaces: ["l3-android-init-rc-netstack"], lockFiles: [OS_LOCK], state: "open", stateRef: "" },
+  { id: "os-selinux-keymint", title: "SELinux grant bridge and Keystore / KeyMint (software, KVM)", surfaces: ["l4-selinux-grant-bridge", "l4-keystore-keymint-trusty"], lockFiles: [OS_LOCK], state: "open", stateRef: "TEE KeyMint on 7735HS stays with the P5 gate" },
+  { id: "os-bionic-linker", title: "Bionic libc ABI, dynamic linker namespaces and user-space dynamic ELF", surfaces: ["l0-amu-dynamic-elf-pic", "l6-bionic-libc-musl-abi", "l6-dynamic-linker-namespace"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-static-elf-only" },
+  { id: "os-treble-hal", title: "Treble / VINTF / AIDL, graphics-composer-audio and connectivity HALs", surfaces: ["l5-treble-vintf-aidl-infra", "l5-graphics-composer-audio-hal", "l5-connectivity-sensors-power-hal"], lockFiles: [OS_LOCK], state: "open", stateRef: "" },
+  { id: "os-zygote-art-apk", title: "Zygote fork, ART / DEX runtime and APK verifier", surfaces: ["l6-zygote-app-process-fork", "l7-art-dex-runtime", "l7-apk-verifier-package-installer"], lockFiles: [OS_LOCK], state: "open", stateRef: "roadmap os-o4" },
+  { id: "os-webview", title: "WebView engine (the Awai VM runs WebView 149; the policy floor is 157)", surfaces: ["l7-webview-browser-engine"], lockFiles: [OS_LOCK], state: "blocked", stateRef: "WebView 149 < 157; constraint amu-xg-scalar-and-legacy-provenance" },
+  { id: "os-ext-native-libs", title: "Third-party native libraries", surfaces: ["l7-external-thirdparty-native-libs"], lockFiles: [OS_LOCK], state: "open", stateRef: "" },
+  { id: "os-system-server", title: "SurfaceFlinger / InputFlinger, system_server, LineageOS 24 SDK extensions and system apps", surfaces: ["l8-surfaceflinger-inputflinger", "l8-system-server-ams-wms-pms", "l8-lineageos24-sdk-extensions", "l8-aosp-system-apps-providers"], lockFiles: [OS_LOCK], state: "open", stateRef: "" },
+  { id: "os-awai-apps", title: "Awai home / store apps and Manimani Bots on Awai FS", surfaces: ["l9-awai-home-store-apps", "l9-manimani-bots-awai-fs"], lockFiles: [OS_LOCK], state: "open", stateRef: "" },
+  { id: "os-cts-vts-full", title: "Gate K: full CTS / VTS differential oracle on the Android VM", surfaces: ["l9-cts-vts-android-vm-oracle"], lockFiles: [OS_LOCK], state: "open", stateRef: "kotoba-lang#987..#989 widened subset; full run open" },
+  { id: "os-vendor-bsp-7735hs", title: "Vendor BSP on physical devices (7735HS ACPI, Radeon 680M, real NICs)", surfaces: ["l5-vendor-bsp-qcom-moto"], lockFiles: [OS_LOCK], state: "blocked", stateRef: "KOTOBA-296 physicalScorePct=0", ownerGate: GATE.p5Physical },
+];
+
+/** Selfhost constraints with an owning repo become prerequisites on the node that removes them. */
+const CONSTRAINT_NODE: Readonly<Record<string, string>> = {
+  "l0-amu-aarch64-kernel-codegen": "amu-s2-aarch64-smp-mmio",
+  "l0-amu-smp-mmio-sysreg": "amu-s2-aarch64-smp-mmio",
+  "l0-amu-dynamic-elf-pic": "amu-s3-dynamic-elf64-pic-plt-got",
+  "l0-amu-x86-64-kernel-codegen": "amu-x86-system-insns",
+};
+
+// ---------------------------------------------------------------- node derivation
+
+function roadmapNode(stack: StackId, stepId: string, extra: Partial<GapNode> & { repo: string; lockFiles: string[]; state: GapState; stateRef: string; covers: string[] }, scale = 1): GapNode {
+  const st = roadmapStep(stack, stepId);
+  return {
+    id: stepId,
+    stack,
+    title: st.title,
+    deltas: stepDeltas(st, scale),
+    bp: 0,
+    effort: st.effort,
+    prerequisites: [...st.dependsOn],
+    source: `maturity-data.mts roadmap step ${stepId} (${st.linearRef})`,
+    ...extra,
+  };
+}
+
+export function deriveGapNodes(repoRoot: string): GapNode[] {
+  const surfaces = readCompatSurfaces(repoRoot);
+  const surfaceById = new Map(surfaces.map((s) => [s.id, s]));
+  const deltas = osSurfaceDeltas(surfaces);
+  const nodes: GapNode[] = [];
+
+  // Kotoba (language). lang-s2's verification gate has three clauses (type hover,
+  // marketplace distribution, diagnostic catalog); the one that needs a publisher
+  // credential carries 1/3 of the step and is owner-gated.
+  nodes.push(roadmapNode("kotoba", "lang-s1-kotoba-987-surface-stdlib", { repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], state: "open", stateRef: "kotoba-lang#986 landed kotoba.lang.stdlib-set; it exports its generics (amu#1959, measured at 6c39b767); ^:private on records decided (kotoba-1045-private-metadata-on-records); the pinned amu 4ebbe9a7 (ADR 0419) makes select and project writable; join / rename / rename-keys / index wait on amu-map-key-enumeration-and-map-keys (docs/evidence/kotoba-1045-k987-map-keys-20261218)", covers: ["Q9 kotoba.set relations", "exported generics"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result", "amu-nested-collection-element-types", "amu-map-key-enumeration-and-map-keys"] }));
+  // The hover and catalog parts landed in kotoba#1439 and are counted in maturity-data (+5.33);
+  // the step delta left there (2.67) is the Marketplace third, so that node takes scale 1.
+  nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: KOTOBA, lockFiles: ["tools/kotoba-lsp-server.mts", "tools/kotoba-host-diagnostic-catalog.mts", "tools/kotoba-host-diagnostic-catalog.json"], state: "done", stateRef: "kotoba#1439 merged 34c9a89c70c2917c0c4edf81741c5fa9dac88498: LSP 0.2.3 type hover (ADR 0417) and the host diagnostic catalog generated from amu 6c39b767 (161 codes, 166 heads); counted +5.33 diagnosticsToolingLsp", covers: ["LSP full type hover", "diagnostic catalog"] }), deltas: {} });
+  nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: LANG, lockFiles: ["editors/vscode"], state: "blocked", stateRef: "publisher token not provisioned", covers: ["LSP Marketplace publish"] }), id: "lang-s2-marketplace-publish", title: "Publish the LSP VSIX to an IDE marketplace", prerequisites: ["lang-s2-kotoba-988-resident-lsp-diag"], ownerGate: GATE.marketplaceCredential });
+  nodes.push(roadmapNode("kotoba", "lang-s3-kotoba-989-io-registry-envelopes", { repo: LANG, lockFiles: ["registry", "lang/capabilities"], state: "blocked", stateRef: "kotoba-lang#978 9351c2bd landed the external DNS/TLS host and federated k-of-n envelopes (ephemeral test keys); the public registry needs registered publisher keys, which KeyCustody does not hold (kotoba-1045-lang-s3-publisher-keys)", covers: ["external DNS/TLS Capability (host landed in #978)", "multi-publisher signed registry"], ownerGate: GATE.publisherKeys }));
+  nodes.push({ id: "kotoba-d6-slo-kit", stack: "kotoba", title: "D6 study kit and SLO telemetry kit (tools/kotoba-d6-slo-kit.mts; counts nothing until humans run it)", deltas: {}, bp: 0, effort: 4, repo: LANG, lockFiles: ["docs/user-validation.edn"], prerequisites: [], state: "done", stateRef: "kotoba-lang#978 9351c2bd", covers: ["D6/SLO kit"], source: "item 1172 done-means" });
+  const d6 = roadmapNode("kotoba", "lang-s4-d6-external-human-study", { repo: LANG, lockFiles: ["docs/user-validation.edn"], state: "blocked", stateRef: "D6 stays uncounted", covers: ["D6 external humans"], ownerGate: GATE.externalHumans });
+  nodes.push({ ...d6, prerequisites: [...d6.prerequisites, "kotoba-d6-slo-kit"] });
+  nodes.push(roadmapNode("kotoba", "lang-s5-external-ecosystem-slo", { repo: LANG, lockFiles: ["registry"], state: "blocked", stateRef: "90-day SLO stays uncounted", covers: ["90-day SLO"], ownerGate: GATE.externalHumans }));
+
+  // Amu (compiler).
+  nodes.push({ id: "amu-frontend-heads", stack: "amu", title: "The two remaining Amu frontend heads (KOTOBA-987, :implemented-partial at the pinned amu)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1959 + amu#1965 merged 6c39b767 (ADR 0417): :missing empty; type variables and entry-module generic export not adopted by decision", covers: ["2 Amu frontend heads"], source: "item 1172 done-means; lang/surface-status.edn" });
+  nodes.push({ id: "amu-generic-any-result", stack: "amu", title: "Self-recursive generic :any result settling and checking of uncalled generics", deltas: {}, bp: 0, effort: 5, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1962 + amu#1965 merged 6c39b767 (ADR 0417): uncalled generics checked, element-settled results, mutual recursion, fn-ref", covers: ["amu self-recursive generic :any result", "uncalled-generic checking"], source: "kotoba-lang#986 stdlib-set header" });
+  // Measured on the pinned amu 6c39b767 (kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218):
+  // every nested collection element type is refused E2105, so clojure.set's relational half
+  // (sets of maps) has no spelling and Q9 kotoba.set stays :blocked behind this node.
+  nodes.push({ id: "amu-nested-collection-element-types", stack: "amu", title: "Nested collection element types in the checker ([:set [:map :keyword :i64]], [:vector [:map ..]], [:set [:vector :i64]]) and a predicate over an :any element ([:fn [[:any] :bool]])", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/21-check.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1968 merged 4ebbe9a7 (ADR 0419): [:set [:vector :i64]], [:set [:list K]], [:set [:map K K]] (one level, compared word by word), [:vector T] as [:list T] and [:fn [[:any] :bool]] check and run; E2105 stays for deeper nesting and order heads on collection items; rule-32 raises core TOK 786432 and static NODE 851968", covers: ["sets of maps for kotoba.set relations", ":any predicate parameter"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218/receipt.json" });
+  // Measured on the pinned amu 4ebbe9a7 (kotoba-lang docs/evidence/kotoba-1045-k987-map-keys-20261218):
+  // typed-map-keys enumerates only [:map :keyword :string] and [:map :i64 V] ([:map :keyword :i64] and
+  // [:map :keyword :keyword] are E2105, (keys m) E2104), and a map keyed by a map is E2105. Natural join over
+  // i64-valued relations, rename, rename-keys, join with a key map and index have no spelling, so Q9
+  // kotoba.set stays :blocked behind this node (select and project alone would be a smaller slice).
+  nodes.push({ id: "amu-map-key-enumeration-and-map-keys", stack: "amu", title: "Map key enumeration (typed-map-keys / keys) for every keyable value type, and one-level collection map keys compared word by word ([:map [:map K V] [:set ..]] for clojure.set/index)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/30-lower.kotoba"], prerequisites: [], state: "open", stateRef: "amu 4ebbe9a7: typed-map-keys on [:map :keyword :i64] / [:map :keyword :keyword] E2105, (keys m) E2104, [:map [:map :keyword :string] ..] E2105", covers: ["kotoba.set join / rename / rename-keys / index"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json" });
+  nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "done", stateRef: "amu#1962 merged 85fce332 (ADR 0415 slice 1: lidt, lgdt, CR3 and CR0 writes in the aiueos kernel object) and amu#1966 merged f948a99e (ADR 0418, slice 2: closed PVH entry artifact, booted on gad QEMU KVM and TCG with W^X 4 KiB tables); the exception stubs and the COM1 / debug-exit ports stay in m3_entry.S (ports wait on ADR 0400)", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
+  // Measured on amu 4ebbe9a7 (root c53235bd; docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218):
+  // the rest of constraint amu-xg-scalar-and-legacy-provenance is amu work, so os-x86-kernel-codegen
+  // (and the serial kernel lane behind it) waits on this node. No owner gate: it is compiler work.
+  nodes.push({ id: "amu-x86-kernel-object-string-f64-export", stack: "amu", title: "x86_64-aiueos-kernel-v1 object route: admit :string values and :f64-typed exports (xg-scalar E7102 today)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/70-x86_64-linux.kotoba", "seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "open", stateRef: "amu 4ebbe9a7: a :string return or parameter and an :f64 export are refused E7102 (detail 1 / 0); :f64 and :f32 private helpers compile", covers: ["xg-scalar E7102 :string/:f64 on the kernel object route"], source: "kotoba-lang docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218" });
+  nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
+  nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
+  // amu-s2's verification gate is a five-target matrix: aarch64 + SMP MMIO (ADR-0410 L1
+  // MMIO), Wasm32, Windows PE32+, iOS and Android physical. Each target carries 1/5 of
+  // the step (DECISIONS: decision:amu-s2-split). The first two are agent work on gad
+  // KVM / QEMU / wasm runtimes; the other three need an owner step and are never counted.
+  const AMU_S2 = "amu-s2-multi-isa-targets-and-smp-mmio";
+  const s2part = (id: string, title: string, extra: Partial<GapNode>): GapNode => ({
+    ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 3), // the step delta left after the wasm32 (amu#1964) and aarch64 SMP MMIO (amu#1967) parts were counted, over the three open owner parts
+    id, title, ...extra,
+  });
+  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, deltas: {}, state: "done", stateRef: "amu#1967 merged 50830488: Kotoba MMIO (PL011 window + dsb) and the ADR 0416 system registers (MPIDR / TPIDR / CNTVCT) on 4 cores at EL1, QEMU virt on Mac HVF, Mac TCG and gad TCG, fixture objects equal across the Mac and gad compilers; SMP atomics amu#1955 (0897e30d), sysreg ADR 0416 amu#1963 (4b32f7a5); counted +2.4 isaTargetCoverage" }));
+  nodes.push(s2part("amu-s2-wasm32-matrix", "Wasm32 target in the seed matrix (wasm32-wasi runtime landed in amu#1946)", { effort: 2, deltas: {}, state: "done", stateRef: "amu#1964 merged 2b5d5eba: 19/19 Embench kernels on wasm32-wasi equal native, x86_64 report byte-identical; counted +2.4 isaTargetCoverage" }));
+  nodes.push(s2part("amu-s2-l1-windows-pe32", "Run seed-emitted PE32+ natively on Windows", { effort: 2, state: "blocked", stateRef: "needs an evaluation licence", ownerGate: GATE.windowsLicence, lockFiles: [] }));
+  nodes.push(s2part("amu-s2-l1-ios", "Run seed-emitted iOS output natively", { effort: 2, state: "blocked", stateRef: "needs a developer signing identity", ownerGate: GATE.iosSigning, lockFiles: [] }));
+  nodes.push(s2part("amu-s2-l1-android-physical", "Run seed-emitted Android output on an inventoried physical device (ADR-0410 L1)", { effort: 2, state: "blocked", stateRef: "no Comet Q / Lab LAN Android device in inventory", ownerGate: GATE.androidPhysical, lockFiles: [] }));
+  // s3 runs on Cuttlefish linker64 (a VM) and s4 measures x86_64 / aarch64: both need only
+  // the agent part of amu-s2, never the Windows / iOS / Android-physical targets.
+  nodes.push({ id: "amu-s3-dynamic-elf64-pic-plt-got", stack: "amu", title: "Live-execute seed-built multi-module ELF64 ET_DYN with DT_VERNEED and General-Dynamic PT_TLS on Cuttlefish linker64", deltas: {}, bp: 0, effort: 10, repo: AMU, lockFiles: ["seed/emit"], prerequisites: [], state: "done", stateRef: "amu#1960 merged 825aca45: live bionic linker64 run of seed-built ET_DYN + GD TLS", covers: ["seed ET_DYN"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
+  // Owner decision 2026-12-18 (DECISIONS[1]): the static SIR capacity raise is approved
+  // and same-kind raises are agent-decided under the safety bar, so this node has no gate.
+  nodes.push({ id: "amu-sir-capacity-655360", stack: "amu", title: "Raise the amu static SIR capacity 589824 -> 655360 (seed/MEMORY-MAP override; MM-WORDS 32768000 < 2^25)", deltas: {}, bp: 0, effort: 1, repo: AMU, lockFiles: ["seed/MEMORY-MAP", "seed/00-ns-static.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1953 merged 2520130d: SIR 655360, MM-WORDS 32768000 < 2^25", covers: ["static SIR capacity"], source: "amu#1953; owner decision 2026-12-18" });
+  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached; 2026-12-18 gad A/B (amu kotoba-1045-s4-backedge, not merged): back-edge fuel fusion 1.674x -> 1.696x and interval register sharing 1.762x -> 1.772x, cycles within ~1%; amu runs 1.3-15x the instructions of clang -O2 at IPC ~6-8, so the gap needs SIMD vectorization, in-place vector updates for provably dead vectors or inlining past the 48-temp limit", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
+  nodes.push({ ...s4, prerequisites: ["amu-s2-aarch64-smp-mmio", "amu-sir-capacity-655360"] });
+  nodes.push({ id: "amu-s5-dwarf-defcid-cache-ksl2", stack: "amu", title: "In-CLI DWARF variables/frames and the distributed DefCID build cache on native-typed and Linux CI", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["cli/dwarf", "cli/cache"], prerequisites: [], state: "done", stateRef: "amu#1961 merged ea6ccf52: live unwind through --dwarf frames, DefCID store reused across runners; native-typed --dwarf / --cache-dir case", covers: ["seed DWARF", "DefCID cache"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
+  nodes.push(roadmapNode("amu", "amu-s6-7735hs-physical-boot-signoff", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296", covers: ["hardwareValidationSignoff"], ownerGate: GATE.p5Physical }));
+  nodes.push(roadmapNode("amu", "amu-s7-external-compiler-slo", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "90-day SLO stays uncounted", covers: ["releaseEcosystemSlo"], ownerGate: GATE.externalHumans }));
+
+  // AIUEOS (os). The O1 C part is done (kotoba#1437); it carries no points here
+  // because maturity-data.mts has not been recomputed for it.
+  nodes.push({ id: "os-cfree-o1-c-path", stack: "aiueos", title: "C-free O1 path: m3_harness.c (187 lines) replaced by Amu-compiled Kotoba", deltas: {}, bp: 0, effort: 16, repo: KOTOBA, lockFiles: [OS_LOCK], prerequisites: [], state: "done", stateRef: "kotoba#1437 merged f786d5c7", covers: ["C-free kernel: C part"], source: "kotoba#1437" });
+  nodes.push({ id: "os-cometq-7735hs-inventory", stack: "aiueos", title: "Comet Q 7735HS non-destructive inventory (serial, ABI, image hash); uncounted", deltas: {}, bp: 0, effort: 3, repo: KOTOBA, lockFiles: ["docs/7735hs-inventory"], prerequisites: [], state: "open", stateRef: "owner-gates rule 16 inventory", covers: ["Comet Q 7735HS non-destructive inventory"], source: "item 1172 done-means" });
+
+  // The assembly-free entry has no compat surface of its own, so the rubric gives it no
+  // separate points; it is tracked because m3_entry.S grew past its ceiling.
+  nodes.push({ id: "os-asm-free-entry", stack: "aiueos", title: "Assembly-free O1 entry: replace m3_entry.S (277 lines after kotoba#1437, ceiling 220) with Amu-emitted entry code", deltas: {}, bp: 0, effort: 8, repo: KOTOBA, lockFiles: [OS_LOCK, "lib/kotoba.aiueos/os/aiueos/m3-zygote-art-kernel-link/m3_entry.S"], prerequisites: ["amu-adr0400-port-allowlist", "amu-x86-system-insns", "os-cfree-o1-c-path"], state: "open", stateRef: "kotoba#1437 f786d5c7 (C 187 -> 0, asm 202 -> 277)", covers: ["C-free kernel: asm part"], source: "coordinator handoff 2026-12-18; kotoba#1437 diff" });
+  const surfaceLever = new Map<string, string>();
+  for (const L of OS_LEVERS) for (const s of L.surfaces) surfaceLever.set(s, L.id);
+  for (const L of OS_LEVERS) {
+    const d: Record<string, number> = {};
+    let bp = 0;
+    let effort = 0;
+    const pre = new Set<string>(L.extraPrereqs ?? []);
+    for (const sid of L.surfaces) {
+      const s = surfaceById.get(sid);
+      if (!s) throw Error(`compat surface ${sid} missing from lang/aiueos-aosp-compat-ontology.kotoba`);
+      const x = deltas.get(sid)!;
+      d[x.dimension] = (d[x.dimension] ?? 0) + x.delta;
+      bp += x.remainingBp;
+      effort += s.effort;
+      for (const dep of s.dependsOn) {
+        const lever = surfaceLever.get(dep);
+        if (lever && lever !== L.id) pre.add(lever);
+      }
+      const c = CONSTRAINT_NODE[sid];
+      if (c) pre.add(c);
+    }
+    if (L.surfaces.some((s) => s.startsWith("l2-"))) pre.add("os-cfree-o1-c-path");
+    nodes.push({
+      id: L.id, stack: "aiueos", title: L.title, deltas: d, bp, effort, repo: KOTOBA, lockFiles: L.lockFiles,
+      prerequisites: [...pre].sort(), state: L.state, stateRef: L.stateRef, heldBy: L.heldBy, ownerGate: L.ownerGate,
+      covers: L.covers ?? L.surfaces, source: `lang/aiueos-aosp-compat-ontology.kotoba surfaces ${L.surfaces.join(", ")}`,
+    });
+  }
+  nodes.push({
+    ...roadmapNode("aiueos", "os-o2-7735hs-p5-baremetal-boot", { repo: KOTOBA, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296 physicalScorePct=0, strictHardwareVerified=false, devicePassCounted=false", covers: ["hardwareGateScore", "locked green boot and PK/KEK/db", "TEE KeyMint", "ACPI", "Radeon 680M", "real NICs", "hardwareDrivers above 15"], ownerGate: GATE.p5Physical }),
+    prerequisites: ["os-cfree-pmm-vmm", "os-cometq-7735hs-inventory"],
+  });
+  nodes.push(roadmapNode("aiueos", "os-o5-external-fleet-ota-slo", { repo: KOTOBA, lockFiles: [], state: "blocked", stateRef: "90-day SLO stays uncounted", covers: ["externalProductionSlo"], ownerGate: GATE.externalHumans, prerequisites: ["os-o2-7735hs-p5-baremetal-boot"] }));
+
+  return nodes.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function validateGapNodes(nodes: readonly GapNode[]): void {
+  const ids = new Set<string>();
+  for (const n of nodes) {
+    if (ids.has(n.id)) throw Error(`duplicate GapNode ${n.id}`);
+    ids.add(n.id);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,119}$/.test(n.id)) throw Error(`bad GapNode id ${n.id}`);
+    if (!(n.effort >= 0) || !Number.isFinite(n.effort)) throw Error(`bad effort on ${n.id}`);
+    if (n.ownerGate && classifyGate(n.ownerGate.features) === "a" && n.ownerGate.route !== "fail-closed-unknown-gate" && n.ownerGate.route !== "owner-gate-until-wave" && n.ownerGate.route !== "owner-hold") {
+      throw Error(`${n.id}: a class-a gate is owner-gated only until its wave or while unknown`);
+    }
+  }
+  for (const n of nodes) for (const p of n.prerequisites) if (!ids.has(p)) throw Error(`${n.id}: unknown prerequisite ${p}`);
+  // Acyclic.
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const mark = new Map<string, 1 | 2>();
+  const visit = (id: string, path: string[]) => {
+    if (mark.get(id) === 2) return;
+    if (mark.get(id) === 1) throw Error(`prerequisite cycle: ${[...path, id].join(" -> ")}`);
+    mark.set(id, 1);
+    for (const p of byId.get(id)!.prerequisites) visit(p, [...path, id]);
+    mark.set(id, 2);
+  };
+  for (const n of nodes) visit(n.id, []);
+}
+
+// ---------------------------------------------------------------- scoring
+
+export interface StackScore {
+  readonly eng: number;
+  readonly full: number;
+}
+
+/** Apply deltas (capped at 100). KOTOBA-296 caps hold unless the P5 physical gate is applied. */
+export function applyNodes(stack: StackId, applied: readonly GapNode[]): Record<string, number> {
+  const cur = currentScores(stack);
+  let hw = false;
+  for (const n of applied) {
+    if (n.stack !== stack) continue;
+    if (n.ownerGate?.gateId === GATE.p5Physical.gateId && (n.deltas["hardwareGateScore"] || n.deltas["hardwareValidationSignoff"])) hw = true;
+    for (const [k, v] of Object.entries(n.deltas)) cur[k] = Math.min(100, (cur[k] ?? 0) + v);
+  }
+  if (!hw) {
+    if ("hardwareDrivers" in cur) cur["hardwareDrivers"] = Math.min(cur["hardwareDrivers"]!, 15);
+    if ("hardwareGateScore" in cur) cur["hardwareGateScore"] = 0;
+    if ("hardwareValidationSignoff" in cur) cur["hardwareValidationSignoff"] = 0;
+  }
+  return cur;
+}
+
+export function stackScore(stack: StackId, applied: readonly GapNode[]): StackScore {
+  const v = scoreVector(applyNodes(stack, applied), domainFor(stack).rubric);
+  return { eng: v.engineeringReadiness, full: v.fullWorldClassMaturity };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+// ---------------------------------------------------------------- route
+
+/** Penalties added to a node's effort (same unit). */
+export const WAIT_PENALTY = 2;
+export const CONFLICT_PENALTY = 3;
+
+export interface RouteEntry {
+  readonly rank: number;
+  readonly nodeId: string;
+  readonly stack: StackId;
+  readonly repo: string;
+  readonly cost: number;
+  readonly engDelta: number;
+  readonly fullDelta: number;
+  readonly cumulative: Readonly<Record<StackId, StackScore>>;
+  readonly blockedBy: readonly string[];
+  readonly lane: string;
+  readonly parallelSafe: boolean;
+  readonly heldBy?: string;
+  readonly dijkstraWeight: number;
+}
+
+export interface GapRoute {
+  readonly schema: typeof GAP_TOC_SCHEMA;
+  readonly asOf: string;
+  readonly adr: "ADR-0012";
+  readonly start: Readonly<Record<StackId, StackScore>>;
+  readonly route: readonly RouteEntry[];
+  readonly lanes: Readonly<Record<string, readonly string[]>>;
+  readonly ceiling: Readonly<Record<StackId, StackScore>>;
+  readonly withOwnerGates: Readonly<Record<StackId, StackScore>>;
+  readonly ownerOnly: Readonly<Record<StackId, { engPointsTo98: number; fullPointsTo98: number; reaches98WithoutOwner: boolean; reaches98WithOwner: boolean }>>;
+  readonly ownerGated: readonly { nodeId: string; stack: StackId; gateId: string; gateClass: GateClass; route: GateRoute; engDelta: number; fullDelta: number; ownerOneStep: string }[];
+  readonly isolatedByOwnerDependency: readonly string[];
+  readonly zeroGainUnrouted: readonly string[];
+  readonly isolationVerified: true;
+  readonly proposalOnly: true;
+  readonly grantsAuthority: false;
+}
+
+function closure(id: string, byId: Map<string, GapNode>, out = new Set<string>()): Set<string> {
+  if (out.has(id)) return out;
+  out.add(id);
+  for (const p of byId.get(id)!.prerequisites) closure(p, byId, out);
+  return out;
+}
+
+function topo(ids: Iterable<string>, byId: Map<string, GapNode>): string[] {
+  const want = new Set(ids);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    if (seen.has(id) || !want.has(id)) return;
+    seen.add(id);
+    for (const p of [...byId.get(id)!.prerequisites].sort()) visit(p);
+    out.push(id);
+  };
+  for (const id of [...want].sort()) visit(id);
+  return out;
+}
+
+/** Plain Dijkstra over a weighted digraph (same shape as itonami-toc.mts ADR-0012 dijkstra). */
+export function dijkstra(nodeIds: readonly string[], edges: readonly { from: string; to: string; w: number; id: string }[], start: string): Record<string, number> {
+  const dist: Record<string, number> = Object.fromEntries(nodeIds.map((n) => [n, Infinity]));
+  const done = new Set<string>();
+  dist[start] = 0;
+  for (const e of edges) if (!(e.w >= 0)) throw Error(`negative or NaN weight on ${e.id}`);
+  for (;;) {
+    let u: string | undefined;
+    for (const n of nodeIds) if (!done.has(n) && dist[n]! < Infinity && (u === undefined || dist[n]! < dist[u]! || (dist[n] === dist[u] && n < u))) u = n;
+    if (u === undefined) break;
+    done.add(u);
+    for (const e of edges.filter((x) => x.from === u).sort((a, b) => a.id.localeCompare(b.id))) {
+      const d = dist[u]! + e.w;
+      if (d < dist[e.to]! - 1e-12) dist[e.to] = d;
+    }
+  }
+  return dist;
+}
+
+function conflicts(a: GapNode, b: GapNode): boolean {
+  return a.repo === b.repo && a.lockFiles.some((f) => b.lockFiles.includes(f));
+}
+
+/**
+ * Multi-path Dijkstra, ADR-0012 style. Each round builds the graph
+ * start -> prepare:X -> verify:X for every agent-routable target X, where X's closure
+ * is X plus its unfinished prerequisites. Edge weights are cost per point of
+ * expected gain: prepare = (cost of the unfinished prerequisites + wait) / gain and
+ * execute = (X's own cost + conflict penalty) / gain, where gain is the Eng points the
+ * closure adds to its stacks at the scores already reached. The cheapest verify node
+ * wins (ties by id), its closure joins the route in prerequisite order, and the next
+ * round re-weights on the new scores. Owner-gated nodes and every node with an owner
+ * gate in its closure are removed before the first round and never re-enter.
+ */
+export function computeGapRoute(nodes: readonly GapNode[]): GapRoute {
+  validateGapNodes(nodes);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const ownerTainted = new Set<string>();
+  for (const n of nodes) if ([...closure(n.id, byId)].some((c) => requiresOwner(byId.get(c)!) && byId.get(c)!.state !== "done")) ownerTainted.add(n.id);
+  const agentNodes = nodes.filter((n) => !ownerTainted.has(n.id));
+
+  const done = nodes.filter((n) => n.state === "done").map((n) => n.id);
+  const applied: GapNode[] = [];
+  const finished = new Set<string>(done);
+  const heldOpen = nodes.filter((n) => n.state === "in-progress");
+  const scoresNow = () => Object.fromEntries(STACKS.map((s) => [s, stackScore(s, applied)])) as Record<StackId, StackScore>;
+  const start = scoresNow();
+
+  const cost = (n: GapNode): number => {
+    let c = n.effort;
+    for (const p of n.prerequisites) if (byId.get(p)!.state === "in-progress" && byId.get(p)!.heldBy !== n.heldBy) c += WAIT_PENALTY;
+    if (heldOpen.some((h) => h.id !== n.id && h.heldBy !== n.heldBy && conflicts(h, n) && !finished.has(h.id))) c += CONFLICT_PENALTY;
+    return c;
+  };
+
+  const route: RouteEntry[] = [];
+  const remaining = new Set(agentNodes.filter((n) => !finished.has(n.id)).map((n) => n.id));
+  for (;;) {
+    const before = scoresNow();
+    const targets: { id: string; members: string[]; gain: number; prep: number; exec: number }[] = [];
+    for (const id of [...remaining].sort()) {
+      const members = topo([...closure(id, byId)].filter((c) => !finished.has(c)), byId);
+      const trial = [...applied, ...members.map((m) => byId.get(m)!)];
+      let gain = 0;
+      for (const s of STACKS) gain += stackScore(s, trial).eng - before[s].eng;
+      if (gain <= 1e-9) continue;
+      const prep = members.filter((m) => m !== id).reduce((a, m) => a + cost(byId.get(m)!), 0);
+      targets.push({ id, members, gain, prep: prep / gain, exec: cost(byId.get(id)!) / gain });
+    }
+    if (targets.length === 0) break;
+    const ids = ["start", ...targets.flatMap((t) => [`prepare:${t.id}`, `verify:${t.id}`])];
+    const edges = targets.flatMap((t) => [
+      { id: `prepare:${t.id}`, from: "start", to: `prepare:${t.id}`, w: t.prep },
+      { id: `execute:${t.id}`, from: `prepare:${t.id}`, to: `verify:${t.id}`, w: t.exec },
+    ]);
+    const dist = dijkstra(ids, edges, "start");
+    const best = targets.map((t) => ({ t, d: dist[`verify:${t.id}`]! })).sort((a, b) => a.d - b.d || a.t.id.localeCompare(b.t.id))[0]!;
+    for (const m of best.t.members) {
+      const n = byId.get(m)!;
+      const prev = scoresNow();
+      applied.push(n);
+      finished.add(m);
+      remaining.delete(m);
+      const cum = scoresNow();
+      route.push({
+        rank: route.length + 1,
+        nodeId: m,
+        stack: n.stack,
+        repo: n.repo,
+        cost: cost(n),
+        engDelta: round2(cum[n.stack].eng - prev[n.stack].eng),
+        fullDelta: round2(cum[n.stack].full - prev[n.stack].full),
+        cumulative: cum,
+        blockedBy: n.prerequisites.filter((p) => byId.get(p)!.state !== "done"),
+        lane: "",
+        parallelSafe: false,
+        heldBy: n.heldBy,
+        dijkstraWeight: round2(best.d),
+      });
+    }
+  }
+
+  // Lanes: connected components of the conflict relation among routed nodes.
+  const routed = route.map((r) => byId.get(r.nodeId)!);
+  const laneOf = new Map<string, string>();
+  for (const n of routed) {
+    if (laneOf.has(n.id)) continue;
+    const lane = `lane:${n.repo.split("/")[1]}:${n.id}`;
+    const stack = [n];
+    while (stack.length) {
+      const x = stack.pop()!;
+      if (laneOf.has(x.id)) continue;
+      laneOf.set(x.id, lane);
+      for (const y of routed) if (!laneOf.has(y.id) && conflicts(x, y)) stack.push(y);
+    }
+  }
+  const lanes: Record<string, string[]> = {};
+  const usedLanes = new Set<string>();
+  const finalRoute = route.map((r) => {
+    const lane = laneOf.get(r.nodeId)!;
+    (lanes[lane] ??= []).push(r.nodeId);
+    // Parallel-safe (ADR-0012): every prerequisite is done and no earlier ready node holds the lane.
+    const parallelSafe = r.blockedBy.length === 0 && !usedLanes.has(lane);
+    if (parallelSafe) usedLanes.add(lane);
+    return { ...r, lane, parallelSafe };
+  });
+
+  const ceiling = scoresNow();
+  const withOwner = Object.fromEntries(STACKS.map((s) => [s, stackScore(s, nodes.filter((n) => n.state !== "done"))])) as Record<StackId, StackScore>;
+  const ownerOnly = Object.fromEntries(STACKS.map((s) => [s, {
+    engPointsTo98: round2(Math.max(0, GOAL_SCORE - ceiling[s].eng)),
+    fullPointsTo98: round2(Math.max(0, GOAL_SCORE - ceiling[s].full)),
+    reaches98WithoutOwner: ceiling[s].eng >= GOAL_SCORE,
+    reaches98WithOwner: withOwner[s].eng >= GOAL_SCORE,
+  }])) as GapRoute["ownerOnly"];
+
+  const ownerGated = nodes.filter(requiresOwner).map((n) => {
+    const base = stackScore(n.stack, applied);
+    const plus = stackScore(n.stack, [...applied, n]);
+    return {
+      nodeId: n.id, stack: n.stack, gateId: n.ownerGate!.gateId, gateClass: classifyGate(n.ownerGate!.features), route: n.ownerGate!.route,
+      engDelta: round2(plus.eng - base.eng), fullDelta: round2(plus.full - base.full), ownerOneStep: n.ownerGate!.ownerOneStep,
+    };
+  });
+
+  const onRoute = new Set(finalRoute.map((r) => r.nodeId));
+  for (const id of onRoute) if (ownerTainted.has(id)) throw Error(`ADR-0012 owner-gate isolation violated by ${id}`);
+  return {
+    schema: GAP_TOC_SCHEMA,
+    asOf: GAP_TOC_AS_OF,
+    adr: "ADR-0012",
+    start,
+    route: finalRoute,
+    lanes,
+    ceiling,
+    withOwnerGates: withOwner,
+    ownerOnly,
+    ownerGated,
+    isolatedByOwnerDependency: [...ownerTainted].filter((id) => !requiresOwner(byId.get(id)!)).sort(),
+    zeroGainUnrouted: agentNodes.filter((n) => !finished.has(n.id)).map((n) => n.id).sort(),
+    isolationVerified: true,
+    proposalOnly: true,
+    grantsAuthority: false,
+  };
+}
+
+// ---------------------------------------------------------------- TOC trees
+
+export type LinkState = "observed" | "hypothesis" | "refuted" | "resolved";
+export interface TocLink {
+  readonly cause: string;
+  readonly effect: string;
+  readonly state: LinkState;
+  readonly ref: string;
+  readonly nodes: readonly string[];
+}
+export interface EcCloud {
+  readonly id: string;
+  readonly objective: string;
+  readonly needA: string;
+  readonly wantA: string;
+  readonly needB: string;
+  readonly wantB: string;
+  readonly injection: string;
+  readonly nodes: readonly string[];
+}
+export interface TocTrees {
+  readonly crt: readonly TocLink[];
+  readonly ec: readonly EcCloud[];
+  readonly frt: readonly TocLink[];
+  readonly nbr: readonly { id: string; branch: string; trim: string; nodes: readonly string[] }[];
+  readonly prt: readonly { obstacle: string; intermediateObjective: string; nodes: readonly string[] }[];
+  readonly tt: readonly { step: number; action: string; nodeId: string; lane: string }[];
+}
+
+export function buildTocTrees(nodes: readonly GapNode[], r: GapRoute): TocTrees {
+  const crt: TocLink[] = [];
+  for (const s of STACKS) {
+    const ude = `ude:${s}-eng-${r.start[s].eng}-below-${GOAL_SCORE}`;
+    const d = domainFor(s);
+    const cur = currentScores(s);
+    const worst = d.rubric.filter((x) => x.engineeringControllable).map((x) => ({ id: x.dimensionId, gap: (100 - cur[x.dimensionId]!) * x.weightBp })).sort((a, b) => b.gap - a.gap || a.id.localeCompare(b.id))[0]!;
+    crt.push({ cause: `root:${s}:${worst.id}`, effect: ude, state: "observed", ref: "maturity-data.mts + scoreVector", nodes: nodes.filter((n) => n.stack === s && worst.id in n.deltas).map((n) => n.id) });
+    if (!r.ownerOnly[s].reaches98WithoutOwner) crt.push({ cause: `root:${s}:owner-gated-ceiling-${r.ceiling[s].eng}`, effect: ude, state: "observed", ref: "gap-toc computeGapRoute ceiling", nodes: r.ownerGated.filter((g) => g.stack === s).map((g) => g.nodeId) });
+  }
+  crt.push({ cause: "root:aiueos:kotoba-296-hardwareDrivers-cap-15", effect: `root:aiueos:owner-gated-ceiling-${r.ceiling.aiueos.eng}`, state: "observed", ref: "compute.mts KOTOBA-296 caps", nodes: ["os-o2-7735hs-p5-baremetal-boot", "os-virtio-e1000e"] });
+  crt.push({ cause: "root:aiueos:m3-entry-asm-277-over-220", effect: "root:aiueos:kernelMemoryIsolation", state: "observed", ref: "kotoba#1437 f786d5c7", nodes: ["os-asm-free-entry"] });
+
+  const ec: EcCloud[] = [
+    { id: "ec:cfree-vs-kvm-boot", objective: "An executing C-free AIUEOS kernel", needA: "remove the C/asm TCB", wantA: "replace m3_entry.S and the l2 C now", needB: "keep the KVM boot path green for the oracle lanes", wantB: "freeze the entry until the drivers land", injection: "kotoba#1437 removed C behind the unchanged KVM verifier; asm removal waits on amu lidt/.code32/CR0/CR3", nodes: ["os-cfree-o1-c-path", "os-asm-free-entry", "amu-x86-system-insns"] },
+    { id: "ec:allowlist-minimal-vs-asm-free", objective: "An assembly-free entry within the ADR 0400 safety rule", needA: "a minimal literal port allowlist", wantA: "refuse COM1 and 0xf4 (E7107)", needB: "no asm in the entry", wantB: "write COM1 and 0xf4 from Kotoba", injection: "an owner decision amending ADR 0400 with the new real callers, or a GATE_INVENTORY wave entry that routes it to evaluateAdrTransition", nodes: ["amu-adr0400-port-allowlist", "os-asm-free-entry"] },
+    { id: "ec:publish-vs-no-credential", objective: "A distributed LSP", needA: "users can install it", wantA: "publish to a marketplace", needB: "zero secrets held by agents (ADR-0093)", wantB: "no publisher token", injection: "owner one-step credential provisioning into the keystore; the agent part (hover, catalog) proceeds", nodes: ["lang-s2-kotoba-988-resident-lsp-diag", "lang-s2-marketplace-publish"] },
+  ];
+
+  const frt: TocLink[] = r.route.filter((e) => e.engDelta > 0).map((e) => ({ cause: `inject:${e.nodeId}`, effect: `de:${e.stack}-eng-${e.cumulative[e.stack].eng}`, state: "hypothesis" as const, ref: "gap-toc computeGapRoute", nodes: [e.nodeId] }));
+
+  const nbr = [
+    { id: "nbr:asm-growth", branch: "Removing C grew m3_entry.S to 277 lines, above the 220 ceiling", trim: "os-asm-free-entry with amu x86 system instructions; count asm lines in the kernel verifier", nodes: ["os-asm-free-entry"] },
+    { id: "nbr:shared-os-lock", branch: "Every AIUEOS lever edits lib/kotoba.aiueos/local-changes.json, so parallel PRs conflict", trim: "one serial OS lane held by one dispatch", nodes: nodes.filter((n) => n.stack === "aiueos" && n.lockFiles.includes(OS_LOCK)).map((n) => n.id) },
+    { id: "nbr:inflation", branch: "KVM driver work could be read as hardware qualification", trim: "hardwareDrivers capped at 15 and hardwareGateScore 0 until the P5 receipt; D6, SLO and Comet Q uncounted", nodes: ["os-virtio-e1000e", "os-cometq-7735hs-inventory", "kotoba-d6-slo-kit"] },
+  ];
+
+  const prt = [
+    ...r.ownerGated.map((g) => ({ obstacle: `owner-gate:${g.gateId} (class ${g.gateClass}, ${g.route})`, intermediateObjective: `prepare ${g.nodeId}; owner step: ${g.ownerOneStep}`, nodes: [g.nodeId] })),
+    ...nodes.filter((n) => n.state === "blocked" && !requiresOwner(n)).map((n) => ({ obstacle: `${n.id}: ${n.stateRef}`, intermediateObjective: `clear ${n.prerequisites.join(", ")}`, nodes: [n.id, ...n.prerequisites] })),
+  ];
+
+  const tt = r.route.map((e) => ({ step: e.rank, action: `${e.nodeId} (${e.repo})`, nodeId: e.nodeId, lane: e.lane }));
+  return { crt, ec, frt, nbr, prt, tt };
+}
+
+// ---------------------------------------------------------------- design decisions
+
+/**
+ * Owner directive 2026-12-18: "常に設計判断は オントロジー化して、score を計算して判断"
+ * (always ontologize a design decision and decide by a computed score).
+ *
+ * Each decision is emitted in the canonical DesignDecisionInput shape of west-manifest
+ * docs/process-cycle/ontology/design-decision-policy.mts (#403, 57f8fede, version
+ * 2026-12-18.1): options with a gate, and one integer 0..10 score per option and
+ * criterion of the "design-default" set, each with evidence. That module cannot be
+ * imported across repositories, so its weights are mirrored below (citing the version)
+ * and totals are computed the same way: sum of weight x score, unique highest total wins.
+ *
+ * The 0..10 scores are not hand-picked. They are derived from gap-model metrics per
+ * option by the fixed mapping in canonicalScores:
+ *   verified-goal-throughput  clamp(round(5 + P)), P = agent-countable Eng + Full points
+ *                             over the baseline option minus points that need an owner gate
+ *   reversibility             10 - round(10 * risk)
+ *   canonical-source-alignment 10 when the option counts no owner-gated or unreachable
+ *                             points (KOTOBA-296 / never-counted rule), else 0
+ *   impact-containment        gate class: none 10, a 7, b 4, c 2
+ *   operational-simplicity    10 - min(10, round(cost / 2))
+ */
+export const DESIGN_DECISION_POLICY_REF = "west-manifest design-decision-policy.mts 2026-12-18.1 (#403, 57f8fede)" as const;
+export const DESIGN_DEFAULT_WEIGHTS = {
+  "verified-goal-throughput": 4,
+  reversibility: 3,
+  "canonical-source-alignment": 3,
+  "impact-containment": 2,
+  "operational-simplicity": 1,
+} as const;
+type CriterionId = keyof typeof DESIGN_DEFAULT_WEIGHTS;
+const CRITERION_IDS = Object.keys(DESIGN_DEFAULT_WEIGHTS) as CriterionId[];
+
+export interface GapMetrics {
+  /** Agent-countable Eng / Full points over the baseline option, summed over stacks. */
+  readonly engPoints: number;
+  readonly fullPoints: number;
+  /** Points the option would count that only owner gates or unreachable work supply. */
+  readonly uncountedPoints: number;
+  readonly cost: number;
+  readonly risk: number;
+  readonly riskRef: string;
+  readonly ownerGateClass: GateClass | null;
+}
+
+/** Canonical design-decision-policy option and score shapes. */
+export type DesignOptionGate = { gateId: string } | { features: GateFeatures };
+export interface DesignOption { readonly id: string; readonly title: string; readonly gate: DesignOptionGate }
+export interface DesignScore { readonly optionId: string; readonly criterionId: CriterionId; readonly score: number; readonly evidence: readonly string[] }
+export interface DesignDecisionInput {
+  readonly decisionId: string;
+  readonly question: string;
+  readonly scope: typeof GAP_TOC_SCOPE;
+  readonly criteriaSetId: "design-default";
+  readonly options: readonly DesignOption[];
+  readonly scores: readonly DesignScore[];
+  readonly hold: false;
+  readonly secretsLogged: false;
+  readonly mutatesPort8788: false;
+}
+
+export interface DesignDecision {
+  readonly input: DesignDecisionInput;
+  readonly metrics: Readonly<Record<string, GapMetrics>>;
+  readonly totals: Readonly<Record<string, number>>;
+  readonly computedBest: string;
+  readonly decidedOption: string;
+  /** Totals the owner was shown when asked (owner-question scale), kept beside the recomputed totals. */
+  readonly askedTotals?: Readonly<Record<string, number>>;
+  readonly source: "owner 2026-12-18";
+  readonly linkedNodes: readonly string[];
+  readonly effect: string;
+  readonly policyRef: typeof DESIGN_DECISION_POLICY_REF;
+}
+
+const NO_GATE: GateFeatures = { physicalPresence: false, legalOrContract: false, realMoney: false, thirdPartyImpact: false };
+const clamp10 = (n: number) => Math.max(0, Math.min(10, n));
+
+export function canonicalScores(m: GapMetrics): Record<CriterionId, number> {
+  const p = m.engPoints + m.fullPoints - m.uncountedPoints;
+  return {
+    "verified-goal-throughput": clamp10(Math.round(5 + p)),
+    reversibility: clamp10(10 - Math.round(10 * m.risk)),
+    "canonical-source-alignment": m.uncountedPoints > 0 ? 0 : 10,
+    "impact-containment": m.ownerGateClass === null ? 10 : m.ownerGateClass === "a" ? 7 : m.ownerGateClass === "b" ? 4 : 2,
+    "operational-simplicity": clamp10(10 - Math.min(10, Math.round(m.cost / 2))),
+  };
+}
+
+interface OptionSpec { id: string; title: string; gate: DesignOptionGate; metrics: GapMetrics }
+
+function decide(spec: { id: string; question: string; options: OptionSpec[]; decidedOption: string; askedTotals?: Record<string, number>; linkedNodes: string[]; effect: string; evidence: string }): DesignDecision {
+  const metrics: Record<string, GapMetrics> = {};
+  const totals: Record<string, number> = {};
+  const scores: DesignScore[] = [];
+  for (const o of spec.options) {
+    const m: GapMetrics = { ...o.metrics, engPoints: round2(o.metrics.engPoints), fullPoints: round2(o.metrics.fullPoints), uncountedPoints: round2(o.metrics.uncountedPoints) };
+    metrics[o.id] = m;
+    const sc = canonicalScores(m);
+    totals[o.id] = CRITERION_IDS.reduce((a, c) => a + DESIGN_DEFAULT_WEIGHTS[c] * sc[c], 0);
+    for (const c of CRITERION_IDS) scores.push({ optionId: o.id, criterionId: c, score: sc[c], evidence: [`gap-toc.mts canonicalScores(${c}) from ${JSON.stringify(m)}`, spec.evidence] });
+  }
+  const top = Math.max(...Object.values(totals));
+  const leaders = Object.keys(totals).filter((k) => totals[k] === top).sort();
+  if (leaders.length !== 1) throw Error(`${spec.id}: tie for the highest total (${leaders.join(", ")}); this goes to the owner, not to the model`);
+  return {
+    input: {
+      decisionId: spec.id, question: spec.question, scope: GAP_TOC_SCOPE, criteriaSetId: "design-default",
+      options: spec.options.map((o) => ({ id: o.id, title: o.title, gate: o.gate })), scores,
+      hold: false, secretsLogged: false, mutatesPort8788: false,
+    },
+    metrics, totals, computedBest: leaders[0]!, decidedOption: spec.decidedOption, ...(spec.askedTotals ? { askedTotals: spec.askedTotals } : {}), source: "owner 2026-12-18",
+    linkedNodes: spec.linkedNodes, effect: spec.effect, policyRef: DESIGN_DECISION_POLICY_REF,
+  };
+}
+
+function ceilingSum(r: GapRoute): { eng: number; full: number } {
+  return { eng: STACKS.reduce((a, s) => a + r.ceiling[s].eng, 0), full: STACKS.reduce((a, s) => a + r.ceiling[s].full, 0) };
+}
+
+/** Wave 7 target: the agent ceiling per stack, recomputed (owner 2026-12-18). */
+export function wave7Target(r: GapRoute): Record<StackId, number> {
+  return Object.fromEntries(STACKS.map((s) => [s, r.ceiling[s].eng])) as Record<StackId, number>;
+}
+
+const UNDECIDED_GATE: OwnerGate = {
+  gateId: "compiler-static-capacity-raise-undecided",
+  features: NO_GATE,
+  route: "fail-closed-unknown-gate",
+  ownerOneStep: "Approve the static SIR capacity raise.",
+  ref: "counterfactual: the raise left undecided",
+};
+
+function withGate(nodes: readonly GapNode[], ids: readonly string[], gate: OwnerGate | undefined): GapNode[] {
+  return nodes.map((n) => {
+    if (!ids.includes(n.id)) return n;
+    if (gate) return { ...n, ownerGate: gate };
+    const { ownerGate: _drop, ...rest } = n;
+    return { ...rest, state: n.state === "blocked" ? "open" : n.state };
+  });
+}
+
+const SYSREG_UNDECIDED_GATE: OwnerGate = {
+  gateId: "amu-aarch64-sysreg-allowlist-undecided",
+  features: NO_GATE,
+  route: "fail-closed-unknown-gate",
+  ownerOneStep: "Approve the AArch64 system registers the amu compiler may emit.",
+  ref: "counterfactual: the register list left with the owner (routeGate before west-manifest #405)",
+};
+
+export const AMU_S2_OWNER_PARTS = ["amu-s2-l1-windows-pe32", "amu-s2-l1-ios", "amu-s2-l1-android-physical"] as const;
+const AMU_S2_PARTS = ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix", ...AMU_S2_OWNER_PARTS] as const;
+
+export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecision[] {
+  const base = computeGapRoute(nodes);
+  // Decisions 4 and 5 are scored as decided, with amu-s2-aarch64-smp-mmio still open (it is done
+  // since amu#1967). Open, it carried the same share of the step delta as each open owner part.
+  const s2Share = nodes.find((n) => n.id === "amu-s2-l1-ios")!.deltas;
+  const s2Open = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, state: "open" as const, deltas: s2Share } : n));
+  const s2BaseSum = ceilingSum(computeGapRoute(s2Open));
+  const baseSum = ceilingSum(base);
+  const delta = (r: GapRoute) => {
+    const s = ceilingSum(r);
+    return { engPoints: s.eng - baseSum.eng, fullPoints: s.full - baseSum.full };
+  };
+
+  // 1. Wave 7 target. The target changes no work, so only uncounted points differ.
+  const targets: [string, string, Record<StackId, number>, GateClass | null][] = [
+    ["flat-98", "A flat 98 Eng on every stack", { kotoba: GOAL_SCORE, amu: GOAL_SCORE, aiueos: GOAL_SCORE }, null],
+    ["agent-ceiling", "The agent ceiling per stack, recomputed by gap-toc.mts", wave7Target(base), null],
+    ["with-owner-ceiling", "The ceiling with every owner gate applied", Object.fromEntries(STACKS.map((s) => [s, base.withOwnerGates[s].eng])) as Record<StackId, number>, "b"],
+  ];
+  const d1 = decide({
+    id: "kotoba-1045-wave7-target",
+    question: "What is the Wave 7 maturity target per stack?",
+    options: targets.map(([id, title, t, cls]) => ({
+      id, title, gate: cls === "b" ? { gateId: "hardware-power-and-cabling" } : { features: NO_GATE },
+      metrics: { engPoints: 0, fullPoints: 0, cost: 0, risk: 0, riskRef: "a target changes no work", ownerGateClass: cls,
+        uncountedPoints: STACKS.reduce((a, s) => a + Math.max(0, t[s] - base.ceiling[s].eng), 0) },
+    })),
+    decidedOption: "agent-ceiling",
+    linkedNodes: base.ownerGated.map((g) => g.nodeId),
+    effect: "target = recomputed agent ceiling; 7735HS P5 / KOTOBA-296, D6 and the 90-day SLO are tracked separately and never counted",
+    evidence: "gap-toc.mts computeGapRoute ceiling / withOwnerGates",
+  });
+
+  // 2. amu static SIR capacity.
+  // Scored as decided, with the node still open (it is done since amu#1953 merged 2520130d).
+  const sirOpen = nodes.map((n) => (n.id === "amu-sir-capacity-655360" ? { ...n, state: "open" as const } : n));
+  const sirBase = ceilingSum(computeGapRoute(sirOpen));
+  const keep = computeGapRoute(withGate(sirOpen, ["amu-sir-capacity-655360"], UNDECIDED_GATE));
+  const d2 = decide({
+    id: "kotoba-1045-amu-sir-capacity-655360",
+    question: "Raise the amu static SIR capacity from 589824 to 655360?",
+    options: [
+      { id: "raise-655360", title: "Raise to 655360 via seed/MEMORY-MAP; same-kind raises agent-decided under the safety bar", gate: { gateId: "compiler-static-capacity-raise" },
+        metrics: { engPoints: sirBase.eng - ceilingSum(keep).eng, fullPoints: sirBase.full - ceilingSum(keep).full, uncountedPoints: 0, cost: 1, risk: 0.05, riskRef: "amu#1953: MM-WORDS 32768000 < 2^25, heap/fuel/24 fixtures unchanged, PASS_NATIVE_TABLE_HEADROOM; prior raise 491520 -> 589824", ownerGateClass: null } },
+      { id: "keep-589824", title: "Keep 589824 (unity checks hit E3001 SIR table full)", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change", ownerGateClass: null } },
+    ],
+    decidedOption: "raise-655360",
+    linkedNodes: ["amu-sir-capacity-655360", "amu-s4-opt-regalloc-release-cli-qual"],
+    effect: "amu-sir-capacity-655360 carries no owner gate; amu-s4 (Embench) stays on the agent route",
+    evidence: "amu#1953; GATE_INVENTORY#compiler-static-capacity-raise (agent-decides-by-rule)",
+  });
+
+  // 3. ADR 0400 port allowlist.
+  const amended = computeGapRoute(withGate(nodes, ["amu-adr0400-port-allowlist"], undefined));
+  const d3 = decide({
+    id: "kotoba-1045-adr0400-port-allowlist",
+    question: "Add out-u8 COM1 and 0xf4 to the ADR 0400 literal port allowlist now?",
+    options: [
+      { id: "no-change", title: "No change for now; os-asm-free-entry stays off the agent route", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change", ownerGateClass: null } },
+      { id: "amend-allowlist", title: "Amend ADR 0400 with out-u8 COM1 and 0xf4", gate: { gateId: "amu-adr0400-port-allowlist" },
+        metrics: { ...delta(amended), uncountedPoints: 0, cost: 2, risk: 0.1, riskRef: "widens the object-route port-write surface ADR 0400 bounded (JUN-600)", ownerGateClass: "a" } },
+    ],
+    decidedOption: "no-change",
+    linkedNodes: ["amu-adr0400-port-allowlist", "os-asm-free-entry"],
+    effect: "amu-adr0400-port-allowlist stays owner-hold; os-asm-free-entry stays off the agent route",
+    evidence: "GATE_INVENTORY#amu-adr0400-port-allowlist owner-hold (2026-12-18)",
+  });
+
+  // 4. amu-s2 split. Counterfactuals: the whole step treated as one owner-gated node
+  // (fail closed on its owner targets), or as one agent node counting all five targets.
+  const whole = computeGapRoute(withGate(s2Open, ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix"], GATE.windowsLicence));
+  const allAgent = computeGapRoute(withGate(s2Open, [...AMU_S2_OWNER_PARTS], undefined));
+  const s2Delta = (r: GapRoute) => ({ engPoints: ceilingSum(r).eng - s2BaseSum.eng, fullPoints: ceilingSum(r).full - s2BaseSum.full });
+  const d4 = decide({
+    id: "kotoba-1045-amu-s2-split",
+    question: "How is amu-s2 (multi-ISA matrix incl. Windows / iOS / Android L1 and ADR-0410 L1 MMIO) modelled?",
+    options: [
+      { id: "split-agent-and-owner-l1", title: "Agent nodes aarch64+SMP MMIO and Wasm32; owner-gated L1 nodes Windows (c), iOS (b), Android physical (b)", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "agent parts verified on gad KVM / QEMU / wasm runtime", ownerGateClass: null } },
+      { id: "whole-step-owner-gated", title: "Keep amu-s2 whole; its owner targets gate the whole step", gate: { gateId: "external-contract-or-submission" },
+        metrics: { ...s2Delta(whole), uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no new nodes", ownerGateClass: "c" } },
+      { id: "whole-step-agent", title: "Keep amu-s2 whole and count all five targets as agent work", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: ceilingSum(allAgent).eng + ceilingSum(allAgent).full - s2BaseSum.eng - s2BaseSum.full, cost: 0, risk: 0.2, riskRef: "counts contract / credential / physical-device targets the agent cannot verify", ownerGateClass: null } },
+    ],
+    decidedOption: "split-agent-and-owner-l1",
+    linkedNodes: [...AMU_S2_PARTS, "os-aarch64-smp-kernel", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual"], // amu-s3 landed later without amu-s2 (amu#1960)
+    effect: "os-aarch64-smp-kernel, amu-s3 and amu-s4 depend on amu-s2-aarch64-smp-mmio only; the three L1 owner nodes stay off the route and uncounted",
+    evidence: "amu lane B finding 2026-12-18 (handoff msg_51de72afda94); maturity-data amu-s2 verificationGate",
+  });
+
+  // 5. amu AArch64 sysreg allowlist (owner item 1172). Counterfactual for "no change": the
+  // register list stays with the owner, so routeGate fails closed and amu-s2-aarch64-smp-mmio
+  // (and everything behind it, os-aarch64-smp-kernel included) leaves the agent route.
+  const sysregHeld = computeGapRoute(withGate(s2Open, ["amu-s2-aarch64-smp-mmio"], SYSREG_UNDECIDED_GATE));
+  const sysregGain = { engPoints: s2BaseSum.eng - ceilingSum(sysregHeld).eng, fullPoints: s2BaseSum.full - ceilingSum(sysregHeld).full };
+  const d5 = decide({
+    id: "kotoba-1045-amu-aarch64-sysreg-allowlist",
+    question: "Which AArch64 system registers may the amu compiler emit for the AIUEOS kernel (MMU / W^X, exceptions / EL0 SVC, DAIF, timer, GICv3, SMP), and who decides additions?",
+    options: [
+      { id: "closed-list-in-adr", title: "A closed list of 23 registers recorded in an amu ADR (no EL2); additions stay an owner decision", gate: { gateId: "amu-aarch64-sysreg-allowlist" },
+        metrics: { ...sysregGain, uncountedPoints: 0, cost: 1, risk: 0.05, riskRef: "closed list; EL2 excluded; any other register routes to the owner (evaluateAmuAarch64SysregAllowlist)", ownerGateClass: "a" } },
+      { id: "agent-rule", title: "An agent rule decides which system registers the compiler may emit", gate: { features: NO_GATE },
+        metrics: { ...sysregGain, uncountedPoints: 0, cost: 2, risk: 0.2, riskRef: "the emitted privileged-register surface grows without an owner-approved bound", ownerGateClass: "a" } },
+      { id: "no-change", title: "No change: the register list stays with the owner, routeGate fails closed", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change", ownerGateClass: null } },
+    ],
+    decidedOption: "closed-list-in-adr",
+    askedTotals: { "closed-list-in-adr": 100, "agent-rule": 98, "no-change": 78 },
+    linkedNodes: ["amu-s2-aarch64-smp-mmio", "os-aarch64-smp-kernel", "amu-s4-opt-regalloc-release-cli-qual"],
+    effect: "the sysreg owner gate is resolved: amu-s2-aarch64-smp-mmio carries no owner gate, and os-aarch64-smp-kernel reaches the sysreg work only through that amu node",
+    evidence: "owner decision 2026-12-18 (Orca item 1172); west-manifest #405 a0cc5cc GATE_INVENTORY#amu-aarch64-sysreg-allowlist (agent-decides-by-rule); network-awai-apex #499 9e815d1",
+  });
+
+  // 6-11. The open items of amu-frontend-heads and amu-generic-any-result (handoff msg_51f005db5051,
+  // owner standing rule: decided by score). Counterfactual for leaving an item open: its node can
+  // never be done, so lang-s1 (and lang-s2 / lang-s3 behind it) leave the agent route. Every other
+  // option resolves the item, so it keeps those points; the options then differ in cost and risk,
+  // each measured on amu main 85fce332 (probes in amu ADR 0417).
+  // Scored as decided, with the node still open (both generic nodes are done since amu#1965 merged 6c39b767).
+  const itemGain = (node: string) => {
+    const open = nodes.map((n) => (n.id === node ? { ...n, state: "open" as const } : n));
+    const openSum = ceilingSum(computeGapRoute(open));
+    const held = computeGapRoute(withGate(open, [node], ITEM_OPEN_GATE));
+    return { engPoints: openSum.eng - ceilingSum(held).eng, fullPoints: openSum.full - ceilingSum(held).full };
+  };
+  const heads = itemGain("amu-frontend-heads");
+  const anyres = itemGain("amu-generic-any-result");
+  const open = (what: string): OptionSpec => ({ id: "leave-open", title: `Leave ${what} open as a design question`, gate: { features: NO_GATE },
+    metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change; the node is never done", ownerGateClass: null } });
+  const agent = (gain: { engPoints: number; fullPoints: number }, cost: number, risk: number, riskRef: string): GapMetrics =>
+    ({ ...gain, uncountedPoints: 0, cost, risk, riskRef, ownerGateClass: null });
+  const ADR0417 = "amu ADR 0417 (generic completion), probes on amu main 85fce332";
+  const items = [
+    decide({
+      id: "kotoba-1045-amu-uncalled-generic-check",
+      question: "How is a generic that no call specializes checked (today it is never checked)?",
+      options: [
+        { id: "element-type-set", title: "Check it in a scratch state at :i64, :symbol, :string and :keyword for every :any parameter; admitted when one checks, refused otherwise; nothing kept or lowered", gate: { features: NO_GATE },
+          metrics: agent(anyres, 3, 0.05, "refuses only a body no element type admits; the scratch specializations are dropped, so FN / SIR / output are unchanged (measured in ADR 0417)") },
+        { id: "fixed-i64", title: "Check it once at :i64 for every :any parameter", gate: { features: NO_GATE },
+          metrics: agent(anyres, 2, 0.25, "refuses valid generics whose body needs another element type, e.g. (string-length (nth s 0)) over [:set :any] (probe in ADR 0417)") },
+        open("uncalled-generic checking"),
+      ],
+      decidedOption: "element-type-set",
+      linkedNodes: ["amu-generic-any-result", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "an uncalled generic is checked at the element-type set; a body no element type admits is refused",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-element-type-variable",
+      question: "What closes :element-type-variable (one definition, many element types, the result tied to the element type)?",
+      options: [
+        { id: "element-settled-any", title: "A scalar :any result settles to the element type of the first :any collection parameter (pick over [:vector :any]); :any parameters and linker module type parameters (option C) are the element-type polymorphism, and a bare symbol in a type position stays reserved", gate: { features: NO_GATE },
+          metrics: agent(heads, 3, 0.05, "extends amu#1962's provisional settling; no grammar change, so no four-repo grammar wave") },
+        { id: "type-variables", title: "Type variables ([:set T]) with a unifier and per-call monomorphisation in the frontend (root ADR-2609113100 option A)", gate: { features: NO_GATE },
+          metrics: agent(heads, 12, 0.3, "a unifier in an inference engine that derives types from refusals; a sha-pinned grammar wave over four repositories") },
+        open(":element-type-variable"),
+      ],
+      decidedOption: "element-settled-any",
+      linkedNodes: ["amu-frontend-heads", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "a generic's scalar :any result is its collection parameter's element type; :element-type-variable leaves :missing",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-generic-as-value",
+      question: "May a generic (or any named defn) be used as a value (today E2134 / E2102)?",
+      options: [
+        { id: "eta-expand", title: "Where a [:fn [[P ..] R]] type is expected, a named generic or defn becomes (fn [p ..] (g p ..)), specialized at P", gate: { features: NO_GATE },
+          metrics: agent(anyres, 2, 0.05, "the same closure the explicit fn literal already compiles (measured: v6 answers 2); no new runtime form") },
+        { id: "spelling-only", title: "Keep E2134 and name the (fn [p ..] (g p ..)) spelling in its message", gate: { features: NO_GATE },
+          metrics: agent(anyres, 1, 0.15, "datalog.core's (merge-with set/union ..) shape stays refused as written") },
+        open("a generic used as a value"),
+      ],
+      decidedOption: "eta-expand",
+      linkedNodes: ["amu-generic-any-result", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "set/union can be passed as a value where the parameter type is known",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-generic-mutual-recursion",
+      question: "How does a generic :any result settle in mutual recursion (today E2126)?",
+      options: [
+        { id: "cycle-provisional", title: "A call to a specialization still being checked takes the same provisional type as a self call (the callee's parameter with the result's poly code); every call must agree", gate: { features: NO_GATE },
+          metrics: agent(anyres, 2, 0.05, "amu#1962's check-then-require rule unchanged: a wrong provisional type is refused before lowering") },
+        { id: "require-concrete", title: "Keep E2126; mutually recursive generics are written as concrete copies", gate: { features: NO_GATE },
+          metrics: agent(anyres, 0, 0.2, "valid mutually recursive generics stay refused") },
+        open("mutual recursion in generic :any results"),
+      ],
+      decidedOption: "cycle-provisional",
+      linkedNodes: ["amu-generic-any-result", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "mutually recursive generics settle their :any results",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-entry-generic-export",
+      question: "May an entry module export a generic (today E2183)?",
+      options: [
+        { id: "entry-refusal-intentional", title: "No: an entry's caller is outside the program and needs one fixed interface; libraries export generics (amu#1959), and the entry case is recorded as intentional", gate: { features: NO_GATE },
+          metrics: agent(heads, 0.5, 0, "no compiler change; E2183 stays with a reason") },
+        { id: "fixed-specializations", title: "Export one specialization per element type in a fixed list under derived names", gate: { features: NO_GATE },
+          metrics: agent(heads, 4, 0.2, "invents ABI names and exports code no caller asked for") },
+        open("entry-module generic export"),
+      ],
+      decidedOption: "entry-refusal-intentional",
+      linkedNodes: ["amu-frontend-heads", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: ":exported-generic leaves :missing (library export implemented, entry refusal intentional)",
+      evidence: ADR0417,
+    }),
+    decide({
+      id: "kotoba-1045-amu-keyword-set-into",
+      question: "Does (into .. s) on a [:set :keyword] need a fix or a probe?",
+      options: [
+        { id: "probe", title: "Probe it: measured admitted on amu 85fce332 ((into #{:a} #{:b :c}) counts 3); add the probe to the receipt and the suite", gate: { features: NO_GATE },
+          metrics: agent(heads, 0.5, 0, "measurement only") },
+        { id: "fix", title: "Change the into head for [:set :keyword]", gate: { features: NO_GATE },
+          metrics: agent(heads, 2, 0.1, "changes a head that already answers correctly") },
+        open("into on [:set :keyword]"),
+      ],
+      decidedOption: "probe",
+      linkedNodes: ["amu-frontend-heads", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: ":keyword-set-friendly-heads leaves :missing once nth / first / into are probed",
+      evidence: ADR0417,
+    }),
+  ];
+
+  // amu-nested-collection-element-types (kotoba-lang#998): three open design choices, decided by score.
+  // Costs and risks measured on amu main f948a99e with the candidate compiler (amu ADR 0419 probes).
+  const nested = itemGain("amu-nested-collection-element-types");
+  const ADR0419 = "amu ADR 0419 (nested collection element types), probes on amu main f948a99e";
+  const nestedItems = [
+    decide({
+      id: "kotoba-1045-amu-nested-vector-spelling",
+      question: "What does [:vector T] mean when T is not :i64 or :f64 ([:vector [:map ..]], [:vector :string])?",
+      options: [
+        { id: "vector-as-list", title: "[:vector :i64] is :vector-i64, [:vector :f64] the f64 vector, any other T is [:list T]: the same runtime vector of words, so nth / count / conj keep their heads; a tuple [:vector [:i64 :i64]] keeps its R6D meaning", gate: { features: NO_GATE },
+          metrics: agent(nested, 1, 0.05, "no new type constructor, no lowering change; [:vector [:map :keyword :i64]] counts 3 on two maps (probe c4)") },
+        { id: "vector-ctor", title: "A new :vector type constructor next to :list, with its own heads, lowering and Definition CID spelling", gate: { features: NO_GATE },
+          metrics: agent(nested, 5, 0.15, "a second constructor for the same runtime shape through checker, lowering and CID; every collection head gains a case") },
+        open("[:vector T] for other element types"),
+      ],
+      decidedOption: "vector-as-list",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "[:vector [:map ..]] and [:vector :string] check",
+      evidence: ADR0419,
+    }),
+    decide({
+      id: "kotoba-1045-amu-any-fn-param",
+      question: "How does a parameter of type [:fn [[:any] :bool]] check (today E2105)?",
+      options: [
+        { id: "generic-fn-param", title: "An :any inside a fn parameter type makes the defn generic (ADR 0417): each call specializes it at the passed fn's parameter types, and an uncalled one is checked by the element-type trials", gate: { features: NO_GATE },
+          metrics: agent(nested, 2, 0.05, "reuses ADR 0417 specialization; (sel (fn-ref big?) #{1 2 3}) counts 2 at :i64 and 2 at :string (probes c5, c6)") },
+        { id: "erased-any", title: "Erase :any in fn types to a machine word and call through it unchecked", gate: { features: NO_GATE },
+          metrics: agent(nested, 4, 0.3, "a predicate on :string would receive an unchecked word; the checker loses the element type") },
+        open("an :any predicate parameter"),
+      ],
+      decidedOption: "generic-fn-param",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "[:fn [[:any] :bool]] parameters check and specialize per call",
+      evidence: ADR0419,
+    }),
+    decide({
+      id: "kotoba-1045-amu-collection-set-items",
+      question: "How do sets compare items that are collections ([:set [:map :keyword :i64]], [:set [:vector :i64]])?",
+      options: [
+        { id: "word-compare-one-level", title: "One level: an item that is :vector-i64, [:list K] or [:map K K] (K keyable) compares by count, then word by word (strings by bytes) in inline loops; order-observing heads on such sets stay E2105", gate: { features: NO_GATE },
+          metrics: agent(nested, 3, 0.1, "maps are kept sorted, so equal maps have equal words; conj / disj / contains? / typed-set-equal measured (probes c1, c2, c3); deeper nesting stays E2105") },
+        { id: "recursive-structural", title: "Arbitrary depth: a recursive structural compare in a new runtime routine for every backend", gate: { features: NO_GATE },
+          metrics: agent(nested, 8, 0.2, "a new runtime entry in the aarch64, x86_64 and wasm runtimes and their pins") },
+        { id: "identity", title: "Compare collection items by reference", gate: { features: NO_GATE },
+          metrics: agent(nested, 1, 0.6, "two equal maps built separately would both stay in the set") },
+        open("collection items in sets"),
+      ],
+      decidedOption: "word-compare-one-level",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "sets of maps and sets of vectors check and run; clojure.set's relational half has a spelling",
+      evidence: ADR0419,
+    }),
+  ];
+
+  // ADR 0415 slice 2: the 32-bit PVH entry for x86_64-aiueos-kernel-v1.
+  const sysinsn = itemGain("amu-x86-system-insns");
+  const d6 = decide({
+    id: "kotoba-1045-amu-x86-pvh-entry-shape",
+    question: "How does Amu emit ADR 0415 slice 2 (.code32, the PVH note, the far jump into long mode and the segment reloads)?",
+    options: [
+      { id: "closed-entry-artifact", title: "--artifact pvh-entry: a closed, compiler-emitted ET_REL entry (XEN_ELFNOTE_PHYS32_ENTRY note, a fixed 32-bit body that builds the 4 KiB W^X tables from linker-script bounds, CR3 / CR4.PAE / EFER.LME|NXE / CR0.PG|WP|PE, lgdt of an in-object GDT, ljmp, segment reloads) that calls the source's one 64-bit export", gate: { features: NO_GATE },
+        metrics: agent(sysinsn, 5, 0.1, "fixed bytes compared to a hosted reference assembler; W^X from the first page-table load; no 32-bit code generation from Kotoba source") },
+      { id: "general-code32", title: "A 32-bit code generator, so Kotoba function bodies are emitted as .code32 and build the page tables themselves", gate: { features: NO_GATE },
+        metrics: agent(sysinsn, 20, 0.3, "a second x86 code generator (32-bit registers, no REX, different calling convention) inside the adopted compiler core") },
+      { id: "identity-2m-then-remap", title: "A closed entry that maps the first 1 GiB RWX with 2 MiB pages, leaving W^X to a later Kotoba CR3 switch", gate: { features: NO_GATE },
+        metrics: agent(sysinsn, 3, 0.35, "a window with writable, executable kernel text before the Kotoba remap; weaker than m3_entry.S today") },
+      open("the 32-bit entry"),
+    ],
+    decidedOption: "closed-entry-artifact",
+    linkedNodes: ["amu-x86-system-insns", "os-asm-free-entry"],
+    effect: "amu emits the PVH entry object; m3_entry.S keeps only what ADR 0400 (COM1 / debug-exit ports, owner decision) and the exception stubs need",
+    evidence: "amu ADR 0418 (ADR 0415 slice 2); m3_entry.S on kotoba main",
+  });
+
+  // 13. Do lang-s2 / lang-s3 keep the roadmap dependency on lang-s1 (coordinator msg_cc714c096b3c)?
+  // lang-s1 now waits on amu-nested-collection-element-types. The dependency is not technical:
+  // lang-s2 is LSP / VSIX work (tools/kotoba-lsp, editors/vscode), lang-s3 the registry, and
+  // neither reads kotoba.set. Cost of keeping it = the effort that must finish before lang-s2 can
+  // start (lang-s1 and its unfinished prerequisites, from the nodes); dropping it costs one edit.
+  const S1 = "lang-s1-kotoba-987-surface-stdlib";
+  const S2 = "lang-s2-kotoba-988-resident-lsp-diag";
+  // Scored as decided (as itemGain does): amu-nested-collection-element-types held open, as it was when this was
+  // decided; it is done since amu#1968 merged 4ebbe9a7, which would otherwise erase the wait this decision weighed.
+  // amu-map-key-enumeration-and-map-keys (found later, at 4ebbe9a7) was not yet a prerequisite then.
+  const asDecided = nodes.map((n) => (n.id === "amu-nested-collection-element-types" ? { ...n, state: "open" as const }
+    : n.id === S1 ? { ...n, prerequisites: n.prerequisites.filter((p) => p !== "amu-map-key-enumeration-and-map-keys") } : n));
+  const byId = new Map(asDecided.map((n) => [n.id, n]));
+  const waitIds = new Set<string>();
+  const walk = (id: string): void => {
+    const n = byId.get(id)!;
+    if (n.state === "done" || waitIds.has(id)) return;
+    waitIds.add(id);
+    for (const p of n.prerequisites) walk(p);
+  };
+  walk(S1);
+  const waitEffort = [...waitIds].reduce((a, id) => a + byId.get(id)!.effort, 0);
+  const kept = asDecided.map((n) => (n.id === S2 && !n.prerequisites.includes(S1) ? { ...n, prerequisites: [...n.prerequisites, S1] } : n));
+  const d7 = decide({
+    id: "kotoba-1045-lang-s2-s3-roadmap-dependency",
+    question: "Do lang-s2 (LSP hover / catalog) and lang-s3 (registry) keep their roadmap dependency on lang-s1 while lang-s1 waits on amu nested element types?",
+    options: [
+      { id: "drop-dependency", title: "Drop it: lang-s2 depends only on its technical prerequisites; lang-s3 keeps lang-s2", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 1, risk: 0.1, riskRef: "hover and the diagnostic catalog are built before amu-nested-collection-element-types lands; codes or hover text it adds need a catalog follow-up", ownerGateClass: null } },
+      { id: "keep-dependency", title: "Keep it: lang-s2 and lang-s3 start only after lang-s1", gate: { features: NO_GATE },
+        metrics: { ...delta(computeGapRoute(kept)), uncountedPoints: 0, cost: waitEffort, risk: 0, riskRef: `no change; lang-s2 waits on ${[...waitIds].sort().join(", ")} (effort ${waitEffort})`, ownerGateClass: null } },
+    ],
+    decidedOption: "drop-dependency",
+    linkedNodes: [S1, S2, "lang-s3-kotoba-989-io-registry-envelopes", "amu-nested-collection-element-types"],
+    effect: "maturity-data lang-s2 dependsOn is empty; lang-s2 and lang-s3 stay on the agent route while lang-s1 waits on amu",
+    evidence: "maturity-data.mts roadmap steps lang-s1..s3; amu 6c39b767 E2105 probes (docs/evidence/kotoba-1045-k987-nested-element-types-20261218)",
+  });
+
+  // 14. ^:private on defrecord / defprotocol / definterface names (surface-status
+  // :declaration-metadata :missing). Measured on amu 6c39b767: the reader skips the metadata
+  // without shifting, a record or protocol name in :export is refused E2005 and definterface is
+  // not a form (E2003), so no such name crosses a module boundary.
+  const recHeld = computeGapRoute(withGate(nodes, [S1], ITEM_OPEN_GATE));
+  const recGain = { engPoints: baseSum.eng - ceilingSum(recHeld).eng, fullPoints: baseSum.full - ceilingSum(recHeld).full };
+  const d8 = decide({
+    id: "kotoba-1045-private-metadata-on-records",
+    question: "How is ^:private on defrecord / defprotocol / definterface names closed (surface-status :declaration-metadata)?",
+    options: [
+      { id: "module-local-by-construction", title: "Record it as not applicable while those names cannot be exported, pinned by a refusal case (record name in :export is E2005); an amu change that admits the export fails the case and reopens the item", gate: { features: NO_GATE },
+        metrics: agent(recGain, 1, 0.05, "no compiler change; native/refusal/kotoba/lang/record_name_not_exportable.kotoba fails if amu starts exporting record names") },
+      { id: "amu-honours-private-on-records", title: "Have amu mark record / protocol names private in seed/20-names", gate: { features: NO_GATE },
+        metrics: agent(recGain, 4, 0.05, "an amu change for a flag with no observable effect while those names cannot be exported") },
+      open("^:private on record / protocol names"),
+    ],
+    decidedOption: "module-local-by-construction",
+    linkedNodes: [S1],
+    effect: ":declaration-metadata :missing is empty; the refusal case guards the condition",
+    evidence: "amu 6c39b767 probes (docs/evidence/kotoba-1045-k987-nested-element-types-20261218)",
+  });
+
+  // 15-16. lang-s2 design choices (KOTOBA-988). Gain = the lang-s2 agent node's points: the
+  // node held open (counterfactual) against the current nodes.
+  const S2N = "lang-s2-kotoba-988-resident-lsp-diag";
+  // Scored as decided: before kotoba#1439 closed lang-s2 and before lang-s3's publisher-key gate.
+  const ls2Open = withGate(nodes, ["lang-s3-kotoba-989-io-registry-envelopes"], undefined).map((n) => (n.id === S2N ? { ...n, state: "open" as const } : n));
+  const ls2Base = ceilingSum(computeGapRoute(ls2Open));
+  const ls2Held = ceilingSum(computeGapRoute(withGate(ls2Open, [S2N], ITEM_OPEN_GATE)));
+  const ls2Gain = { engPoints: ls2Base.eng - ls2Held.eng, fullPoints: ls2Base.full - ls2Held.full };
+  const d9 = decide({
+    id: "kotoba-1045-lsp-type-hover-source",
+    question: "Where do the LSP's hover types for let / loop bindings and generic calls come from?",
+    options: [
+      { id: "lsp-inference-adr0417", title: "LSP-side inference: literals, typed calls, typed constructors, core heads and ADR 0417 generic settling; anything else is shown as not inferred", gate: { features: NO_GATE },
+        metrics: agent(ls2Gain, 4, 0.1, "the LSP's rules can diverge from the checker's; ADR 0417 settling is mirrored and tested, and an unknown type is said, not guessed") },
+      { id: "amu-type-query", title: "Ask amu for the checked types (a new amu CLI type query)", gate: { features: NO_GATE },
+        metrics: agent(ls2Gain, 10, 0.05, "amu lane work (a CLI surface the compiler does not have); exact types once it exists") },
+      open("let-binding and generic-call types (signatures only)"),
+    ],
+    decidedOption: "lsp-inference-adr0417",
+    linkedNodes: [S2N],
+    effect: "kotoba tools/kotoba-lsp-server.mts infers binding and call-site types (KOTOBA-988)",
+    evidence: "kotoba tools/kotoba-lsp-type-hover.test.mts",
+  });
+  const d10 = decide({
+    id: "kotoba-1045-lsp-host-catalog-source",
+    question: "What is the LSP's host diagnostic catalog generated from?",
+    options: [
+      { id: "generated-from-pinned-amu", title: "Generated from the pinned amu sources: seed/HEADS :errors, the 90-drv driver tables, route and CLI literals, each source's sha256 recorded and byte-compared", gate: { features: NO_GATE },
+        metrics: agent(ls2Gain, 3, 0.05, "a new amu pin needs a regeneration; drift fails --check") },
+      { id: "hand-curated", title: "A hand-written list of codes and messages", gate: { features: NO_GATE },
+        metrics: agent(ls2Gain, 4, 0.3, "drifts from the compiler with no check") },
+      { id: "heads-errors-only", title: "Only seed/HEADS :errors (misses the driver-only codes E2009 / E6027, the route and the CLI codes)", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 2, risk: 0.05, riskRef: "not complete, so the catalog clause does not close", ownerGateClass: null } },
+    ],
+    decidedOption: "generated-from-pinned-amu",
+    linkedNodes: [S2N],
+    effect: "kotoba tools/kotoba-host-diagnostic-catalog.json is generated from amu 6c39b767 and checked against it",
+    evidence: "kotoba tools/kotoba-host-diagnostic-catalog.mts --check",
+  });
+
+  // 17. lang-s3 (KOTOBA-989): whose keys sign the public multi-publisher registry? Gain = the
+  // lang-s3 node's points (the node held open against it as open agent work). KeyCustody
+  // (owner-gates-policy.mts REGISTERED_RELEASE_KEYS, west-manifest 0394dda) holds one release key
+  // (awai-release-21mbp, Secure Enclave P-256, ssh-sig) and three Awai Store RSA keys; both were
+  // registered on owner approval, no GATE_INVENTORY rule registers a new key, SIGNING_SCHEMES has no
+  // Ed25519, and evaluateKeystoreSignedRelease refuses an unregistered key.
+  const S3 = "lang-s3-kotoba-989-io-registry-envelopes";
+  // Scored as decided, with the node as open agent work (before its gate was recorded).
+  const s3Open = withGate(nodes, [S3], undefined);
+  const s3Base = ceilingSum(computeGapRoute(s3Open));
+  const s3Held = ceilingSum(computeGapRoute(withGate(s3Open, [S3], ITEM_OPEN_GATE)));
+  const s3Gain = { engPoints: s3Base.eng - s3Held.eng, fullPoints: s3Base.full - s3Held.full };
+  const s3Points = s3Gain.engPoints + s3Gain.fullPoints;
+  const d11 = decide({
+    id: "kotoba-1045-lang-s3-publisher-keys",
+    question: "Which keys sign the public multi-publisher registry's release envelopes (lang-s3)?",
+    options: [
+      { id: "owner-registered-publisher-keys", title: "Two or more non-exportable publisher keys created on 21mbp and registered in KeyCustody (owner approves), envelopes published as signed Release assets of an owned repo under evaluateKeystoreSignedRelease", gate: { gateId: "credential-provisioning" },
+        metrics: { ...s3Gain, uncountedPoints: 0, cost: 10, risk: 0.1, riskRef: "keys never leave the keystore; a release is yanked and restored (prod-signed-release rollback)", ownerGateClass: "b" } },
+      { id: "single-registered-key", title: "Sign with the one registered release key (awai-release-21mbp, P-256 ssh-sig) only", gate: { gateId: "prod-signed-release" },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: s3Points, cost: 8, risk: 0.2, riskRef: "one publisher and no Ed25519: the multi-publisher clause does not close, and the Awai release key would sign another org's packages", ownerGateClass: "a" } },
+      { id: "agent-file-keys", title: "Agent-generated Ed25519 keys kept outside the keystore", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: s3Points, cost: 6, risk: 0.6, riskRef: "exportable private keys outside KeyCustody (ADR-0093); evaluateKeystoreSignedRelease refuses them", ownerGateClass: null } },
+      open("the publisher keys (lang-s3 stays without a counted agent path)"),
+    ],
+    decidedOption: "leave-open",
+    linkedNodes: [S3, "lang-s5-external-ecosystem-slo"],
+    effect: "lang-s3 has no counted agent path: it leaves the agent route with the credential-provisioning gate recorded; the owner is not asked now",
+    evidence: "west-manifest 0394dda owner-gates-policy.mts REGISTERED_RELEASE_KEYS / SIGNING_SCHEMES / evaluateKeystoreSignedRelease; autonomous-org-policy.mts GATE_INVENTORY#credential-provisioning (b, owner-one-step)",
+  });
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11];
+}
+
+const ITEM_OPEN_GATE: OwnerGate = {
+  gateId: "amu-generic-item-left-open",
+  features: NO_GATE,
+  route: "fail-closed-unknown-gate",
+  ownerOneStep: "Decide the open frontend / generic item.",
+  ref: "counterfactual: the item left open as a design question",
+};
+
+export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees; decisions: DesignDecision[] } {
+  const nodes = deriveGapNodes(repoRoot);
+  const route = computeGapRoute(nodes);
+  return { nodes, route, trees: buildTocTrees(nodes, route), decisions: computeDesignDecisions(nodes) };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const root = join(import.meta.dirname, "..", "..");
+  console.log(JSON.stringify(computeGapToc(root), null, 2));
+}

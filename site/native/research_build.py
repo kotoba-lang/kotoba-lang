@@ -4,10 +4,12 @@ from pathlib import Path
 from build_support import ROOT, native_run, program_image, sha, write_bytes
 
 RESEARCH_ROUTES = (
-    ('en', 'research/disk-format-filesystem-20261201/index.html'),
-    ('ja', 'ja/research/disk-format-filesystem-20261201/index.html'),
+    ('research-index', 'en', 'research/index.html'),
+    ('research-index', 'ja', 'ja/research/index.html'),
+    ('research', 'en', 'research/disk-format-filesystem-20261201/index.html'),
+    ('research', 'ja', 'ja/research/disk-format-filesystem-20261201/index.html'),
 )
-RESEARCH_PAGES = [dest for _, dest in RESEARCH_ROUTES]
+RESEARCH_PAGES = [dest for _, _, dest in RESEARCH_ROUTES]
 FORBIDDEN = (
     b'KOTOBA_',
     b'UNQUALIFIED EVIDENCE FOR TEST',
@@ -40,8 +42,8 @@ def extend(build):
 
     article_prog = program_image(build / 'article_page')
     docs_prog = program_image(build / 'docs_page')
-    for tag, dest in RESEARCH_ROUTES:
-        raw = native_run(article_prog, folder, ['research', tag])
+    for route, tag, dest in RESEARCH_ROUTES:
+        raw = native_run(article_prog, folder, [route, tag])
         write_bytes(folder / 'page.html', raw)
         integrated = native_run(docs_prog, folder, ['integrate', tag, ''])
         for marker in FORBIDDEN:

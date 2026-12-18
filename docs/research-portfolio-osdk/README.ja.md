@@ -1,7 +1,7 @@
 # Research Portfolio OSDK モデル (`kotoba.research-portfolio-osdk/v1`)
 
 - **対象範囲**: `awai.network` および `kotoba-lang.org`（全 2 サイト・12 ピラー・44 研究テーマ）
-- **観測基準日**: `2026-12-15`
+- **観測基準日**: `2026-12-16`（Wave 1 同期: `KOTOBA-1054`, `AWAI-4479`）
 - **Orca Bot Item / Handan TOC Scope**: `item:1101` / `codex:research-portfolio-oac`
 - **正本 S-form SSOT**: [`lang/research-portfolio-ontology.kotoba`](../../lang/research-portfolio-ontology.kotoba)（`kotoba/oac/v1`）
 - **実装形式**: 純粋 `.mts`（ゼロ `.sh`・ゼロ `.mjs`・ゼロ外部依存、Node 22/26 ネイティブ TypeScript 実行対応）
@@ -10,7 +10,7 @@
 
 本ディレクトリは、[`lang/research-portfolio-ontology.kotoba`](../../lang/research-portfolio-ontology.kotoba) と **1:1 同型** の Palantir OSDK 整合 TypeScript モデルおよび決定論的評価器を提供する。
 
-- **Data != Authority**: 研究テーマ・充足判定・ギャップ・OSDK アクションの宣言は、実行・公開・デプロイ・予算・適格性認証の権限を一切付与しない。サイト公開（`site:deploy`）や外部監査は `requiresOwner: true` として厳格に分離する（`KOTOBA-1023 D6`）。
+- **Data != Authority**: 研究テーマ・充足判定・ギャップ・OSDK アクションの宣言は、実行・公開・デプロイ・予算・適格性認証の権限を一切付与しない。`handan-deploy-policy.mts` / `KOTOBA-160` 対象の可逆な所有サイト公開（既存ルート・deploy-gate・ロールバック・ライブ検証付き）は自律実行可能（`requiresOwner: false`）として分離し、DNS/カスタムドメイン切替および独立第三者監査は `requiresOwner: true` として厳格に維持する。
 - **Owned Orgs Only**: 許可された所有 GitHub 組織（`kotoba-lang`, `network-awai`, `cloud-itonami`, `com-junkawasaki`）および Kotoba Labs Linear ワークスペース（`AWAI`, `KOTOBA`, `JUN`）のみをスコープとし、外部・対象外トークンは Fail-Closed で拒否する。
 - **ADR-0011 準拠**: すべての VM は Android OS（`Awai OS` / Android 17 Cuttlefish, `awai-vm-android`）を前提とする。公開ページ上に残存する旧 Linux / NixOS ゲスト VM 記述は `:retired-premise-drift` として明示的にフラグ付けし、現行アーキテクチャや `:sufficient` としては受理しない。
 
@@ -32,12 +32,12 @@
   - `:sufficient` = `10000`
   - `:insufficient` = `:e2` `3500` / `:e1` `2000` / `:e0` `1000`（ただし `retiredPremiseDrift=true` は上限 `1500`）
   - `:missing` = `0`
-- **2026-12-15 確定スナップショット（[`computed.json`](computed.json)）**:
-  - 全体 44 テーマ: `sufficient=9`, `insufficient=18`, `missing=17`, `overallMaturityBp=2841`
-  - `awai.network`（22 テーマ）: `4 / 9 / 9`, `maturityBp=2432`, `/research/` あり, `retiredPremiseDrift=1`
-  - `kotoba-lang.org`（22 テーマ）: `5 / 9 / 8`, `maturityBp=3250`, `/research/` なし（404）, `retiredPremiseDrift=0`
-  - Cross-Site Bridge（12 本）: `linked=0`, `partial=3`, `disconnected=9`（`activeOrPartialBp=2500`）
-  - ギャップ（21 件）: 自律実行可能 `18` 件 / `requiresOwner: true` `3` 件（Wave 1: 7 / Wave 2: 7 / Wave 3: 7）
+- **2026-12-16 Wave 1 確定スナップショット（[`computed.json`](computed.json)）**:
+  - 全体 44 テーマ: `sufficient=9`, `insufficient=20`, `missing=15`, `overallMaturityBp=3182`
+  - `awai.network`（22 テーマ）: `4 / 11 / 7`, `maturityBp=3000`, `/research/` あり, `retiredPremiseDrift=0`（`network-awai-apex#421/#428/#446/#450` 反映）
+  - `kotoba-lang.org`（22 テーマ）: `5 / 9 / 8`, `maturityBp=3364`, `/research/` あり（`KOTOBA-1054` Wave 1 索引追加）, `retiredPremiseDrift=0`
+  - Cross-Site Bridge（12 本）: `linked=0`, `partial=6`, `disconnected=6`（`activeOrPartialBp=5000`）
+  - ギャップ（22 件）: 自律実行可能 `19` 件 / `requiresOwner: true` `3` 件（Wave 1: 8 / Wave 2: 7 / Wave 3: 7）
 
 ## 4. ファイル構成と検証コマンド
 

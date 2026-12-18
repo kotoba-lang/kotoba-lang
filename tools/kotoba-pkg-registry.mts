@@ -33,6 +33,10 @@ export const KOTOBA_PKG_RECEIPT_SCHEMA = "kotoba.pkg-registry.receipt.v1";
 export const KOTOBA_SIGNED_BUNDLE_SCHEMA = "kotoba.pkg-bundle.signed.v1";
 export const KOTOBA_CARV2_SCHEMA = "kotoba.carv2.offline-bundle.v1";
 export const KOTOBA_SBOM_SCHEMA = "kotoba.sbom.cyclonedx-slsa.v1";
+export const KOTOBA_FEDERATED_TRUST_ROOT_SCHEMA = "kotoba.federated-trust-root.v1";
+export const KOTOBA_RELEASE_ENVELOPE_SCHEMA = "kotoba.release-envelope.dual-isa.v1";
+export const KOTOBA_RELEASE_ENVELOPE_RECEIPT_SCHEMA = "kotoba.release-envelope.receipt.v1";
+export const KOTOBA_KEY_ROTATION_SCHEMA = "kotoba.key-rotation.record.v1";
 export const KSL2_FORMAT_HEADER = "KSL2";
 export const CODEC_RAW = 0x55; // 85
 export const CODEC_DAG_CBOR = 0x71; // 113
@@ -91,7 +95,14 @@ export type RefusalCode =
   | "BUNDLE_PAYLOAD_TAMPERED"
   | "INVALID_CARV2_HEADER"
   | "CARV2_SECTION_TAMPERED"
-  | "CARV2_ROOT_CID_MISMATCH";
+  | "CARV2_ROOT_CID_MISMATCH"
+  | "INSUFFICIENT_QUORUM"
+  | "DUPLICATE_SIGNER_KEY"
+  | "INVALID_TRUST_ROOT"
+  | "KEY_ROTATION_INVALID"
+  | "MISSING_DUAL_ISA_TARGET"
+  | "ENVELOPE_DIGEST_MISMATCH"
+  | "ENVELOPE_TARGET_TAMPERED";
 
 export class SupplyChainRefusalError extends Error {
   readonly code: RefusalCode;
@@ -2228,7 +2239,86 @@ function encodeCborHead(major: number, arg: number): number[] {
   if (arg < 24) return [m | arg];
   if (arg < 256) return [m | 24, arg];
   if (arg < 65536) return [m | 25, (arg >>> 8) & 0xff, arg & 0xff];
-  return [m | 26, (arg >>> 24) & 0xff, (arg >>> 16) & 0xff, (arg >>> 8) & 0xff, arg & 0xff];
+  if (arg < 4294967296) {
+    return [m | 26, (arg >>> 24) & 0xff, (arg >>> 16) & 0xff, (arg >>> 8) & 0xff, arg & 0xff];
+  }
+  const big = BigInt(arg);
+  return [
+    m | 27,
+    Number((big >> 56n) & 0xffn),
+    Number((big >> 48n) & 0xffn),
+    Number((big >> 40n) & 0xffn),
+    Number((big >> 32n) & 0xffn),
+    Number((big >> 24n) & 0xffn),
+    Number((big >> 16n) & 0xffn),
+    Number((big >> 8n) & 0xffn),
+    Number(big & 0xffn),
+  ];
+}
+
+function compareDagCborKeys(a: string, b: string): number {
+  const ba = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  if (ba.length !== bb.length) return ba.length - bb.length;
+  return Buffer.compare(ba, bb);
+}
+
+export function encodeCanonicalDagCbor(value: unknown): Uint8Array {
+  const out: number[] = [];
+  const write = (v: unknown): void => {
+    if (v === null) {
+      out.push(0xf6);
+      return;
+    }
+    if (typeof v === "boolean") {
+      out.push(v ? 0xf5 : 0xf4);
+      return;
+    }
+    if (typeof v === "number") {
+      if (!Number.isInteger(v)) {
+        throw new Error(`DAG-CBOR encoder only permits integers, got ${String(v)}`);
+      }
+      if (v >= 0) {
+        out.push(...encodeCborHead(0, v));
+      } else {
+        out.push(...encodeCborHead(1, -1 - v));
+      }
+      return;
+    }
+    if (v instanceof Uint8Array) {
+      out.push(...encodeCborHead(2, v.length));
+      for (let i = 0; i < v.length; i++) out.push(v[i]!);
+      return;
+    }
+    if (typeof v === "string") {
+      const bytes = Buffer.from(v, "utf8");
+      out.push(...encodeCborHead(3, bytes.length));
+      for (let i = 0; i < bytes.length; i++) out.push(bytes[i]!);
+      return;
+    }
+    if (Array.isArray(v)) {
+      out.push(...encodeCborHead(4, v.length));
+      for (const item of v) write(item);
+      return;
+    }
+    if (typeof v === "object") {
+      const rec = v as Record<string, unknown>;
+      const keys = Object.keys(rec)
+        .filter((k) => rec[k] !== undefined)
+        .sort(compareDagCborKeys);
+      out.push(...encodeCborHead(5, keys.length));
+      for (const k of keys) {
+        const kb = Buffer.from(k, "utf8");
+        out.push(...encodeCborHead(3, kb.length));
+        for (let i = 0; i < kb.length; i++) out.push(kb[i]!);
+        write(rec[k]);
+      }
+      return;
+    }
+    throw new Error(`Unsupported value in DAG-CBOR encoder: ${typeof v}`);
+  };
+  write(value);
+  return Uint8Array.from(out);
 }
 
 function encodeCarV1Header(rootCidBytes: Uint8Array): Uint8Array {
@@ -2345,29 +2435,11 @@ function isSignedBundleObject(x: PackageBundlePayload | SignedPackageBundle): x 
   return (x as SignedPackageBundle).schema === KOTOBA_SIGNED_BUNDLE_SCHEMA;
 }
 
-export function packCarV2Bundle(bundle: PackageBundlePayload | SignedPackageBundle): CarV2PackResult {
-  const payload = isSignedBundleObject(bundle) ? bundle.payload : bundle;
-  verifyLockedSupplyChain(payload);
-
-  const rootBytes = Buffer.from(canonicalJson(bundle), "utf8");
-  const rootSha256 = sha256Hex(rootBytes);
-  const rootCid = cidv1FromSha256Hex(rootSha256, CODEC_DAG_CBOR);
-  const rootCidBytes = cidV1ToBinary(rootCid);
-
-  // Deduplicate & sort module blocks deterministically by CID
-  const blockMap = new Map<string, { cidBytes: Uint8Array; data: Uint8Array }>();
-  blockMap.set(rootCid, { cidBytes: rootCidBytes, data: rootBytes });
-
-  for (const modPath of Object.keys(payload.moduleBytes).sort()) {
-    const modSrc = payload.moduleBytes[modPath]!;
-    const modBytes = Buffer.from(modSrc, "utf8");
-    const modSha = sha256Hex(modBytes);
-    const modCid = cidv1FromSha256Hex(modSha, CODEC_DAG_CBOR);
-    if (!blockMap.has(modCid)) {
-      blockMap.set(modCid, { cidBytes: cidV1ToBinary(modCid), data: modBytes });
-    }
-  }
-
+function packCarV2Blocks(
+  rootCid: string,
+  rootCidBytes: Uint8Array,
+  blockMap: ReadonlyMap<string, { cidBytes: Uint8Array; data: Uint8Array }>,
+): CarV2PackResult {
   const orderedCids = [rootCid, ...[...blockMap.keys()].filter((c) => c !== rootCid).sort()];
   const carV1Header = encodeCarV1Header(rootCidBytes);
   const sections: Uint8Array[] = [carV1Header];
@@ -2379,7 +2451,6 @@ export function packCarV2Bundle(bundle: PackageBundlePayload | SignedPackageBund
   const dataSize = sections.reduce((acc, s) => acc + s.length, 0);
 
   const headerBuf = Buffer.alloc(CARV2_HEADER_SIZE);
-  // characteristics = 16 zero bytes at offset 0..15
   headerBuf.writeBigUInt64LE(BigInt(CARV2_DATA_OFFSET), 16);
   headerBuf.writeBigUInt64LE(BigInt(dataSize), 24);
   headerBuf.writeBigUInt64LE(0n, 32); // indexOffset = 0 (no index)
@@ -2406,7 +2477,14 @@ export function packCarV2Bundle(bundle: PackageBundlePayload | SignedPackageBund
   };
 }
 
-export function unpackCarV2Bundle(carBytes: Uint8Array): CarV2UnpackResult {
+function unpackCarV2Blocks(carBytes: Uint8Array): {
+  rootCid: string;
+  carSha256: string;
+  carCid: string;
+  blocks: { cid: string; sha256: string; byteLength: number }[];
+  blockDataByCid: Map<string, Uint8Array>;
+  rootBlock: Uint8Array;
+} {
   if (carBytes.length < CARV2_DATA_OFFSET) {
     throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv2 archive is shorter than 51-byte pragma+header");
   }
@@ -2447,7 +2525,6 @@ export function unpackCarV2Bundle(carBytes: Uint8Array): CarV2UnpackResult {
       });
     }
     const section = carV1.subarray(secLenDec.next, secLenDec.next + secLenDec.value);
-    // Parse CIDv1 prefix (ver=1, codec, 0x12, 0x20, 32-byte digest)
     const ver = decodeVarint(section, 0);
     const codec = ver ? decodeVarint(section, ver.next) : null;
     const hcode = codec ? decodeVarint(section, codec.next) : null;
@@ -2487,6 +2564,39 @@ export function unpackCarV2Bundle(carBytes: Uint8Array): CarV2UnpackResult {
     );
   }
 
+  const carSha256 = sha256Hex(carBytes);
+  const carCid = cidv1FromSha256Hex(carSha256, CODEC_RAW);
+  return { rootCid, carSha256, carCid, blocks, blockDataByCid, rootBlock };
+}
+
+export function packCarV2Bundle(bundle: PackageBundlePayload | SignedPackageBundle): CarV2PackResult {
+  const payload = isSignedBundleObject(bundle) ? bundle.payload : bundle;
+  verifyLockedSupplyChain(payload);
+
+  const rootBytes = Buffer.from(canonicalJson(bundle), "utf8");
+  const rootSha256 = sha256Hex(rootBytes);
+  const rootCid = cidv1FromSha256Hex(rootSha256, CODEC_DAG_CBOR);
+  const rootCidBytes = cidV1ToBinary(rootCid);
+
+  const blockMap = new Map<string, { cidBytes: Uint8Array; data: Uint8Array }>();
+  blockMap.set(rootCid, { cidBytes: rootCidBytes, data: rootBytes });
+
+  for (const modPath of Object.keys(payload.moduleBytes).sort()) {
+    const modSrc = payload.moduleBytes[modPath]!;
+    const modBytes = Buffer.from(modSrc, "utf8");
+    const modSha = sha256Hex(modBytes);
+    const modCid = cidv1FromSha256Hex(modSha, CODEC_DAG_CBOR);
+    if (!blockMap.has(modCid)) {
+      blockMap.set(modCid, { cidBytes: cidV1ToBinary(modCid), data: modBytes });
+    }
+  }
+
+  return packCarV2Blocks(rootCid, rootCidBytes, blockMap);
+}
+
+export function unpackCarV2Bundle(carBytes: Uint8Array): CarV2UnpackResult {
+  const { rootCid, carSha256, carCid, blocks, blockDataByCid, rootBlock } = unpackCarV2Blocks(carBytes);
+
   let parsedBundle: PackageBundlePayload | SignedPackageBundle;
   try {
     parsedBundle = JSON.parse(Buffer.from(rootBlock).toString("utf8")) as PackageBundlePayload | SignedPackageBundle;
@@ -2518,8 +2628,6 @@ export function unpackCarV2Bundle(carBytes: Uint8Array): CarV2UnpackResult {
     }
   }
 
-  const carSha256 = sha256Hex(carBytes);
-  const carCid = cidv1FromSha256Hex(carSha256, CODEC_RAW);
   return {
     schema: KOTOBA_CARV2_SCHEMA,
     ok: true,
@@ -2681,7 +2789,899 @@ export function generateSbomLedger(
   return { ...body, digest };
 }
 
-// ── Extended CLI Dispatcher (--sign, --verify-sig, --pack, --unpack, --audit/--sbom)
+// ── Federated Multi-Publisher Trust Roots, Key Rotation & Dual-ISA Envelopes
+
+export type PublisherKeyStatus = "active" | "rotated" | "revoked";
+
+export interface PublisherKeyRecord {
+  readonly keyId: string;
+  readonly publisherId: string;
+  readonly algorithm: "Ed25519";
+  readonly publicKeyPem: string;
+  readonly epoch: number;
+  readonly status: PublisherKeyStatus;
+  readonly rotatedFromKeyId?: string;
+}
+
+export interface FederatedTrustRoot {
+  readonly schema: typeof KOTOBA_FEDERATED_TRUST_ROOT_SCHEMA;
+  readonly rootEpoch: number;
+  readonly quorumThreshold: number;
+  readonly keys: readonly PublisherKeyRecord[];
+  readonly revokedKeyIds: readonly string[];
+  readonly rootDigestSha256: string;
+  readonly rootCid: string;
+}
+
+export interface KeyRotationReceipt {
+  readonly schema: typeof KOTOBA_KEY_ROTATION_SCHEMA;
+  readonly rootEpoch: number;
+  readonly publisherId: string;
+  readonly oldKeyId: string;
+  readonly newKeyId: string;
+  readonly newPublicKeySha256: string;
+  readonly signatureBase64Url: string;
+  readonly ok: true;
+  readonly receiptCid: string;
+}
+
+export type ReleaseIsaTarget = "x86_64-linux" | "darwin-arm64";
+
+export interface ReleaseTargetArtifact {
+  readonly target: ReleaseIsaTarget;
+  readonly binaryFormat: "elf64-x86_64-static" | "macho-arm64";
+  readonly byteLength: number;
+  readonly sha256: string;
+  readonly cid: string;
+}
+
+export interface ReleaseEnvelopePayload {
+  readonly schema: typeof KOTOBA_RELEASE_ENVELOPE_SCHEMA;
+  readonly packageName: string;
+  readonly version: string;
+  readonly epoch: number;
+  readonly amuToolchainVersion: string;
+  readonly lockSha256: string;
+  readonly lockCid: string;
+  readonly bundleRootCid: string;
+  readonly bundleCarSha256: string;
+  readonly bundleCarCid: string;
+  readonly targets: readonly ReleaseTargetArtifact[];
+}
+
+export interface EnvelopeSignature {
+  readonly algorithm: "Ed25519";
+  readonly keyId: string;
+  readonly publisherId: string;
+  readonly signatureBase64Url: string;
+}
+
+export interface SignedReleaseEnvelope {
+  readonly schema: typeof KOTOBA_RELEASE_ENVELOPE_SCHEMA;
+  readonly payload: ReleaseEnvelopePayload;
+  readonly payloadDagCborByteLength: number;
+  readonly payloadDagCborSha256: string;
+  readonly payloadDagCborCid: string;
+  readonly signatures: readonly EnvelopeSignature[];
+}
+
+export interface ReleaseEnvelopeReceipt {
+  readonly schema: typeof KOTOBA_RELEASE_ENVELOPE_RECEIPT_SCHEMA;
+  readonly ok: true;
+  readonly rootCid: string;
+  readonly rootEpoch: number;
+  readonly quorumThreshold: number;
+  readonly verifiedSigners: number;
+  readonly verifiedPublishers: readonly string[];
+  readonly verifiedKeyIds: readonly string[];
+  readonly targetsVerified: readonly ReleaseIsaTarget[];
+  readonly payloadDagCborSha256: string;
+  readonly payloadDagCborCid: string;
+  readonly receiptDagCborSha256: string;
+  readonly receiptDagCborCid: string;
+}
+
+export interface CarV2EnvelopePackResult {
+  readonly schema: typeof KOTOBA_CARV2_SCHEMA;
+  readonly envelope: SignedReleaseEnvelope;
+  readonly payloadDagCborBytes: Uint8Array;
+  readonly carV2: CarV2PackResult;
+}
+
+export interface CarV2EnvelopeUnpackResult {
+  readonly schema: typeof KOTOBA_CARV2_SCHEMA;
+  readonly ok: true;
+  readonly rootCid: string;
+  readonly carSha256: string;
+  readonly carCid: string;
+  readonly blockCount: number;
+  readonly byteLength: number;
+  readonly envelope: SignedReleaseEnvelope;
+  readonly artifactBytesByTarget: Readonly<Record<string, Uint8Array>>;
+}
+
+function assertEd25519PublicKey(pem: string, keyId: string): KeyObject {
+  let obj: KeyObject;
+  try {
+    obj = createPublicKey(pem);
+  } catch (err) {
+    throw new SupplyChainRefusalError(
+      "INVALID_TRUST_ROOT",
+      `Invalid Ed25519 public key for "${keyId}": ${err instanceof Error ? err.message : String(err)}`,
+      { keyId },
+    );
+  }
+  if (obj.asymmetricKeyType !== "ed25519") {
+    throw new SupplyChainRefusalError(
+      "INVALID_TRUST_ROOT",
+      `Key "${keyId}" must be Ed25519, got ${String(obj.asymmetricKeyType)}`,
+      { keyId },
+    );
+  }
+  return obj;
+}
+
+function computeTrustRootDigest(body: Omit<FederatedTrustRoot, "rootDigestSha256" | "rootCid">): {
+  rootDigestSha256: string;
+  rootCid: string;
+} {
+  const cbor = encodeCanonicalDagCbor(body);
+  const rootDigestSha256 = sha256Hex(cbor);
+  const rootCid = cidv1FromSha256Hex(rootDigestSha256, CODEC_DAG_CBOR);
+  return { rootDigestSha256, rootCid };
+}
+
+export function createFederatedTrustRoot(opts: {
+  readonly rootEpoch?: number;
+  readonly quorumThreshold: number;
+  readonly keys: readonly PublisherKeyRecord[];
+  readonly revokedKeyIds?: readonly string[];
+  readonly allowDegradedAfterRevocation?: boolean;
+}): FederatedTrustRoot {
+  const rootEpoch = opts.rootEpoch ?? 1;
+  const quorumThreshold = opts.quorumThreshold;
+  if (!Number.isInteger(rootEpoch) || rootEpoch < 1) {
+    throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", `Trust root epoch must be >= 1, got ${rootEpoch}`);
+  }
+  if (!Number.isInteger(quorumThreshold) || quorumThreshold < 1) {
+    throw new SupplyChainRefusalError(
+      "INVALID_TRUST_ROOT",
+      `Trust root quorumThreshold must be >= 1, got ${quorumThreshold}`,
+    );
+  }
+  if (!Array.isArray(opts.keys) || opts.keys.length === 0) {
+    throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", "Trust root must declare at least one publisher key");
+  }
+
+  const revokedSet = new Set<string>(opts.revokedKeyIds ?? []);
+  const seenKeyIds = new Set<string>();
+  const normalizedKeys: PublisherKeyRecord[] = [];
+  const activePublishers = new Set<string>();
+  let activeKeyCount = 0;
+
+  for (const k of opts.keys) {
+    if (!k.keyId || k.keyId.trim().length === 0 || !k.publisherId || k.publisherId.trim().length === 0) {
+      throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", "Trust root key record missing keyId or publisherId");
+    }
+    if (seenKeyIds.has(k.keyId)) {
+      throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", `Duplicate keyId "${k.keyId}" in trust root`, {
+        keyId: k.keyId,
+      });
+    }
+    seenKeyIds.add(k.keyId);
+    if (k.algorithm !== "Ed25519") {
+      throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", `Unsupported key algorithm "${String(k.algorithm)}"`);
+    }
+    if (!Number.isInteger(k.epoch) || k.epoch < 1) {
+      throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", `Key "${k.keyId}" epoch must be >= 1`);
+    }
+    assertEd25519PublicKey(k.publicKeyPem, k.keyId);
+
+    if (k.status === "revoked") {
+      revokedSet.add(k.keyId);
+    } else if (k.status === "active" && revokedSet.has(k.keyId)) {
+      throw new SupplyChainRefusalError(
+        "INVALID_TRUST_ROOT",
+        `Key "${k.keyId}" cannot be both active and listed in revokedKeyIds`,
+        { keyId: k.keyId },
+      );
+    }
+
+    if (k.status === "active") {
+      activeKeyCount++;
+      activePublishers.add(k.publisherId);
+    }
+    normalizedKeys.push({
+      keyId: k.keyId,
+      publisherId: k.publisherId,
+      algorithm: "Ed25519",
+      publicKeyPem: k.publicKeyPem,
+      epoch: k.epoch,
+      status: k.status,
+      ...(k.rotatedFromKeyId ? { rotatedFromKeyId: k.rotatedFromKeyId } : {}),
+    });
+  }
+
+  normalizedKeys.sort((a, b) => (a.keyId < b.keyId ? -1 : a.keyId > b.keyId ? 1 : 0));
+  const revokedKeyIds = [...revokedSet].sort();
+
+  if (!opts.allowDegradedAfterRevocation) {
+    if (activeKeyCount < quorumThreshold || activePublishers.size < quorumThreshold) {
+      throw new SupplyChainRefusalError(
+        "INVALID_TRUST_ROOT",
+        `Trust root active publishers (${activePublishers.size}) / keys (${activeKeyCount}) < quorumThreshold (${quorumThreshold})`,
+      );
+    }
+  }
+
+  const body: Omit<FederatedTrustRoot, "rootDigestSha256" | "rootCid"> = {
+    schema: KOTOBA_FEDERATED_TRUST_ROOT_SCHEMA,
+    rootEpoch,
+    quorumThreshold,
+    keys: normalizedKeys,
+    revokedKeyIds,
+  };
+  const { rootDigestSha256, rootCid } = computeTrustRootDigest(body);
+  return { ...body, rootDigestSha256, rootCid };
+}
+
+function buildKeyRotationStatement(
+  nextEpoch: number,
+  oldKeyId: string,
+  newKeyId: string,
+  newPubSha256: string,
+): Buffer {
+  return Buffer.from(
+    `${KOTOBA_KEY_ROTATION_SCHEMA}\n${nextEpoch}\n${oldKeyId}\n${newKeyId}\n${newPubSha256}`,
+    "utf8",
+  );
+}
+
+export function rotatePublisherKey(
+  root: FederatedTrustRoot,
+  opts: {
+    readonly oldKeyId: string;
+    readonly newKeyId: string;
+    readonly newPublicKeyPem: string;
+    readonly revokeOldKey?: boolean;
+    readonly oldPrivateKey: string | KeyObject;
+  },
+): { readonly trustRoot: FederatedTrustRoot; readonly rotationReceipt: KeyRotationReceipt } {
+  const oldRec = root.keys.find((k) => k.keyId === opts.oldKeyId);
+  if (!oldRec || oldRec.status !== "active" || root.revokedKeyIds.includes(opts.oldKeyId)) {
+    throw new SupplyChainRefusalError(
+      "KEY_ROTATION_INVALID",
+      `Cannot rotate missing, inactive, or revoked key "${opts.oldKeyId}"`,
+      { oldKeyId: opts.oldKeyId },
+    );
+  }
+  if (!opts.newKeyId || opts.newKeyId.trim().length === 0) {
+    throw new SupplyChainRefusalError("KEY_ROTATION_INVALID", "New keyId must be non-empty");
+  }
+  if (root.keys.some((k) => k.keyId === opts.newKeyId) || root.revokedKeyIds.includes(opts.newKeyId)) {
+    throw new SupplyChainRefusalError(
+      "KEY_ROTATION_INVALID",
+      `Replacement keyId "${opts.newKeyId}" already exists or is revoked`,
+      { newKeyId: opts.newKeyId },
+    );
+  }
+
+  try {
+    assertEd25519PublicKey(opts.newPublicKeyPem, opts.newKeyId);
+  } catch (err) {
+    throw new SupplyChainRefusalError(
+      "KEY_ROTATION_INVALID",
+      `Invalid replacement public key for "${opts.newKeyId}": ${err instanceof Error ? err.message : String(err)}`,
+      { newKeyId: opts.newKeyId },
+    );
+  }
+
+  const nextEpoch = root.rootEpoch + 1;
+  const newPublicKeySha256 = sha256Hex(opts.newPublicKeyPem);
+  const stmt = buildKeyRotationStatement(nextEpoch, opts.oldKeyId, opts.newKeyId, newPublicKeySha256);
+
+  let sigBuf: Buffer;
+  try {
+    const privObj =
+      typeof opts.oldPrivateKey === "string" ? createPrivateKey(opts.oldPrivateKey) : opts.oldPrivateKey;
+    sigBuf = cryptoSign(null, stmt, privObj);
+  } catch (err) {
+    throw new SupplyChainRefusalError(
+      "KEY_ROTATION_INVALID",
+      `Failed to sign key rotation proof: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const oldPubObj = createPublicKey(oldRec.publicKeyPem);
+  if (!cryptoVerify(null, stmt, oldPubObj, sigBuf)) {
+    throw new SupplyChainRefusalError(
+      "KEY_ROTATION_INVALID",
+      `Rotation proof does not verify against active public key "${opts.oldKeyId}"`,
+      { oldKeyId: opts.oldKeyId },
+    );
+  }
+
+  const revokeOld = opts.revokeOldKey !== false;
+  const nextKeys: PublisherKeyRecord[] = root.keys.map((k) =>
+    k.keyId === opts.oldKeyId
+      ? { ...k, status: revokeOld ? ("revoked" as const) : ("rotated" as const) }
+      : k,
+  );
+  nextKeys.push({
+    keyId: opts.newKeyId,
+    publisherId: oldRec.publisherId,
+    algorithm: "Ed25519",
+    publicKeyPem: opts.newPublicKeyPem,
+    epoch: nextEpoch,
+    status: "active",
+    rotatedFromKeyId: opts.oldKeyId,
+  });
+
+  const nextRevoked = revokeOld ? [...root.revokedKeyIds, opts.oldKeyId] : [...root.revokedKeyIds];
+  const trustRoot = createFederatedTrustRoot({
+    rootEpoch: nextEpoch,
+    quorumThreshold: root.quorumThreshold,
+    keys: nextKeys,
+    revokedKeyIds: nextRevoked,
+  });
+
+  const receiptBody = {
+    schema: KOTOBA_KEY_ROTATION_SCHEMA,
+    rootEpoch: nextEpoch,
+    publisherId: oldRec.publisherId,
+    oldKeyId: opts.oldKeyId,
+    newKeyId: opts.newKeyId,
+    newPublicKeySha256,
+    signatureBase64Url: toBase64Url(sigBuf),
+    ok: true as const,
+  };
+  const receiptDigest = sha256Hex(encodeCanonicalDagCbor(receiptBody));
+  const rotationReceipt: KeyRotationReceipt = {
+    ...receiptBody,
+    receiptCid: cidv1FromSha256Hex(receiptDigest, CODEC_DAG_CBOR),
+  };
+
+  return { trustRoot, rotationReceipt };
+}
+
+export function revokePublisherKey(root: FederatedTrustRoot, keyId: string): FederatedTrustRoot {
+  const nextKeys = root.keys.map((k) =>
+    k.keyId === keyId ? { ...k, status: "revoked" as const } : k,
+  );
+  const nextRevoked = [...new Set([...root.revokedKeyIds, keyId])].sort();
+  return createFederatedTrustRoot({
+    rootEpoch: root.rootEpoch + 1,
+    quorumThreshold: root.quorumThreshold,
+    keys: nextKeys,
+    revokedKeyIds: nextRevoked,
+    allowDegradedAfterRevocation: true,
+  });
+}
+
+export function createCanonicalDualIsaArtifacts(lockfile: Ksl2PackageLockfile): readonly {
+  readonly target: ReleaseIsaTarget;
+  readonly binaryFormat: "elf64-x86_64-static" | "macho-arm64";
+  readonly bytes: Uint8Array;
+}[] {
+  const linuxMagic = Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]);
+  const linuxBody = Buffer.from(`|kotoba|x86_64-linux|${lockfile.lockCid}|${lockfile.lockSha256}`, "utf8");
+  const linuxBytes = new Uint8Array(linuxMagic.length + linuxBody.length);
+  linuxBytes.set(linuxMagic, 0);
+  linuxBytes.set(linuxBody, linuxMagic.length);
+
+  const darwinMagic = Uint8Array.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
+  const darwinBody = Buffer.from(`|kotoba|darwin-arm64|${lockfile.lockCid}|${lockfile.lockSha256}`, "utf8");
+  const darwinBytes = new Uint8Array(darwinMagic.length + darwinBody.length);
+  darwinBytes.set(darwinMagic, 0);
+  darwinBytes.set(darwinBody, darwinMagic.length);
+
+  return [
+    { target: "darwin-arm64", binaryFormat: "macho-arm64", bytes: darwinBytes },
+    { target: "x86_64-linux", binaryFormat: "elf64-x86_64-static", bytes: linuxBytes },
+  ];
+}
+
+function buildEnvelopeSigningMessage(
+  keyId: string,
+  publisherId: string,
+  payloadDagCborSha256: string,
+  payloadDagCborCid: string,
+): Buffer {
+  return Buffer.from(
+    `${KOTOBA_RELEASE_ENVELOPE_SCHEMA}\n${keyId}\n${publisherId}\n${payloadDagCborSha256}\n${payloadDagCborCid}`,
+    "utf8",
+  );
+}
+
+function assertDualIsaTargetsPresent(targets: readonly { target: string }[]): void {
+  const seen = new Set<string>();
+  for (const t of targets) {
+    if (t.target !== "darwin-arm64" && t.target !== "x86_64-linux") {
+      throw new SupplyChainRefusalError(
+        "MISSING_DUAL_ISA_TARGET",
+        `Unsupported release envelope target ISA "${t.target}"`,
+        { target: t.target },
+      );
+    }
+    if (seen.has(t.target)) {
+      throw new SupplyChainRefusalError(
+        "MISSING_DUAL_ISA_TARGET",
+        `Duplicate target ISA "${t.target}" in release envelope`,
+        { target: t.target },
+      );
+    }
+    seen.add(t.target);
+  }
+  if (!seen.has("darwin-arm64") || !seen.has("x86_64-linux")) {
+    throw new SupplyChainRefusalError(
+      "MISSING_DUAL_ISA_TARGET",
+      "Dual-ISA release envelope requires both darwin-arm64 and x86_64-linux targets",
+      { presentTargets: [...seen].sort() },
+    );
+  }
+}
+
+export function packReleaseEnvelopeCarV2(
+  envelope: SignedReleaseEnvelope,
+  artifactBytesByTarget: Readonly<Record<string, Uint8Array>>,
+): CarV2PackResult {
+  assertDualIsaTargetsPresent(envelope.payload.targets);
+
+  const rootBytes = Buffer.from(canonicalJson(envelope), "utf8");
+  const rootSha = sha256Hex(rootBytes);
+  const rootCid = cidv1FromSha256Hex(rootSha, CODEC_DAG_CBOR);
+  const rootCidBytes = cidV1ToBinary(rootCid);
+
+  const blockMap = new Map<string, { cidBytes: Uint8Array; data: Uint8Array }>();
+  blockMap.set(rootCid, { cidBytes: rootCidBytes, data: rootBytes });
+
+  for (const t of envelope.payload.targets) {
+    const bytes = artifactBytesByTarget[t.target];
+    if (!bytes) {
+      throw new SupplyChainRefusalError(
+        "ENVELOPE_TARGET_TAMPERED",
+        `Missing raw artifact bytes for target "${t.target}" while packing CARv2 envelope`,
+        { target: t.target },
+      );
+    }
+    const actualSha = sha256Hex(bytes);
+    const actualCid = cidv1FromSha256Hex(actualSha, CODEC_RAW);
+    if (actualSha !== t.sha256 || actualCid !== t.cid || bytes.byteLength !== t.byteLength) {
+      throw new SupplyChainRefusalError(
+        "ENVELOPE_TARGET_TAMPERED",
+        `Artifact bytes for target "${t.target}" do not match envelope target digest`,
+        { target: t.target, expectedSha256: t.sha256, actualSha256: actualSha },
+      );
+    }
+    if (!blockMap.has(t.cid)) {
+      blockMap.set(t.cid, { cidBytes: cidV1ToBinary(t.cid), data: bytes });
+    }
+  }
+
+  return packCarV2Blocks(rootCid, rootCidBytes, blockMap);
+}
+
+export function unpackReleaseEnvelopeCarV2(carBytes: Uint8Array): CarV2EnvelopeUnpackResult {
+  const { rootCid, carSha256, carCid, blocks, blockDataByCid, rootBlock } = unpackCarV2Blocks(carBytes);
+
+  let envelope: SignedReleaseEnvelope;
+  try {
+    envelope = JSON.parse(Buffer.from(rootBlock).toString("utf8")) as SignedReleaseEnvelope;
+  } catch {
+    throw new SupplyChainRefusalError("CARV2_SECTION_TAMPERED", "CARv2 envelope root block is not valid JSON");
+  }
+  if (!envelope || envelope.schema !== KOTOBA_RELEASE_ENVELOPE_SCHEMA || !envelope.payload) {
+    throw new SupplyChainRefusalError("INVALID_CARV2_HEADER", "CARv2 root block is not a dual-ISA release envelope");
+  }
+
+  assertDualIsaTargetsPresent(envelope.payload.targets);
+  const artifactBytesByTarget: Record<string, Uint8Array> = {};
+  for (const t of envelope.payload.targets) {
+    const blk = blockDataByCid.get(t.cid);
+    if (!blk) {
+      throw new SupplyChainRefusalError(
+        "CARV2_SECTION_TAMPERED",
+        `CARv2 archive missing target artifact block ${t.target} (${t.cid})`,
+        { target: t.target, cid: t.cid },
+      );
+    }
+    if (sha256Hex(blk) !== t.sha256 || blk.byteLength !== t.byteLength) {
+      throw new SupplyChainRefusalError(
+        "ENVELOPE_TARGET_TAMPERED",
+        `CARv2 target artifact "${t.target}" digest mismatch`,
+        { target: t.target },
+      );
+    }
+    artifactBytesByTarget[t.target] = blk;
+  }
+
+  return {
+    schema: KOTOBA_CARV2_SCHEMA,
+    ok: true,
+    rootCid,
+    carSha256,
+    carCid,
+    blockCount: blocks.length,
+    byteLength: carBytes.length,
+    envelope,
+    artifactBytesByTarget,
+  };
+}
+
+export function packReleaseEnvelope(opts: {
+  readonly bundle: PackageBundlePayload;
+  readonly targets: readonly {
+    readonly target: ReleaseIsaTarget;
+    readonly binaryFormat?: "elf64-x86_64-static" | "macho-arm64";
+    readonly bytes: Uint8Array;
+  }[];
+  readonly signers: readonly {
+    readonly keyId: string;
+    readonly publisherId: string;
+    readonly privateKey: string | KeyObject;
+  }[];
+}): CarV2EnvelopePackResult {
+  verifyLockedSupplyChain(opts.bundle);
+  assertDualIsaTargetsPresent(opts.targets);
+
+  const bundleCar = packCarV2Bundle(opts.bundle);
+  const artifactBytesByTarget: Record<string, Uint8Array> = {};
+  const targetRecords: ReleaseTargetArtifact[] = [...opts.targets]
+    .sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0))
+    .map((t) => {
+      const sha = sha256Hex(t.bytes);
+      const cid = cidv1FromSha256Hex(sha, CODEC_RAW);
+      artifactBytesByTarget[t.target] = t.bytes;
+      return {
+        target: t.target,
+        binaryFormat: t.binaryFormat ?? (t.target === "darwin-arm64" ? "macho-arm64" : "elf64-x86_64-static"),
+        byteLength: t.bytes.byteLength,
+        sha256: sha,
+        cid,
+      };
+    });
+
+  const entryMeta = opts.bundle.lockfile.entries[0];
+  const payload: ReleaseEnvelopePayload = {
+    schema: KOTOBA_RELEASE_ENVELOPE_SCHEMA,
+    packageName: opts.bundle.entryPackage,
+    version: entryMeta?.version ?? "1.0.0",
+    epoch: entryMeta?.epoch ?? 1,
+    amuToolchainVersion: opts.bundle.amuToolchainVersion,
+    lockSha256: opts.bundle.lockfile.lockSha256,
+    lockCid: opts.bundle.lockfile.lockCid,
+    bundleRootCid: bundleCar.rootCid,
+    bundleCarSha256: bundleCar.carSha256,
+    bundleCarCid: bundleCar.carCid,
+    targets: targetRecords,
+  };
+
+  const payloadDagCborBytes = encodeCanonicalDagCbor(payload);
+  const payloadDagCborSha256 = sha256Hex(payloadDagCborBytes);
+  const payloadDagCborCid = cidv1FromSha256Hex(payloadDagCborSha256, CODEC_DAG_CBOR);
+
+  const seenKeyIds = new Set<string>();
+  const signatures: EnvelopeSignature[] = [];
+  for (const signer of opts.signers) {
+    if (seenKeyIds.has(signer.keyId)) {
+      throw new SupplyChainRefusalError(
+        "DUPLICATE_SIGNER_KEY",
+        `Duplicate signer keyId "${signer.keyId}" rejected`,
+        { keyId: signer.keyId },
+      );
+    }
+    seenKeyIds.add(signer.keyId);
+    const privObj =
+      typeof signer.privateKey === "string" ? createPrivateKey(signer.privateKey) : signer.privateKey;
+    const msg = buildEnvelopeSigningMessage(
+      signer.keyId,
+      signer.publisherId,
+      payloadDagCborSha256,
+      payloadDagCborCid,
+    );
+    const sig = cryptoSign(null, msg, privObj);
+    signatures.push({
+      algorithm: "Ed25519",
+      keyId: signer.keyId,
+      publisherId: signer.publisherId,
+      signatureBase64Url: toBase64Url(sig),
+    });
+  }
+
+  const envelope: SignedReleaseEnvelope = {
+    schema: KOTOBA_RELEASE_ENVELOPE_SCHEMA,
+    payload,
+    payloadDagCborByteLength: payloadDagCborBytes.length,
+    payloadDagCborSha256,
+    payloadDagCborCid,
+    signatures,
+  };
+
+  const carV2 = packReleaseEnvelopeCarV2(envelope, artifactBytesByTarget);
+  return { envelope, payloadDagCborBytes, carV2 };
+}
+
+export function verifySignedReleaseEnvelope(
+  envelope: SignedReleaseEnvelope,
+  trustRoot: FederatedTrustRoot,
+  opts?: {
+    readonly artifactBytesByTarget?: Readonly<Record<string, Uint8Array>>;
+    readonly requireDistinctPublishers?: boolean;
+  },
+): ReleaseEnvelopeReceipt {
+  if (!envelope || envelope.schema !== KOTOBA_RELEASE_ENVELOPE_SCHEMA || !envelope.payload) {
+    throw new SupplyChainRefusalError(
+      "ENVELOPE_DIGEST_MISMATCH",
+      `Release envelope schema must equal "${KOTOBA_RELEASE_ENVELOPE_SCHEMA}"`,
+    );
+  }
+  if (!trustRoot || trustRoot.schema !== KOTOBA_FEDERATED_TRUST_ROOT_SCHEMA || trustRoot.quorumThreshold < 1) {
+    throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", "Invalid or malformed federated trust root");
+  }
+
+  const recomputedRoot = computeTrustRootDigest({
+    schema: trustRoot.schema,
+    rootEpoch: trustRoot.rootEpoch,
+    quorumThreshold: trustRoot.quorumThreshold,
+    keys: trustRoot.keys,
+    revokedKeyIds: trustRoot.revokedKeyIds,
+  });
+  if (
+    trustRoot.rootDigestSha256 !== recomputedRoot.rootDigestSha256 ||
+    trustRoot.rootCid !== recomputedRoot.rootCid
+  ) {
+    throw new SupplyChainRefusalError("INVALID_TRUST_ROOT", "Federated trust root digest mismatch");
+  }
+
+  assertDualIsaTargetsPresent(envelope.payload.targets);
+  const recomputedCbor = encodeCanonicalDagCbor(envelope.payload);
+  const recomputedSha = sha256Hex(recomputedCbor);
+  const recomputedCid = cidv1FromSha256Hex(recomputedSha, CODEC_DAG_CBOR);
+  if (
+    envelope.payloadDagCborByteLength !== recomputedCbor.length ||
+    envelope.payloadDagCborSha256 !== recomputedSha ||
+    envelope.payloadDagCborCid !== recomputedCid
+  ) {
+    throw new SupplyChainRefusalError(
+      "ENVELOPE_DIGEST_MISMATCH",
+      `Release envelope DAG-CBOR digest mismatch: declared ${envelope.payloadDagCborSha256} != computed ${recomputedSha}`,
+      { declaredSha256: envelope.payloadDagCborSha256, computedSha256: recomputedSha },
+    );
+  }
+
+  for (const t of envelope.payload.targets) {
+    if (!isValidSha256Hex(t.sha256) || !isValidCidV1(t.cid)) {
+      throw new SupplyChainRefusalError(
+        "ENVELOPE_TARGET_TAMPERED",
+        `Target "${t.target}" has invalid SHA-256 or CIDv1`,
+        { target: t.target },
+      );
+    }
+    const expectedRawCid = cidv1FromSha256Hex(t.sha256, CODEC_RAW);
+    if (t.cid !== expectedRawCid) {
+      throw new SupplyChainRefusalError(
+        "ENVELOPE_TARGET_TAMPERED",
+        `Target "${t.target}" CID mismatch`,
+        { target: t.target },
+      );
+    }
+    if (opts?.artifactBytesByTarget) {
+      const raw = opts.artifactBytesByTarget[t.target];
+      if (!raw || sha256Hex(raw) !== t.sha256 || raw.byteLength !== t.byteLength) {
+        throw new SupplyChainRefusalError(
+          "ENVELOPE_TARGET_TAMPERED",
+          `Target "${t.target}" bytes failed SHA-256 verification`,
+          { target: t.target },
+        );
+      }
+    }
+  }
+
+  const keyById = new Map<string, PublisherKeyRecord>(trustRoot.keys.map((k) => [k.keyId, k]));
+  const revokedSet = new Set<string>(trustRoot.revokedKeyIds);
+  const seenKeyIds = new Set<string>();
+  const verifiedKeyIds: string[] = [];
+  const verifiedPublishers = new Set<string>();
+
+  for (const sig of envelope.signatures ?? []) {
+    if (sig.algorithm !== "Ed25519") {
+      throw new SupplyChainRefusalError(
+        "INVALID_SIGNATURE",
+        `Unsupported envelope signature algorithm "${String(sig.algorithm)}"`,
+      );
+    }
+    if (seenKeyIds.has(sig.keyId)) {
+      throw new SupplyChainRefusalError(
+        "DUPLICATE_SIGNER_KEY",
+        `Duplicate signer key "${sig.keyId}" cannot be counted toward quorum`,
+        { keyId: sig.keyId },
+      );
+    }
+    seenKeyIds.add(sig.keyId);
+
+    const rec = keyById.get(sig.keyId);
+    if (revokedSet.has(sig.keyId) || rec?.status === "revoked") {
+      throw new SupplyChainRefusalError(
+        "REVOKED_SIGNER_KEY",
+        `Envelope signer key "${sig.keyId}" has been revoked`,
+        { keyId: sig.keyId },
+      );
+    }
+    if (!rec || rec.status !== "active" || rec.publisherId !== sig.publisherId) {
+      throw new SupplyChainRefusalError(
+        "UNTRUSTED_SIGNER_KEY",
+        `Envelope signer key "${sig.keyId}" (publisher "${sig.publisherId}") is not active in trust root`,
+        { keyId: sig.keyId, publisherId: sig.publisherId },
+      );
+    }
+
+    const sigBuf = fromBase64Url(sig.signatureBase64Url);
+    if (!sigBuf || sigBuf.length !== 64) {
+      throw new SupplyChainRefusalError(
+        "INVALID_SIGNATURE",
+        `Malformed Ed25519 signature bytes for "${sig.keyId}"`,
+        { keyId: sig.keyId },
+      );
+    }
+    const pubObj = createPublicKey(rec.publicKeyPem);
+    const msg = buildEnvelopeSigningMessage(
+      sig.keyId,
+      sig.publisherId,
+      envelope.payloadDagCborSha256,
+      envelope.payloadDagCborCid,
+    );
+    if (!cryptoVerify(null, msg, pubObj, sigBuf)) {
+      throw new SupplyChainRefusalError(
+        "INVALID_SIGNATURE",
+        `Ed25519 signature verification failed for "${sig.keyId}"`,
+        { keyId: sig.keyId },
+      );
+    }
+    verifiedKeyIds.push(sig.keyId);
+    verifiedPublishers.add(sig.publisherId);
+  }
+
+  const requireDistinctPubs = opts?.requireDistinctPublishers !== false;
+  const effectiveCount = requireDistinctPubs ? verifiedPublishers.size : verifiedKeyIds.length;
+  if (effectiveCount < trustRoot.quorumThreshold) {
+    throw new SupplyChainRefusalError(
+      "INSUFFICIENT_QUORUM",
+      `Verified signers (${effectiveCount}) < required quorum (${trustRoot.quorumThreshold})`,
+      { verifiedCount: effectiveCount, quorumThreshold: trustRoot.quorumThreshold },
+    );
+  }
+
+  const sortedPubs = [...verifiedPublishers].sort();
+  const sortedKeys = [...verifiedKeyIds].sort();
+  const targetsVerified = envelope.payload.targets.map((t) => t.target).sort() as ReleaseIsaTarget[];
+
+  const receiptBody = {
+    schema: KOTOBA_RELEASE_ENVELOPE_RECEIPT_SCHEMA,
+    ok: true as const,
+    rootCid: trustRoot.rootCid,
+    rootEpoch: trustRoot.rootEpoch,
+    quorumThreshold: trustRoot.quorumThreshold,
+    verifiedSigners: effectiveCount,
+    verifiedPublishers: sortedPubs,
+    verifiedKeyIds: sortedKeys,
+    targetsVerified,
+    payloadDagCborSha256: envelope.payloadDagCborSha256,
+    payloadDagCborCid: envelope.payloadDagCborCid,
+  };
+  const receiptDagCborSha256 = sha256Hex(encodeCanonicalDagCbor(receiptBody));
+  const receiptDagCborCid = cidv1FromSha256Hex(receiptDagCborSha256, CODEC_DAG_CBOR);
+  return {
+    ...receiptBody,
+    receiptDagCborSha256,
+    receiptDagCborCid,
+  };
+}
+
+export function runFederatedEnvelopeNegativeControls(): readonly NegativeControlResult[] {
+  const fx = createCanonicalFixture();
+  const targets = createCanonicalDualIsaArtifacts(fx.lockfile);
+  const kA = generateEphemeralEd25519KeyPair("ed25519:pub-alpha:k1");
+  const kB = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k1");
+  const kC = generateEphemeralEd25519KeyPair("ed25519:pub-gamma:k1");
+  const kRogue = generateEphemeralEd25519KeyPair("ed25519:pub-rogue:k9");
+
+  const trustRoot = createFederatedTrustRoot({
+    rootEpoch: 1,
+    quorumThreshold: 2,
+    keys: [
+      { keyId: kA.keyId, publisherId: "pub-alpha", algorithm: "Ed25519", publicKeyPem: kA.publicKeyPem, epoch: 1, status: "active" },
+      { keyId: kB.keyId, publisherId: "pub-beta", algorithm: "Ed25519", publicKeyPem: kB.publicKeyPem, epoch: 1, status: "active" },
+      { keyId: kC.keyId, publisherId: "pub-gamma", algorithm: "Ed25519", publicKeyPem: kC.publicKeyPem, epoch: 1, status: "active" },
+    ],
+  });
+
+  const packed = packReleaseEnvelope({
+    bundle: fx,
+    targets,
+    signers: [
+      { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+      { keyId: kB.keyId, publisherId: "pub-beta", privateKey: kB.privateKeyPem },
+    ],
+  });
+  const env = packed.envelope;
+
+  return [
+    runNegativeControl("neg-env-payload-tampered", "ENVELOPE_DIGEST_MISMATCH", () => {
+      verifySignedReleaseEnvelope(
+        {
+          ...env,
+          payload: { ...env.payload, version: "9.9.9" },
+        },
+        trustRoot,
+      );
+    }),
+    runNegativeControl("neg-env-target-bytes-tampered", "ENVELOPE_TARGET_TAMPERED", () => {
+      const badLinux = new Uint8Array(targets[1]!.bytes);
+      badLinux[badLinux.length - 1] = badLinux[badLinux.length - 1]! ^ 0xff;
+      verifySignedReleaseEnvelope(env, trustRoot, {
+        artifactBytesByTarget: {
+          "darwin-arm64": targets[0]!.bytes,
+          "x86_64-linux": badLinux,
+        },
+      });
+    }),
+    runNegativeControl("neg-env-revoked-signer", "REVOKED_SIGNER_KEY", () => {
+      const revRoot = revokePublisherKey(trustRoot, kB.keyId);
+      verifySignedReleaseEnvelope(env, revRoot);
+    }),
+    runNegativeControl("neg-env-untrusted-signer", "UNTRUSTED_SIGNER_KEY", () => {
+      const roguePacked = packReleaseEnvelope({
+        bundle: fx,
+        targets,
+        signers: [
+          { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+          { keyId: kRogue.keyId, publisherId: "pub-rogue", privateKey: kRogue.privateKeyPem },
+        ],
+      });
+      verifySignedReleaseEnvelope(roguePacked.envelope, trustRoot);
+    }),
+    runNegativeControl("neg-env-invalid-signature", "INVALID_SIGNATURE", () => {
+      const badSig = fromBase64Url(env.signatures[1]!.signatureBase64Url)!;
+      badSig[0] = badSig[0]! ^ 0xff;
+      verifySignedReleaseEnvelope(
+        {
+          ...env,
+          signatures: [
+            env.signatures[0]!,
+            { ...env.signatures[1]!, signatureBase64Url: toBase64Url(badSig) },
+          ],
+        },
+        trustRoot,
+      );
+    }),
+    runNegativeControl("neg-env-insufficient-quorum", "INSUFFICIENT_QUORUM", () => {
+      verifySignedReleaseEnvelope({ ...env, signatures: [env.signatures[0]!] }, trustRoot);
+    }),
+    runNegativeControl("neg-env-duplicate-signer-stuffing", "DUPLICATE_SIGNER_KEY", () => {
+      verifySignedReleaseEnvelope(
+        { ...env, signatures: [env.signatures[0]!, env.signatures[0]!] },
+        trustRoot,
+      );
+    }),
+    runNegativeControl("neg-env-missing-dual-isa", "MISSING_DUAL_ISA_TARGET", () => {
+      packReleaseEnvelope({
+        bundle: fx,
+        targets: [targets[0]!],
+        signers: [
+          { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+          { keyId: kB.keyId, publisherId: "pub-beta", privateKey: kB.privateKeyPem },
+        ],
+      });
+    }),
+    runNegativeControl("neg-env-carv2-tampered", "CARV2_SECTION_TAMPERED", () => {
+      const badCar = new Uint8Array(packed.carV2.bytes);
+      badCar[badCar.length - 1] = badCar[badCar.length - 1]! ^ 0xff;
+      unpackReleaseEnvelopeCarV2(badCar);
+    }),
+  ];
+}
+
+// ── Extended CLI Dispatcher (--sign, --verify-sig, --pack, --unpack, --pack-envelope, --verify-envelope, --audit/--sbom)
 
 export interface ExtendedCliResult {
   readonly exitCode: number;
@@ -2823,6 +3823,185 @@ export function runExtendedCli(argv: readonly string[], repoRoot: string): Exten
       };
     }
 
+    if (argv.includes("--pack-envelope")) {
+      const bundle: PackageBundlePayload = inputPath
+        ? (JSON.parse(readFileSync(resolve(inputPath), "utf8")) as PackageBundlePayload)
+        : createCanonicalFixture();
+      const targets = createCanonicalDualIsaArtifacts(bundle.lockfile);
+      const kA = generateEphemeralEd25519KeyPair("ed25519:pub-alpha:k1");
+      const kB = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k1");
+      const kC = generateEphemeralEd25519KeyPair("ed25519:pub-gamma:k1");
+      const trustRoot = createFederatedTrustRoot({
+        rootEpoch: 1,
+        quorumThreshold: 2,
+        keys: [
+          { keyId: kA.keyId, publisherId: "pub-alpha", algorithm: "Ed25519", publicKeyPem: kA.publicKeyPem, epoch: 1, status: "active" },
+          { keyId: kB.keyId, publisherId: "pub-beta", algorithm: "Ed25519", publicKeyPem: kB.publicKeyPem, epoch: 1, status: "active" },
+          { keyId: kC.keyId, publisherId: "pub-gamma", algorithm: "Ed25519", publicKeyPem: kC.publicKeyPem, epoch: 1, status: "active" },
+        ],
+      });
+      const packed = packReleaseEnvelope({
+        bundle,
+        targets,
+        signers: [
+          { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+          { keyId: kB.keyId, publisherId: "pub-beta", privateKey: kB.privateKeyPem },
+        ],
+      });
+      const envOut = getFlagValue(argv, "--envelope-out");
+      const rootOut = getFlagValue(argv, "--trust-root-out");
+      if (outPath) {
+        writeFileSync(resolve(outPath), packed.carV2.bytes);
+      }
+      if (envOut) {
+        writeFileSync(resolve(envOut), JSON.stringify(packed.envelope, null, 2) + "\n", "utf8");
+      }
+      if (rootOut) {
+        writeFileSync(resolve(rootOut), JSON.stringify(trustRoot, null, 2) + "\n", "utf8");
+      }
+      const receipt = verifySignedReleaseEnvelope(packed.envelope, trustRoot, {
+        artifactBytesByTarget: Object.fromEntries(targets.map((t) => [t.target, t.bytes])),
+      });
+      return {
+        exitCode: 0,
+        output: {
+          schema: KOTOBA_RELEASE_ENVELOPE_SCHEMA,
+          mode: "pack-envelope",
+          ok: true,
+          packageName: packed.envelope.payload.packageName,
+          version: packed.envelope.payload.version,
+          targets: packed.envelope.payload.targets,
+          payloadDagCborSha256: packed.envelope.payloadDagCborSha256,
+          payloadDagCborCid: packed.envelope.payloadDagCborCid,
+          carSha256: packed.carV2.carSha256,
+          carCid: packed.carV2.carCid,
+          carBlockCount: packed.carV2.blockCount,
+          carByteLength: packed.carV2.byteLength,
+          trustRootCid: trustRoot.rootCid,
+          quorum: `${receipt.verifiedSigners}/${trustRoot.quorumThreshold}`,
+          receiptCid: receipt.receiptDagCborCid,
+          ...(outPath ? { outPath } : {}),
+          ...(envOut ? { envelopeOut: envOut } : {}),
+          ...(rootOut ? { trustRootOut: rootOut } : {}),
+        },
+      };
+    }
+
+    if (argv.includes("--verify-envelope")) {
+      const trustRootPath = getFlagValue(argv, "--trust-root");
+      const revokedRaw = getFlagValue(argv, "--revoked");
+      const extraRevoked = revokedRaw ? revokedRaw.split(",").filter((s) => s.length > 0) : [];
+
+      if (inputPath) {
+        if (!trustRootPath) {
+          throw new Error("--verify-envelope with --input requires --trust-root <trust-root.json>");
+        }
+        let trustRoot = JSON.parse(readFileSync(resolve(trustRootPath), "utf8")) as FederatedTrustRoot;
+        for (const rk of extraRevoked) {
+          trustRoot = revokePublisherKey(trustRoot, rk);
+        }
+        const rawBytes = new Uint8Array(readFileSync(resolve(inputPath)));
+        const isCar =
+          inputPath.endsWith(".car") ||
+          (rawBytes.length >= CARV2_PRAGMA.length &&
+            CARV2_PRAGMA.every((b, idx) => rawBytes[idx] === b));
+
+        if (isCar) {
+          const unpacked = unpackReleaseEnvelopeCarV2(rawBytes);
+          const receipt = verifySignedReleaseEnvelope(unpacked.envelope, trustRoot, {
+            artifactBytesByTarget: unpacked.artifactBytesByTarget,
+          });
+          return {
+            exitCode: 0,
+            output: {
+              mode: "verify-envelope",
+              carCid: unpacked.carCid,
+              carSha256: unpacked.carSha256,
+              ...receipt,
+            },
+          };
+        }
+
+        const envelope = JSON.parse(Buffer.from(rawBytes).toString("utf8")) as SignedReleaseEnvelope;
+        const receipt = verifySignedReleaseEnvelope(envelope, trustRoot);
+        return {
+          exitCode: 0,
+          output: {
+            mode: "verify-envelope",
+            ...receipt,
+          },
+        };
+      }
+
+      // Self-contained 2-of-3 federated dual-ISA + key-rotation + 9 negative controls self-check
+      const fx = createCanonicalFixture();
+      const targets = createCanonicalDualIsaArtifacts(fx.lockfile);
+      const kA = generateEphemeralEd25519KeyPair("ed25519:pub-alpha:k1");
+      const kB = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k1");
+      const kC = generateEphemeralEd25519KeyPair("ed25519:pub-gamma:k1");
+      const kB2 = generateEphemeralEd25519KeyPair("ed25519:pub-beta:k2");
+
+      const rootV1 = createFederatedTrustRoot({
+        rootEpoch: 1,
+        quorumThreshold: 2,
+        keys: [
+          { keyId: kA.keyId, publisherId: "pub-alpha", algorithm: "Ed25519", publicKeyPem: kA.publicKeyPem, epoch: 1, status: "active" },
+          { keyId: kB.keyId, publisherId: "pub-beta", algorithm: "Ed25519", publicKeyPem: kB.publicKeyPem, epoch: 1, status: "active" },
+          { keyId: kC.keyId, publisherId: "pub-gamma", algorithm: "Ed25519", publicKeyPem: kC.publicKeyPem, epoch: 1, status: "active" },
+        ],
+      });
+      const packedV1 = packReleaseEnvelope({
+        bundle: fx,
+        targets,
+        signers: [
+          { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+          { keyId: kB.keyId, publisherId: "pub-beta", privateKey: kB.privateKeyPem },
+        ],
+      });
+      const unpackedV1 = unpackReleaseEnvelopeCarV2(packedV1.carV2.bytes);
+      const verifiedV1 = verifySignedReleaseEnvelope(unpackedV1.envelope, rootV1, {
+        artifactBytesByTarget: unpackedV1.artifactBytesByTarget,
+      });
+
+      const rotated = rotatePublisherKey(rootV1, {
+        oldKeyId: kB.keyId,
+        newKeyId: kB2.keyId,
+        newPublicKeyPem: kB2.publicKeyPem,
+        revokeOldKey: true,
+        oldPrivateKey: kB.privateKeyPem,
+      });
+      const packedV2 = packReleaseEnvelope({
+        bundle: fx,
+        targets,
+        signers: [
+          { keyId: kA.keyId, publisherId: "pub-alpha", privateKey: kA.privateKeyPem },
+          { keyId: kB2.keyId, publisherId: "pub-beta", privateKey: kB2.privateKeyPem },
+        ],
+      });
+      const verifiedV2 = verifySignedReleaseEnvelope(packedV2.envelope, rotated.trustRoot, {
+        artifactBytesByTarget: Object.fromEntries(targets.map((t) => [t.target, t.bytes])),
+      });
+      const negControls = runFederatedEnvelopeNegativeControls();
+      const allNegOk = negControls.every((c) => c.matched);
+
+      return {
+        exitCode: allNegOk ? 0 : 1,
+        output: {
+          schema: KOTOBA_RELEASE_ENVELOPE_RECEIPT_SCHEMA,
+          mode: "verify-envelope",
+          ok: allNegOk,
+          payloadDagCborSha256: verifiedV1.payloadDagCborSha256,
+          payloadDagCborCid: verifiedV1.payloadDagCborCid,
+          targetsVerified: verifiedV1.targetsVerified,
+          quorumThreshold: rootV1.quorumThreshold,
+          verifiedPublishersV1: verifiedV1.verifiedPublishers,
+          verifiedPublishersV2: verifiedV2.verifiedPublishers,
+          rotationReceiptCid: rotated.rotationReceipt.receiptCid,
+          negativeControls: negControls,
+        },
+      };
+    }
+
     if (argv.includes("--audit") || argv.includes("--sbom")) {
       const raw: PackageBundlePayload | SignedPackageBundle = inputPath
         ? (JSON.parse(readFileSync(resolve(inputPath), "utf8")) as PackageBundlePayload | SignedPackageBundle)
@@ -2858,7 +4037,7 @@ export function runExtendedCli(argv: readonly string[], repoRoot: string): Exten
   }
 
   throw new Error(
-    "Usage: node tools/kotoba-pkg-registry.mts (--dry-run | --verify | --sign | --verify-sig | --pack | --unpack | --audit | --sbom)",
+    "Usage: node tools/kotoba-pkg-registry.mts (--dry-run | --verify | --sign | --verify-sig | --pack | --unpack | --pack-envelope | --verify-envelope | --audit | --sbom)",
   );
 }
 

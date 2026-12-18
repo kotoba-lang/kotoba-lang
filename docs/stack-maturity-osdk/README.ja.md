@@ -23,28 +23,155 @@
 
 > ※ **KOTOBA-296 混同防止不変条件（Fail-Closed）**: `strictHardwareVerified === false` の場合、`hardwareGateScore > 0`・`hardwareValidationSignoff > 0`・`hardwareDrivers > 15` はすべて即座にエラー（`KOTOBA_296_HARDWARE_CONFLATION`）として拒否される。
 
-## 3. 5 段階推移実測値（`#954` -> `#963` W1–3 -> `#968` W4 -> `#970` W5 -> **Wave 6**）
+## 3. 7 段階推移実測値（`#954` -> `#963` W1–3 -> `#968` W4 -> `#970` W5 -> `#973` W6 -> `#984` W7 -> **KOTOBA-1045 フォローアップ**）
 
-`node docs/stack-maturity-osdk/compute.mts` により決定論的に算出した 5 段階推移を示す。すべての計上は 4 リポジトリ（`kotoba-lang`, `amu`, `aiueos`, `kotoba`）の **`main` マージ済みコミットのみ** に基づく（ゼロ水増し・KOTOBA-296 厳守）。
+`node docs/stack-maturity-osdk/compute.mts` により決定論的に算出した 7 段階推移を示す。すべての計上は 4 リポジトリ（`kotoba-lang`, `amu`, `aiueos`, `kotoba`）の **`main` マージ済みコミットと、そのマージツリーに含まれるレシートのみ** に基づく（各証拠は 1 回のみ計上、KOTOBA-296 厳守）。
 
-| 領域 | 対象 | `#954` Eng / Full | `#963` W1–3 Eng / Full | `#968` W4 Eng / Full | `#970` W5 Eng / Full | **Wave 6 Eng Geo (Arith)** | **Wave 6 Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
-|---|---|---:|---:|---:|---:|---:|---:|---|---|---|---|
-| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | **`86.54`** (`86.63`) **`#4/10`** | **`55.98`** (`71.30`) `#10/10` | **`L3 / TRL 6`** | `none` | `86.54 -> 92.02` (`effort=12`, `reached=true`) | `55.98 -> 95.85` (`effort=132`, `ownerGates=true`) |
-| `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | **`86.27`** (`86.56`) **`#6/10`** | **`47.23`** (`71.05`) `#10/10` | **`L2 / TRL 5`** | `hardwareValidationSignoff` | `86.27 -> 90.64` (`effort=22`, `reached=true`) | `47.23 -> 96.47` (`effort=134`, `ownerGates=true`) |
-| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | **`59.94`** (`68.69`) **`#8/10`** | **`32.55`** (`55.75`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `59.94 -> 65.86` (`effort=18`, `reached=false`, `blockedByKotoba296Cap=true`) | `32.55 -> 94.67` (`effort=158`, `ownerGates=true`) |
+| 領域 | 対象 | `#954` Eng / Full | `#963` W1–3 Eng / Full | `#968` W4 Eng / Full | `#970` W5 Eng / Full | `#973` W6 Eng / Full | `#984` W7 Eng / Full | **フォローアップ Eng Geo (Arith)** | **フォローアップ Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
+| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`91.24`** (`91.27`) **`#2/10`** | **`58.40`** (`75.02`) `#10/10` | **`L3 / TRL 6`** | `none` | `91.24`（到達済み、`effort=0`） | `58.40 -> 93.02` (`effort=116`, `ownerGates=true`) |
+| `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
+| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
-### 反映済み Wave 6 `main` マージ証拠（`kotoba-lang#971`, `aiueos#550`, `amu#1933`, `kotoba#1420`, `amu#1935`）
+### KOTOBA-1045 lang-s1: amu 4ebbe9a7 への更新と新しい amu ノード（KOTOBA-987、スコアは変わらない）
 
-- **Kotoba (`kotoba-lang/kotoba-lang#971` `38093c02`, `kotoba-lang/kotoba#1420` `859ce770`, `kotoba-lang/amu#1935` `f2ff59a2`)**:
-  - `kotoba-lang#971`（`38093c02`）: 純 Kotoba Amu ネイティブ標準庫・Capability 3 スイート（`stdlib_async_io_runtime`, `stdlib_poly_merge_reduce`, `stdlib_capability_net_http`）を追加し `scripts/native_check.py` を `21/21` → **`24/24` `check=ok run=0`** へ拡張。実ノンブロッキング Capability 制限付き非同期ホスト I/O ランタイム（[`tools/kotoba-async-io-host.mts`](../../tools/kotoba-async-io-host.mts) `--self-test 11/11`: 正例 3 + fail-closed egress-off/SSRF/realpath 逸脱拒否 8、`secretsExposed=0`）＋ [`tools/kotoba-conformance-runner.mts`](../../tools/kotoba-conformance-runner.mts) 拡張（13 スイート `46/46` Node テスト、strict lint `24` ファイル `0` エラー）＋ [`docs/tooling/async-capability-io.md`](../tooling/async-capability-io.md) を追加。
-  - `kotoba#1420`（`859ce770`）: 常駐 LSP v2.1（`textDocument/diagnostic` pull 診断・semantic tokens・capability hints、`n=20` stdio 中央値 `1.005 ms < 5 ms`）＆ Native CLI v2.1（`--json`、`--kbb` exit 2 拒否、`24/24`）。
-  - `amu#1935`（`f2ff59a2`）: フロントエンド `seed/21-check.kotoba` / `seed/30-lower.kotoba` で `:reduce-over-typed-set` と `:merge-with-head` を正式受理（残る 2 ヘッド `:source-reader-does-not-read-metadata`・`:element-type-polymorphism`、外部 DNS/TLS ソケット、公開レジストリ、VS Code Marketplace、D6 `12` / 外部本番 SLO `8` は未完として維持）。
-- **Amu (`kotoba-lang/amu#1933` `69e40792`, `kotoba-lang/amu#1935` `f2ff59a2`, `kotoba-lang/kotoba#1420` `859ce770`)**:
-  - `amu#1933`（`69e40792`）: Lean 4.21.0 形式検証を 6 → **8 パッケージ**へ拡大（`proofs/sir-x86-peephole` 43+14・`proofs/sir-regalloc-liveness` 36+3、全 8 パッケージ計 **236 定理** + **109 例**、`0 sorry` / `0` カスタム公理、`lean-proof` CI SUCCESS）＋ **`gad` Cuttlefish Android 17 `/system/bin/linker64` 実マルチモジュール実行**（`libamu_math.so` + `libamu_app.so`、`DT_NEEDED`、`DT_VERNEED` `AMU_MATH_1.0`、General-Dynamic `PT_TLS` `__tls_get_addr` across `pthread_create`、`rwxViolations=0`、負例 `dlopen` 2 件拒否、`docs/qualification/bionic-linker64-multimod-20261216.json`、Node テスト `35/35`）。
-  - `amu#1935`（`f2ff59a2`）: `KOTOBA-990` Profile-1 `x86_64-linux` 最適化（`seed/70-x86_64-linux.kotoba` / `seed/76-x86_64-static-rt.kotoba`: インライン `vector-at`/`vector-count`/`vector-assoc!`/`vector-assoc` + `ud2` `rc=120` トラップ、レジスタ割当、`OP-CMP`+`OP-BRZ`/`BRNZ` 融合、`MM-FN-CAP=8192` 統合）により `bench/embench/receipts/20261216-wave6-x86opt-release-cli-embench.json` で `x86_64-linux` unweighted 幾何平均 **`8.703120x -> 1.983043x`**（weighted `7.812728x -> 1.835932x`、サイズ比 `25.060087x -> 10.267917x`、`aarch64-macos` `1.313202x`、`14/14` ISA 間完全一致）＋ `KOTOBA-1047` `seed/` ネイティブ `aarch64-aiueos-kernel-v1` `ET_REL`（`ld.lld -r` `0 *UND*`）＆ 0-import `--target wasm32`（`WebAssembly.instantiate`）＋ 3 ラウンド再ピン `F1 == F2`（`PASS_ALL_PINS_CURRENT`）＋ `PASS_NATIVE_TABLE_HEADROOM`（`TOK 174728 / NODE 92619 / FN 380`）＋ `PASS_ORDINARY_MACOS_CLI` / `PASS_AIUEOS_AARCH64_OBJECT` / `PASS_B2_IMAGE_BUILD` ＋ `seed/static-cases.json` `24/24`（`hardwareValidationSignoff: 0`・`releaseEcosystemSlo: 18` は厳格据え置き）。
-- **AIUEOS (`kotoba-lang/aiueos#550` `2e76bff8`, `kotoba-lang/kotoba#1420` `859ce770`, `kotoba-lang/amu#1933` `69e40792`)**:
-  - `aiueos#550`（`2e76bff8`）: **Gate J**（`tools/verify-zygote-art-dex-oracle.mts`、レシート `docs/evidence/7735hs-zygote-art-oracle-20261216.json` CID `bafyreih5tucm6e7g2v7lrqrg5mbc7t4umtixvp54hjdlhavrekzmupfp5u`）を **`gad` Cuttlefish（`127.0.0.1:6520`, `vsoc_x86_64_only`, Android 17）で実機相当 VM 実行**し、`zygote64`/`system_server`/`app_process64` ELF64 トポロジ＋純 TS DEX `035` の `/apex/com.android.art/bin/dalvikvm64` 実行（`5/5` ビット一致、負例 DEX `4/4` 拒否、`/data/local/tmp/aiueos-art-oracle` クリーンアップ、`pm` `156` パッケージ、`BookmarkProvider.apk` v2/v3 署名検証）を確認。さらに **10-Gate 統合 P5 準備スイート**（Gates A–J、18 子レシート、CID `bafyreiart5dqhvavcetvnbucltbndvvw3i3pzhgu2y2w5i2veo326rygx4`、**`93/93` 通過**、LineageOS 24 `31/0/5`、`physicalScorePct=0`、`strictHardwareVerified=false`、`requiresOwnerPhysicalGate=true`）。
-  - `kotoba#1420`（`859ce770`）: M3 全 14 純 Kotoba `KERNEL_M3_7735HS.ELF`（M2 全 8 ＋ L5–L9 全 6 `aosp_bionic_elf_zygote` / `aosp_dex_art_vm` / `aosp_apk_pkg_installer` / `aosp_treble_hal_vintf` / `aosp_system_server_core` / `aosp_surfaceflinger_lineage` = **109 固有エクスポート**、`0` 重複グローバル、`278,536` 純 Kotoba `.text` B [`gad` `95.94%` / macOS `96.03%`] ＋ `164` 行最小 `m3_harness.c`）を **`gad` KVM**（`exit 85`、`117` チェック）および **macOS QEMU TCG**（`exit 85`）の双方でライブブートし、`8/8` fail-closed 変異捕捉・`PASS_SOURCE_PIN_AUDIT` を確認（`physicalScorePct=0`）。**`hardwareDrivers: 14 <= 15`・`hardwareGateScore: 0`・`strictHardwareVerified: false` は KOTOBA-296 により厳格維持**。
+- `native/native.json` の amu を `4ebbe9a7`（amu#1968、ADR 0419）に更新した。ネイティブスイート `35/35` が通り、以前の 27 プローブの結果は変わらない（`docs/evidence/kotoba-1045-amu-4ebbe9a7-pin-20261218/receipt.json`）。
+- ADR 0419 で、マップの集合を `nth` で走査でき、`[:fn [[:any] :bool]]` の述語も受け付けられるようになった。これで `select` と `project` は書ける。
+- 一方で `typed-map-keys` が使えるのは `[:map :keyword :string]` と `[:map :i64 V]` だけで、`[:map :keyword :i64]` と `[:map :keyword :keyword]` は E2105、`(keys m)` は E2104 になる。マップをキーにするマップも E2105。このため自然結合（i64 値の関係）、`rename`、`rename-keys`、キーマップ付きの `join`、`index` はまだ書けない（`docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json`）。
+- `select` と `project` だけを書くのは Q9 が禁じる部分移行になるため、Q9 kotoba.set は `:blocked` のまま。新しい amu ノード `amu-map-key-enumeration-and-map-keys` を lang-s1 の前提に加えた。lang-s1 は open のまま。agent 上限（Kotoba Eng 94.78 / Full 60.20）は変わらない。
+### KOTOBA-1045 os-x86-kernel-codegen は amu で止まる（スコアは変わらない）
+
+- カーネルレーンの先頭ノード `os-x86-kernel-codegen` の残り条件は、制約 `amu-xg-scalar-and-legacy-provenance` の 2 点だった。ホスト間の F1=F2=F3 は amu-s1 と amu `490f4e19e` で閉じている。
+- もう 1 点の xg-scalar E7102 を amu `4ebbe9a7`（root `c53235bd`）で測った（`docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218/receipt.json`）。カーネルオブジェクト経路は `:string` の戻り値・引数と `:f64` 型の export を E7102 で拒否する。`:f64` / `:f32` の private ヘルパーは通る。
+- 残りは amu の作業なので、新しい amu ノード `amu-x86-kernel-object-string-f64-export`（オーナーゲートなし）を `os-x86-kernel-codegen` の前提にし、ノードを `blocked` にした。カーネルレーンは直列なので、後続の 17 ノードもこのノードを待つ。
+- agent 上限（AIUEOS Eng 74.06 / Full 38.55）と開始値（63.07 / 33.90）は変わらない。
+
+### KOTOBA-1045 lang-s3（KOTOBA-989、agent 経路から外れる）
+
+- 公開レジストリの発行者鍵は KeyCustody（west-manifest `owner-gates-policy.mts` の `REGISTERED_RELEASE_KEYS`）に登録された鍵でなければ `evaluateKeystoreSignedRelease` が拒否する。登録済みは Awai のリリース鍵 1 本（Secure Enclave P-256）と Awai Store の RSA 鍵 3 本だけで、どれもオーナーの承認で登録された。新しい鍵を登録するルールは GATE_INVENTORY になく、`SIGNING_SCHEMES` に Ed25519 もない。
+- 設計判断 `kotoba-1045-lang-s3-publisher-keys` をスコアで決めた: 現時点では保留（110）。登録した発行者鍵（102、`credential-provisioning` のゲート b）、登録済み鍵 1 本（52、複数発行者にならないので計上しない）、keystore 外の鍵（47）を上回った。`requiresOwner` はスコアではなく GATE_INVENTORY の `credential-provisioning`（owner-one-step）から決まる。
+- lang-s3 は `blocked` になり、owner ゲート付きで agent 経路から外れた。agent 上限は Kotoba Eng `97.01 -> 94.78`、Full `61.33 -> 60.20`。現在値（91.24 / 58.40）は変わらない。オーナーの 1 ステップは、21mbp で準備した非エクスポートの発行者鍵を作成して KeyCustody に登録することの承認。
+
+### KOTOBA-1045 amu ADR 0419 で反映した `main` マージ証拠（`amu#1968` `4ebbe9a7`、スコアは変わらない）
+
+- `amu-nested-collection-element-types` を完了とした。lang-s1 の最後の前提で、lang-s1 自体は Kotoba 側で閉じる。
+  - `[:set [:vector :i64]]`、`[:set [:list K]]`、`[:set [:map K K]]`（K は i64 / bool / keyword / string / symbol、1 段まで、要素数のあとワード単位で比べる）、`[:vector T]`（`[:list T]` と同じ型）、`[:fn [[:any] :bool]]`（総称関数として呼び出しごとに特殊化）が検査と実行を通る。
+  - 2 段以上の入れ子と、コレクションを要素にする集合への順序を見るヘッドは E2105 のまま。
+  - owner-gates rule 32 で 2 つの容量を上げた: コアの TOK `655360 -> 786432`、静的の NODE `786432 -> 851968`。heap の大きさは変わらない。
+- `kotoba-1045-lang-s2-s3-roadmap-dependency` は、決めた時点の状態（このノードが open）で採点し続ける（106 対 102）。
+
+### KOTOBA-1045 amu-s2-aarch64-smp-mmio と ADR 0418 で反映した `main` マージ証拠（`amu#1967` `50830488`、`amu#1966` `f948a99e`）
+
+- **Amu**（Eng `94.96 -> 95.43`、Full `51.00 -> 51.20`）: Amu がコンパイルした aarch64 カーネルオブジェクトが、QEMU virt の 4 コア（EL1）で次を実行した。
+  - PL011 UART へ `kernel-store-u32` と `kernel-dsb-sy` で書き込む（Kotoba の MMIO）。
+  - ADR 0416 の閉じたリストにあるシステムレジスタを読み書きする（`MPIDR_EL1`、`TPIDR_EL1`、`CNTVCT_EL0`）。
+  - Mac の HVF と TCG、gad の TCG で合格した。フィクスチャのオブジェクトは Mac と gad のコンパイラで一致した。
+  - `isaTargetCoverage` は amu-s2 ステップ（12）の 5 分の 1 にあたる `+2.4`（`88.4 -> 90.8`）。ステップの残りは `7.2` で、オーナー判断待ちの 3 ノード（Windows、iOS、Android 実機）に 3 等分した。
+  - レシートは amu の `docs/qualification/kotoba1045-s2-aarch64-smp-mmio-20261218.json`。
+- **Amu**（スコアは変わらない）: `amu-x86-system-insns` を完了とした。
+  - `amu#1962`（`85fce332`）が ADR 0415 の第 1 段（カーネルオブジェクト内の lidt、lgdt、CR3、CR0）を入れた。
+  - `amu#1966`（`f948a99e`）が ADR 0418 の閉じた PVH エントリー（第 2 段）を入れ、gad の QEMU（KVM と TCG）で W^X の 4 KiB ページ表のまま起動した。
+  - 例外スタブと COM1 / debug-exit のポートは `m3_entry.S` に残る。ポートは ADR 0400 のオーナー判断待ち。
+- **Amu**（スコアは変わらない）: `amu-nested-collection-element-types`（kotoba-lang#998）の 3 件の設計判断をスコアで決めた。ノードは amu ADR 0419 の PR がマージされるまで open のまま。
+  - `kotoba-1045-amu-nested-vector-spelling`: `[:vector T]`（T が `:i64` / `:f64` 以外）は `[:list T]` と同じ型とする（126 対 121 対 110）。
+  - `kotoba-1045-amu-any-fn-param`: `[:fn [[:any] :bool]]` の引数を持つ関数は総称関数とし、呼び出しごとに特殊化する（126 対 119 対 110）。
+  - `kotoba-1045-amu-collection-set-items`: コレクションを集合の要素にするのは 1 段までとし、要素数のあとワード単位で比べる（125 対 120 対 111 対 110）。
+- **Amu s4**（スコアは変わらない）: gad で clang -O2 と比べた 19 カーネルの幾何平均は、まだ `1.20x` 以下に届いていない。2 つの変更を測ったが、どちらも採用していない。
+  - ループの戻りの fuel 判定を 1 回の分岐にまとめた: 幾何平均 `1.674x -> 1.696x`、サイクル数は変わらなかった。
+  - 生存区間が重ならないローカル変数でレジスタを共有した: `1.762x -> 1.772x`、サイクル数の差は約 1% 以内。
+  - amu はカーネルごとに clang -O2 の 1.3〜15 倍の命令を実行しており、IPC は約 6〜8 で、時間は命令数に比例している。差を詰めるには、SIMD ベクトル化、古いベクタが不要と証明できるときのその場更新、48 一時領域の上限を超えるインライン化など、別の種類の最適化が要る。
+
+### KOTOBA-1045 lang-s2（KOTOBA-988、`kotoba#1439` `34c9a89c`）
+
+- **Kotoba**（Eng `90.42 -> 91.24`、Full `57.97 -> 58.40`）: LSP 0.2.3 の型ホバー（宣言型、let / loop 束縛と呼び出し位置の推論、ADR 0417 の `:any` 結果の確定）と、pin した amu `6c39b767` から生成するホスト診断カタログ（161 コード、166 ヘッド、`--check` で完全性を検査）。`diagnosticsToolingLsp 89 -> 94.33`（lang-s2 の 3 分の 2）。
+- 残る 3 分の 1 は Marketplace 公開で、発行者トークンが要るため `credential-provisioning` の owner ゲートのまま。agent 経路には載らず、計上しない。roadmap の lang-s2 は `scoreDelta 2.67` だけが残る。
+- 2 件の設計判断をスコアで決めた: `kotoba-1045-lsp-type-hover-source`（LSP 側推論、117 対 114 対 110）、`kotoba-1045-lsp-host-catalog-source`（pin した amu から生成、117 対 111 対 106）。
+- この時点で agent 上限（Kotoba Eng 97.01 / Full 61.33）と経路の順序は変わらず、lang-s2 が経路から外れた。
+
+### KOTOBA-1045 lang-s1 の Kotoba 側（KOTOBA-987、スコアは変わらない）
+
+- `kotoba.lang.stdlib-set` は総称関数 `union` / `difference` / `intersection` / `subset?` / `superset?` を export する（ライブラリは総称関数を export できる、amu#1959）。テストは 4 要素型 x 1,024 組で総称版も検査し、`fn-ref` で値として渡す 3 件を加えた。
+- pin した amu `6c39b767` では、入れ子のコレクション要素型（`[:set [:map :keyword :i64]]` など）と `[:fn [[:any] :bool]]` がすべて E2105 になる（`docs/evidence/kotoba-1045-k987-nested-element-types-20261218/receipt.json`）。そのため clojure.set の関係演算の半分は書けず、Q9 kotoba.set は `:blocked` のまま。新しい amu ノード `amu-nested-collection-element-types` を lang-s1 の前提に加えた。lang-s1 は open のまま。
+- 2 件の設計判断をスコアで決めた。(1) `kotoba-1045-lang-s2-s3-roadmap-dependency`: lang-s2 の lang-s1 への依存を外す（106 対 102）。技術的な依存ではないため。(2) `kotoba-1045-private-metadata-on-records`: record / protocol 名は export できない（E2005）ので、`^:private` は該当なしとし、拒否ケース `record_name_not_exportable.kotoba` で条件を固定する（126 対 125 対 110）。`:declaration-metadata` の `:missing` は空になった。
+- agent 上限（Kotoba Eng 97.01）は変わらない。Full Dijkstra は lang-s1 を経ずに 90 に届くようになり、`95.90 (effort=124)` から `93.02 (effort=116)` になった。
+
+### KOTOBA-1045 ADR 0417 で反映した `main` マージ証拠（`amu#1965` `6c39b767`）
+
+- **Amu**（スコアは変わらない）: 総称関数まわりで残っていた 6 項目を、DesignDecision のスコア（正規の重み、`gap-toc.mts` の `kotoba-1045-amu-*`）で決め、合計が最も高い案を実装した。
+  - 呼ばれない総称関数を :i64 / :symbol / :string / :keyword で検査する。
+  - スカラー :any の結果を、最初の :any コレクション引数の要素型に決める。
+  - 相互再帰を扱う。
+  - fn 型が分かる位置で `(fn-ref g)` を値として渡せる。
+  - エントリーモジュールが総称関数を export できないのは、決定によるもの（E2183）。
+  - `[:set :keyword]` に対する `into` は 3 を返す。
+- 型変数は採らなかった。`native/native.json` を `6c39b767` に固定し直し、以前の 18 件のプローブは結果が変わらなかった。ADR 0417 のプローブを 9 件足した（`docs/evidence/kotoba-1045-amu-6c39b767-pin-20261218/receipt.json`）。
+- `amu-frontend-heads` と `amu-generic-any-result` は完了とした。`lang/surface-status.edn` の `:element-type-polymorphism` は `:implemented`（`:missing []`）にした。
+
+### KOTOBA-1045 amu-s2-wasm32-matrix で反映した `main` マージ証拠（`amu#1964` `2b5d5eba`）
+
+- **Amu**（Eng `94.47 -> 94.96`、Full `50.79 -> 51.00`）: リリース CLI の Embench 19 カーネルを wasm32-wasi にコンパイルし、Mac の wasmtime、gad の node:wasi 24 と wasmtime で期待値どおりの結果を得た。モジュールのバイト列は Mac と gad のコンパイラで一致し、x86_64 ネイティブ（`--format static`）のレポートは fuel を含めて wasm のレポートとバイト単位で一致した。`isaTargetCoverage` は amu-s2 ステップ（12）の 5 分の 1 にあたる `+2.4`（`86 -> 88.4`）で、ステップの残りは `9.6`。レシートは amu の `docs/qualification/kotoba1045-s2-wasm32-matrix-20261218.json`。gad の node 22.23.1 は有効なモジュールの約 1% で SIGSEGV になった（node 24 と wasmtime は 400 回で 0 件）。これは失敗として数えていない。
+
+### KOTOBA-1045 amu-s5 で反映した `main` マージ証拠（`amu#1961` `ea6ccf52`）
+
+- **Amu**（Eng `92.66 -> 94.47`、Full `50.01 -> 50.79`）: x86_64 の `--dwarf` 共有オブジェクト（型付き本体の subprogram、関数ごとの CFI、`.eh_frame_hdr` と PT_GNU_EH_FRAME）を、glibc の `_Unwind_Backtrace` が Amu のフレームを通って辿った（`llvm-dwarfdump --verify` は警告なし。`--dwarf` なしのビルドと hdr を 0 にしたビルドは最初の Amu フレームで止まる）。CLI 内の `definition-cache-build` による DefCID キャッシュを Linux ランナー 1 台で作り、別のランナーで全量再利用した（マージコミットで `dwarf-defcid-cache` の produce と consume が SUCCESS。葉の編集で `[0,2]`、呼び出し側の編集で `[1,1]`、改ざんと loose モードは拒否）。レシートは `docs/qualification/kotoba1045-s5-dwarf-unwind-defcid-cache-live-20261218.json`。`native-typed`（`native/native.json` を amu `ea6ccf52` に固定）は `--dwarf` のプローブを `--cache-dir` 経由でコンパイルし、cache-store の後に同じバイトで cache-hit、改ざんしたエントリは `ECACHE`。`diagnosticsIncrementalBuild 84 -> 98`。Mac CLI のキャッシュはソース全体をキーとするままで、定義単位ではない。ロードマップから amu-s5 を除いた。
+- 同じ固定で ab7bdea5 時点の 18 件のプローブを再実行した。15 件は変わらず、3 件が変わった: `[:set :keyword]` に対する `nth` と `first`、および `[:set :keyword]` での総称 union は、ab7bdea5 では E2104 で拒否されていたが ea6ccf52 では検査を通り実行できる（答えは 1、1、2）。`into` は測っていない。レシートは `docs/evidence/kotoba-1045-amu-ea6ccf52-pin-20261218/receipt.json`。
+
+### KOTOBA-1045 amu-s3 で反映した `main` マージ証拠（`amu#1960` `825aca45`）
+
+- **Amu**（Eng `91.31 -> 92.66`、Full `49.42 -> 50.01`）: seed がビルドした複数モジュールの ELF64 ET_DYN（`--soname`・`--needed`・`--system-needed`、DT_VERNEED と DT_VERDEF `AMU_1.0`）と General-Dynamic PT_TLS を、gad の Cuttlefish（Android 17）の bionic linker64 で実行した。`app_compute(20)=42`、3 スレッドが別々の TLS 値を持ち、`dlclose` は 0。dlopen の否定対照 3 件とコンパイル拒否 7 件。レシートは `docs/qualification/kotoba1045-s3-et-dyn-multimod-tls-live-20261218.json`。`abiLinkingInterop 91 -> 100`。Full が `50.01` となり、`classifyMaturityLevel` の規則（Full >= 50）で `L2 / TRL 5 -> L3 / TRL 6`。aarch64 の ET_DYN TLS と `--soname` は拒否のままで、計上しない。ロードマップから amu-s3 を除いた。`amu#1957`（容量引き上げ）は計上しない。
+
+### KOTOBA-1045 amu-s1 で反映した `main` マージ証拠（`amu#1954` `8bd14b37`）
+
+- **Amu**（Eng `90.53 -> 91.31`、Full `49.09 -> 49.42`）: 署名済み aarch64 F1=F2=F3（Mac コンテナ `7e531263`、ルート `642313c5`）、gad の kseed と Mac コンテナのバイト一致、gad x86 固定点 `8c5df377`、Lean 4 の 11 番目の証明パッケージ。レシートは `docs/qualification/kotoba1045-s1-signed-f1-f2-f3-crosshost-20261218.json`。`selfhostBootstrapRepro 98 -> 100`、`verificationSafetySoundness 97 -> 100`。ロードマップから amu-s1 を除いた。`amu#1955`（s2、オーナー判断待ちの sysreg を含む）と `amu#1956`（容量）は計上しない。
+
+### KOTOBA-1045 フォローアップで反映した `main` マージ証拠（`amu#1945`–`#1951`、本リポジトリの `kotoba.lang.stdlib-set`）
+
+- **Kotoba**（`89.69 -> 90.42`、Full `57.60 -> 57.97`）:
+  - `native/native.json` を amu `ab7bdea5`（`amu#1951`）に更新。ネイティブスイート `27/27` とコンパイル拒否ケース `6/6` が `scripts/native_check.py` で通過。
+  - [`native/src/kotoba/lang/stdlib_set.kotoba`](../../native/src/kotoba/lang/stdlib_set.kotoba)（`kotoba.lang.stdlib-set`）: `union`・`difference`・`intersection`・`subset?`・`superset?` を `[:set :any]` の汎用コア 1 つで記述し、`:i64`・`:symbol`・`:string` の具体型で公開する。汎用関数は公開できない（`E2183`）ため具体型で公開する。`[:set :keyword]` は `nth`・`first`・`into` が拒否される（`E2104`）ため、同じ本体を `typed-set-nth` で書き直している。
+  - [`stdlib_set_test.kotoba`](../../native/test/kotoba/lang/stdlib_set_test.kotoba): 5 要素の全部分集合の組 `1,024` × 5 演算 × 4 要素型をビットマスク演算と照合して失敗 `0`。変異 4 件はそれぞれ `992`〜`4,687` 件の失敗で検出。
+  - 公開面を再測定: `^:private` または `{:private true}` を持つ `defn` はなく、可視性の変化はない（[`receipt.json`](../evidence/kotoba-1045-amu-ab7bdea5-kotoba-set-20261218/receipt.json)）。
+  - 加点: `specFormalSemantics 88 -> 89`（`amu#1951`）、`stdlibCoreLibraries 88 -> 90`（`stdlib-set`）、`conformanceTesting 92 -> 93`（拒否ケースと網羅スイート）。Q9 の `kotoba.set` は引き続き `:blocked`（集合のマップに対する関係演算、汎用関数の公開、32 要素の上限）。
+- **Amu**（`89.64 -> 90.53`、Full `48.70 -> 49.09`。各 PR は 1 回のみ計上し、7735HS での実行は計上しない）:
+  - `amu#1950`: `20261218-kotoba1045-x86opt-embench.json`（gad、clang `-O2` 比、レシートから再計算）で `x86_64-linux` 19 カーネル `1.876686x -> 1.763980x`、14 カーネル `1.693601x -> 1.642529x`。**`<= 1.20x` は未達**。`optimizationCodegenPerf 86 -> 87`。
+  - `amu#1946`: `--target wasm32-wasi`、wasmtime 42.0.1 と `node:wasi` で 4 プローブを実行。`amu#1945`・`#1947`・`#1948`: gad RADV で SPIR-V エンジンカーネルを f64 参照と照合し、WGSL はヘッドレス Chrome で SPIR-V と `20/20` ビット一致。`isaTargetCoverage 84 -> 86`。
+  - `amu#1949`: Android APS2 / DT_RELR ローダーとレビュー済み bionic ABI（gad の `PASS_B2_LIBC` フィクスチャ）。`abiLinkingInterop 90 -> 91`。同 PR の 7735HS 実行は `devicePassCounted=false` として計上しない。
+  - `amu#1951`: `E2008`・`E6004`・`E2183` などの fail-closed 拒否と新しい F1=F2=F3（Mac コンテナ `a906a792`、gad x86 `06cb98e7`）。`verificationSafetySoundness 96 -> 97`。
+- **AIUEOS**（`62.39 -> 63.07`、Full `33.61 -> 33.90`）:
+  - `kotoba#1438`（`52d9e236c2c6b989ad12d7ce0d7da1cd0fb1a073`）: Intel 82574L（QEMU `e1000e`）の NIC ドライバを C なしの Kotoba で書いた（`native/o1_e1000e_driver.kotoba`、Amu `x86_64-aiueos-kernel-v1` オブジェクト経路、新しいアセンブリなし）。`KERNEL_M3_7735HS.ELF` に組み込み、PCI 探索、BAR のマップ（判定は Kotoba の `o1_mmio_map_bar`）、リセット、MAC 読み出し、RX/TX リング、QEMU ユーザーネットワーク（`restrict=on`）のゲートウェイとの ARP 1 往復を実行した。gad KVM と QEMU TCG の両方で exit `85`、`checks=154`。`-nic none` の対照起動は `drv.probe -1101` で exit `87`。変異 `11/11` を検出。
+  - 加点: `hardwareDrivers 14 -> 15`。これは KOTOBA-296 の上限（`strictHardwareVerified=false` の間は `<= 15`）。virtio、割り込み、実機 NIC は対象外で、virtio は今も C のカーネル経路が動かしている。
+  - KOTOBA-296 の境界（`physicalScorePct=0`、`strictHardwareVerified=false`、`devicePassCounted=false`、`requiresOwner=true`）、D6 外部ユーザー、90 日 SLO、Comet Q 事前確認はいずれも計上しない。
+
+### 反映済み Wave 7 `main` マージ証拠（`aiueos#553`, `kotoba-lang#978`, `kotoba#1430`, `amu#1939`）
+
+- **Kotoba (`kotoba-lang/kotoba-lang#978` `9351c2bd`, `kotoba-lang/kotoba#1430` `1a2a5ee5`, `kotoba-lang/amu#1939` `d6a4c16e`)**:
+  - `kotoba-lang#978`（`9351c2bd`、マージコミットで `native-typed` SUCCESS）: [`tools/kotoba-async-io-host.mts`](../../tools/kotoba-async-io-host.mts) に Capability 制限付き `node:dns/promises`・`node:tls`（`>= TLSv1.2`）を追加（既定 egress-off、ホスト/ポート許可リスト、SSRF CIDR 拒否、`AbortController` 期限、`secretsExposed=0`、self-test `25/25` = 正例 5 + fail-closed 20）。26 番目のネイティブスイート `stdlib_dns_tls_envelope_test.kotoba` を `native/native.json` に登録。[`tools/kotoba-pkg-registry.mts`](../../tools/kotoba-pkg-registry.mts) に k-of-n クォーラム信頼ルート・鍵ローテーション/失効・`x86_64-linux` + `darwin-arm64` Ed25519 リリースエンベロープ（fail-closed 9 件、テストは一時鍵のみ）。7 ドメイン化した [`tools/kotoba-conformance-runner.mts`](../../tools/kotoba-conformance-runner.mts)（`--dual-isa` 各 ISA `35/35`）。D6 / SLO キット（[`tools/kotoba-d6-slo-kit.mts`](../../tools/kotoba-d6-slo-kit.mts)）は準備用ツールであり、`externalUserValidation: 12`・`ecosystemProductionSlo: 8` には計上しない。
+  - `kotoba#1430`（`1a2a5ee5`）: LSP `serverInfo.version 0.2.2`（`kotoba/expandMacro` とホバー展開プレビュー、`kotoba.sonzai/v1` ホバー、`KTB-L001..L008`、`.kotoba` + `.cljk` 横断定義）とローカル VSIX ビルダー/検証器（`8,491 B`、`31/31`）。VS Code Marketplace 公開は未実施。
+  - `amu#1939`（`d6a4c16e`）: `seed/` で `:element-type-polymorphism` と pure-form メタデータ記述子を限定的に受理（`specFormalSemantics` に 1 回だけ計上）。KOTOBA-1045 フォローアップで `native/native.json` を amu `d6a4c16e` に更新し、登録済みネイティブスイート 26 件すべてが通過。固定した `amu-cli` で測定した結果（[`receipt.json`](../evidence/kotoba-1045-amu-d6a4c16e-heads-20261218/receipt.json)）、`lang/surface-status.edn` の 2 ヘッドを `:not-yet-implemented` から `:implemented-partial` に変更した。`[:set :any]` などの引数型で 1 つの定義を複数の要素型で呼べるが、`:any` コレクションを結果型にすると拒否され（`E2105`）、型変数もない。このため `kotoba.set`（複数要素型の `set/union`）は引き続き書けず、`stdlibCoreLibraries` は `< 90`（`88`）に据え置く。`{:private true}` は有効だが `^:private` は効果なく読み飛ばされ、`:export` に挙げた関数は公開されたままになる。
+- **Amu (`kotoba-lang/amu#1939` `d6a4c16e`、マージコミットで `lean-proof`・`qualify`・`qualify-x86_64`・`qualify-arm64` SUCCESS)**:
+  - `bench/embench/receipts/20261216-wave7-x86opt-embench.json`（release-CLI サブセット、clang `-O2` 比、19 カーネル、`N=7`、`allIsaParityPassed=true`）: `x86_64-linux`（`gad`）unweighted 幾何平均 **`1.876686x`**（weighted `1.766035x`、サイズ比 `10.553069x`）、`aarch64-macos`（M1 Max）`1.438361x`。Wave 6 と同じ 14 カーネルで再計算すると `x86_64-linux` `1.983043x -> 1.693601x`、`aarch64-macos` `1.313202x -> 1.310238x`。**完了条件 `<= 1.20x` は未達**（`aes-mix` `5.002x`、`huff-freq` `3.095x`、`slre-match` `2.655x` が主因）。公式 Embench スコアではない。
+  - `docs/qualification/wave7-f1-f2-f3-fixedpoint-20261216.json`（`f1EqF2EqF3AllVerified=true`、63 モジュール `FULL-MANIFEST`）: `aarch64-macos` コンテナ `b760542b...`（F3 は未署名イメージ `ef4b1282...` のみ観測）、`gad` `x86_64-linux` static `457c16ad...`（`7,337,856 B`、公開 x86 イメージと一致）。同レシートの境界は `physicalScorePct=0`・`strictHardwareVerified=false`・`devicePassCounted=false`・`requiresOwner=true`。
+  - Lean 4.21.0 を 8 → **10 パッケージ**（`sir-fuel-vcache`, `sir-inline-copy`）に拡大、マージツリーの `proofs/` に `sorry`・`axiom` なし。`seed/` に PE32+（`x86_64-windows`）・`arm64-ios` `MH_DYLIB`・ELF64 `ET_DYN`（`PT_TLS`, RELRO）・L1 SMP アトミクス・`--dwarf`・`definition-cids` / `--cache-dir` を追加。ただし seed 生成物の実行レシートはまだないため、該当次元の加点は小幅にとどめる。
+- **AIUEOS (`kotoba-lang/aiueos#553` `06803108`, `kotoba-lang/kotoba#1430` `1a2a5ee5`)**:
+  - `aiueos#553`: **Gate K**（`docs/evidence/7735hs-cts-vts-oracle-20261216.json`、CID `bafyreihpxfkogcmyzor5iy7bxatri3scw7fcf6q5hjwshuxiv2lddykodi`）を `gad` Cuttlefish（`127.0.0.1:6520`, `vsoc_x86_64_only`, Android 17）で読み取り専用実行し、CTS/VTS サブセット 4 ドメイン `4/4`（Binder `365` サービス、SELinux Enforcing + `kotoba.grant` 既定拒否、`linker64` 名前空間 + `libc` `PT_TLS`、ART `dalvikvm64` + APK v2/v3、SurfaceFlinger + WebView `157.0.8103.78` + Green-Cross）を確認。**11-Gate 統合スイート**（Gates A–K、20 子レシート、CID `bafyreiaqyactu3cfck27cpl6z2qnd3ic3pbdq6qive6m6qz2uqbtarl2qe`、LineageOS 24 `31/0/5`、tools テスト `114/114`）。Comet Q Rule (1)/(8) 事前確認（`docs/evidence/7735hs-cometq-inventory-20261216.json`）は `status=blocked-unverified-inventory`・`admissibleForPhysicalFlash=false`（NVMe 書き込み・OS 書き込みなし）であり、スコアには計上しない。
+  - `kotoba#1430`: O1 純 Kotoba モジュール 3 本（`o1_pmm_vmm_pt_wx`, `o1_smp_irq_sched`, `o1_gki_binder_grant_dispatch`、新規 24 エクスポート、計 17 オブジェクト / 133 エクスポート）を `x86_64` と `aarch64` の `ET_REL` に生成し、`KERNEL_M3_7735HS.ELF` を `gad` KVM（`370,912 B`、純 Kotoba `.text` `96.05%`）と macOS QEMU TCG（`96.16%`）でブート（`exit 85`、`145` チェック、変異 `11/11` 捕捉）。`m3_harness.c` は `164` → `187` 行、`m3_entry.S` `202` 行が残るため、カーネルはまだ C-free ではない。
+  - **`hardwareDrivers: 14 <= 15`・`hardwareGateScore: 0`・`strictHardwareVerified: false` は KOTOBA-296 により据え置き**。
+  - **訂正（`aiueos#556` `c906c6af`）**: Gate K K4 の Green-Cross 判定はメイン経路表のみを読んでいた。全経路表と ConnectivityService のネットワーク別経路を読む厳格化後、記録済み 6520 の出力にはネットワーク別の `0.0.0.0/0 -> 192.168.97.1` 既定経路があり、K4 の Green-Cross 合格は数えない（ベースライン `3/4` ドメイン、`L4.3` は Gate K の証拠から外れる）。隔離した標準 Cuttlefish（`127.0.0.1:6521`、build `17174557`）での K4 再実行は、起動時 `fail` 5/3/0、機内モードの egress-off 対照 `fail` 7/1/0（WebView `149` < `157` のみ不合格）。スコアは Green-Cross に依存しないため変更なし。
+
+### Wave 7 完了条件の判定
+
+| 項目 | 判定 | 理由 |
+|---|---|---|
+| KOTOBA-987: 残り 2 フロントエンドヘッド | 一部 | `amu#1939` の `seed/` で受理。`kotoba-lang` の amu ピン更新と `surface-status.edn` 更新は未実施 |
+| KOTOBA-987 / 989: 外部 DNS/TLS ソケット | 達成 | `kotoba-lang#978`（self-test `25/25`、`native-typed` SUCCESS） |
+| KOTOBA-989: 署名付き dual-ISA リリースエンベロープ | 達成 | `kotoba-lang#978` k-of-n エンベロープ。公開ホスト型レジストリは未運用 |
+| KOTOBA-988: マクロ展開ホバー / VSIX | 一部 | `kotoba#1430` LSP 0.2.2。Marketplace 公開と完全な型ホバーは未実施 |
+| KOTOBA-990: `x86_64-linux` Embench `<= 1.20x` | **未達** | 19 カーネル `1.876686x`、14 カーネル `1.693601x` |
+| F1 = F2 = F3 | 達成（ホスト別） | `aarch64-macos` `b760542b...`、`gad` `457c16ad...`。`aarch64` F3 は未署名イメージのみ |
+| Lean 4 10 パッケージ | 達成 | `amu#1939`、`lean-proof` SUCCESS |
+| O1 C-free カーネル境界 | 一部 | O1 ポリシーは純 Kotoba 化。C ハーネス `187` 行と `m3_entry.S` が残る |
+| O4 CTS/VTS 差分オラクル | 一部 | Gate K はサブセット 4 ドメイン。完全な CTS/VTS と AIUEOS ネイティブ APK 実行は未実施 |
+| 7735HS 物理 P5 / D6 外部ユーザー / 90 日外部 SLO | 未達（`requiresOwner: true`） | スコアは据え置き（`physicalScorePct=0`, `devicePassCounted=false`） |
 
 ### 2026-12-16 オーナー常設判断ルール（`owner-gates-policy.mts`）と KOTOBA-296 の分離
 
@@ -70,13 +197,18 @@
 
 - [`ontology.mts`](ontology.mts): Palantir OSDK ObjectType / LinkType / ActionType スキーマおよび型定義
 - [`maturity-data.mts`](maturity-data.mts): 3 領域 × 8 次元（1,000 bp）・計 30 対象（対象 3 + 比較 27）・TOC/Dijkstra ロードマップ・7735HS 確定仕様
-- [`compute.mts`](compute.mts): デュアルスコア計算・TOC ボトルネック・Dijkstra 最短工数経路・リポジトリ整合性検証（`lang/surface-status.edn`, `native/native.json` stdlib 11 スイート + ツーリング 2 スイート [計 `24/24`], `tools/kotoba-pkg-registry.mts` & `tools/kotoba-fmt-lint.mts` & `tools/kotoba-conformance-runner.mts` & `tools/kotoba-async-io-host.mts` 実在確認, `lang/aiueos-aosp-compat-ontology.kotoba`, `docs/maturity.md`）
-- [`maturity.test.mts`](maturity.test.mts): 正例・Wave 1–6 証拠整合性・リポジトリ整合性・ロードマップ上限 (`<= 100`)・Fail-Closed 負例テスト（重み != 1000 bp、スコア範囲外、KOTOBA-296 混同 3 種、Dijkstra 非正工数、依存循環）
+- [`compute.mts`](compute.mts): デュアルスコア計算・TOC ボトルネック・Dijkstra 最短工数経路・リポジトリ整合性検証（`lang/surface-status.edn`, `native/native.json` stdlib 12 スイート + ツーリング 2 スイート, `tools/kotoba-pkg-registry.mts` & `tools/kotoba-fmt-lint.mts` & `tools/kotoba-conformance-runner.mts` & `tools/kotoba-async-io-host.mts` & `tools/kotoba-d6-slo-kit.mts` 実在確認, `lang/aiueos-aosp-compat-ontology.kotoba`, `docs/maturity.md`）
+- [`gap-toc.mts`](gap-toc.mts): 残ギャップのオントロジー（KOTOBA-1045, item 1172）。`GapNode`（スタック・次元別デルタ・工数・リポジトリとロックファイル・前提・状態・オーナーゲート）を `maturity-data.mts` のロードマップと `scoreVector`、`lang/aiueos-aosp-compat-ontology.kotoba` の 36 CompatSurface（残り 915 bp を次元ごとの余地に按分）から導出し、CRT / EC / FRT / NBR / PRT / TT を `GapNode` に結び付け、ADR-0012 型の多経路 Dijkstra（重み = 工数 ÷ 得点、待ち・競合ペナルティ付き）で agent 経路・並列レーン・スタック別上限・オーナーのみが供給できる点数を計算する。オーナーゲート付きノードと、それを推移的に前提とするノードは経路に載らず、点数にも数えない。KOTOBA-296 の上限（hardwareDrivers <= 15、hardwareGateScore = 0）は経路上でも維持する。提案専用で、権限を与えず、`maturity-data.mts` の点数も変えない
+- 設計判断オブジェクト（`computeDesignDecisions`、オーナー 2026-12-18 常設指示「常に設計判断は オントロジー化して、score を計算して判断」）: west-manifest `design-decision-policy.mts`（#403、2026-12-18.1）の `DesignDecisionInput` 形状で出力する。design-default 基準の 0..10 整数スコアは、gap モデルの選択肢別指標（agent が数えられる Eng/Full 点、数えない点、工数、リスク、オーナーゲート区分）から固定写像 `canonicalScores` で導出し、重み付き合計の一意最大を採る。4 判断: (1) Wave 7 目標 = 再計算した agent 上限（Kotoba 97.01 / Amu 97.96 / AIUEOS 74.06 Eng、オーナーゲート分は別管理で非計上）、(2) amu 静的 SIR 容量 589824 -> 655360 承認（`compiler-static-capacity-raise`、agent 規則判断）、(3) ADR 0400 ポート許可リストは当面変更なし（owner-hold）、(4) amu-s2 を agent ノード（aarch64+SMP MMIO、Wasm32）とオーナーゲート L1 ノード（Windows c、iOS b、Android 実機 b）に分割
+- [`gap-toc.test.mts`](gap-toc.test.mts): 再計算の決定性、オーナーゲートの隔離（注入テストを含む）、前提順序、KOTOBA-296 非膨張、915 bp 按分の厳密性、`classifyGate` の写し、TOC ツリーの参照整合性
+- [`maturity.test.mts`](maturity.test.mts): 正例・Wave 1–7 証拠整合性・リポジトリ整合性・ロードマップ上限 (`<= 100`)・Fail-Closed 負例テスト（重み != 1000 bp、スコア範囲外、KOTOBA-296 混同 3 種、Dijkstra 非正工数、依存循環）
 
 ```text
 node docs/stack-maturity-osdk/compute.mts
 node docs/stack-maturity-osdk/compute.mts --json
 node --test docs/stack-maturity-osdk/maturity.test.mts
+node docs/stack-maturity-osdk/gap-toc.mts
+node --test docs/stack-maturity-osdk/gap-toc.test.mts
 ```
 
 ## 関連ドキュメント

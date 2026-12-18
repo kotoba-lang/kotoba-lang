@@ -650,9 +650,9 @@
                     (= 12 (count pillars))
                     (= 1000 pillar-bp-sum)
                     (= 44 (count themes))
-                    (= {:sufficient 4 :insufficient 9 :missing 9} awai-counts)
+                    (= {:sufficient 4 :insufficient 11 :missing 7} awai-counts)
                     (= {:sufficient 5 :insufficient 9 :missing 8} kotoba-counts))
-               "ontology counts: 2 sites, 12 pillars (1000 bp), 44 themes (awai 4/9/9, kotoba 5/9/8)"
+               "ontology counts: 2 sites, 12 pillars (1000 bp), 44 themes (awai 4/11/7, kotoba 5/9/8)"
                {:sites (count sites) :pillars (count pillars) :pillar-bp-sum pillar-bp-sum
                 :themes (count themes) :awai awai-counts :kotoba kotoba-counts}))
 

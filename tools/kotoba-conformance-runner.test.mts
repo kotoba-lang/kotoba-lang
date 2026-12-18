@@ -7,12 +7,15 @@ import { fileURLToPath } from "node:url";
 
 import {
   KOTOBA_CONFORMANCE_RECEIPT_SCHEMA,
+  KOTOBA_DUAL_ISA_CONFORMANCE_SCHEMA,
   detectPlatformTag,
   encodeCanonicalDagCbor,
   runCli,
   runConformanceMatrix,
+  runDualIsaConformanceReceipts,
   verifyConformanceReceiptDigest,
   type ConformanceReceipt,
+  type DualIsaConformanceReceipt,
 } from "./kotoba-conformance-runner.mts";
 import { isValidCidV1, isValidSha256Hex } from "./kotoba-pkg-registry.mts";
 
@@ -43,23 +46,40 @@ describe("Kotoba Deterministic Conformance Matrix Runner", () => {
     assert.equal(r1.schema, KOTOBA_CONFORMANCE_RECEIPT_SCHEMA);
     assert.equal(r1.ok, true);
     assert.equal(r1.totals.failedChecks, 0);
-    assert.ok(r1.totals.positiveChecks >= 9);
-    assert.ok(r1.totals.negativeChecks >= 10);
+    assert.ok(r1.totals.positiveChecks >= 15);
+    assert.ok(r1.totals.negativeChecks >= 18);
     assert.equal(r1.domains.pkgRegistry.ok, true);
     assert.equal(r1.domains.pkgRegistry.canonicalNegativeControlsPassed, 13);
     assert.equal(r1.domains.pkgRegistry.signedNegativeControlsPassed, 4);
+    assert.equal(r1.domains.pkgRegistry.federatedNegativeControlsPassed, 9);
+    assert.equal(r1.domains.pkgRegistry.keyRotationVerified, true);
+    assert.equal(isValidCidV1(r1.domains.pkgRegistry.dualIsaEnvelopePayloadCid), true);
     assert.equal(r1.domains.fmtLint.ok, true);
     assert.equal(r1.domains.fmtLint.errorCount, 0);
     assert.equal(r1.domains.fmtLint.warnCount, 0);
-    assert.ok(r1.domains.fmtLint.filesChecked >= 24);
+    assert.ok(r1.domains.fmtLint.filesChecked >= 26);
     assert.equal(r1.domains.nativeInventory.ok, true);
-    assert.ok(r1.domains.nativeInventory.registeredTestSuites >= 24);
+    assert.equal(r1.domains.nativeInventory.registeredTestSuites, 27);
     assert.equal(r1.domains.nativeInventory.missingTestFiles.length, 0);
     assert.equal(r1.domains.asyncIoHost.ok, true);
     assert.equal(r1.domains.asyncIoHost.secretsExposed, 0);
     assert.equal(r1.domains.asyncIoHost.cleanupVerified, true);
-    assert.ok(r1.domains.asyncIoHost.totalChecks >= 11);
+    assert.ok(r1.domains.asyncIoHost.totalChecks >= 25);
     assert.equal(r1.domains.asyncIoHost.passedChecks, r1.domains.asyncIoHost.totalChecks);
+    assert.equal(r1.domains.sonzaiSdk.ok, true);
+    assert.equal(r1.domains.sonzaiSdk.cidKindsCount, 10);
+    assert.equal(r1.domains.sonzaiSdk.negativeControlsPassed, 5);
+    assert.equal(isValidCidV1(r1.domains.sonzaiSdk.sonzaiOntologyCid), true);
+    assert.equal(r1.domains.sonzaiCodegen.ok, true);
+    assert.equal(r1.domains.sonzaiCodegen.checkedPathsCount, 3);
+    assert.equal(r1.domains.sonzaiCodegen.driftedPathsCount, 0);
+    assert.equal(r1.domains.d6SloKit.ok, true);
+    assert.equal(r1.domains.d6SloKit.externalUserValidation, 12);
+    assert.equal(r1.domains.d6SloKit.ecosystemProductionSlo, 8);
+    assert.equal(r1.domains.d6SloKit.d6RequiresOwner, true);
+    assert.equal(r1.domains.d6SloKit.sloRequiresOwner, true);
+    assert.ok(r1.domains.d6SloKit.negativeControlsPassed >= 10);
+    assert.equal(isValidCidV1(r1.domains.d6SloKit.ontologyCid), true);
 
     // Byte-identical DAG-CBOR & SHA-256 determinism for same platform
     assert.equal(isValidSha256Hex(r1.digest.dagCborSha256), true);
@@ -72,6 +92,18 @@ describe("Kotoba Deterministic Conformance Matrix Runner", () => {
     assert.notEqual(r1.digest.dagCborSha256, rLinux.digest.dagCborSha256);
     assert.equal(verifyConformanceReceiptDigest(r1).ok, true);
     assert.equal(verifyConformanceReceiptDigest(rLinux).ok, true);
+
+    // Dual-ISA receipt determinism & CLI --dual-isa
+    const dual1 = await runDualIsaConformanceReceipts({ repoRoot: REPO_ROOT, mode: "dry-run" });
+    const dual2 = await runCli(["--dry-run", "--dual-isa"], REPO_ROOT);
+    assert.equal(dual1.schema, KOTOBA_DUAL_ISA_CONFORMANCE_SCHEMA);
+    assert.equal(dual1.ok, true);
+    assert.deepEqual(dual1.platforms, ["darwin-arm64", "x86_64-linux"]);
+    assert.equal(isValidCidV1(dual1.digest.dagCborCid), true);
+    assert.equal(dual2.exitCode, 0);
+    const dual2Receipt = dual2.receipt as DualIsaConformanceReceipt;
+    assert.equal(dual1.digest.dagCborSha256, dual2Receipt.digest.dagCborSha256);
+    assert.equal(dual1.digest.dagCborCid, dual2Receipt.digest.dagCborCid);
   });
 
   it("supports CLI --dry-run and --verify and fails closed on tampered receipt input", async () => {
