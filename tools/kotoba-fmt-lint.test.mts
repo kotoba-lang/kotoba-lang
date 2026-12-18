@@ -360,6 +360,28 @@ describe("Kotoba Static Capability, Effect & Hygiene Linter (KTB-L001..KTB-L008)
     l006.forEach(assertValidLspDiagnostic);
   });
 
+  it("KTB-L006: accepts a multi-arity defn and checks each arity clause's body", () => {
+    const ok = [
+      "(ns kotoba.sample.arity)",
+      "(defn j",
+      "  ([a :i64 b :i64] :i64 (+ a b))",
+      "  ([a :i64 b :i64 c :i64] :i64 (+ a b c)))",
+      "",
+    ].join("\n");
+    assert.equal(lintKotoba(ok).diagnostics.filter((d) => d.code === "KTB-L006").length, 0);
+    const bad = [
+      "(ns kotoba.sample.arity-bad)",
+      "(defn j",
+      "  ([a :i64] :i64)",
+      "  ([a :i64 b :i64] :i64 (+ a b)))",
+      "(defn k :i64)",
+      "",
+    ].join("\n");
+    const l006 = lintKotoba(bad).diagnostics.filter((d) => d.code === "KTB-L006");
+    assert.equal(l006.length, 2);
+    l006.forEach(assertValidLspDiagnostic);
+  });
+
   it("KTB-L007: detects unsafe legacy fallback annotations and forbidden .sh/.mjs markers", () => {
     const shebang = "#!/" + "bin/bash";
     const shFile = "scripts/run" + ".sh";

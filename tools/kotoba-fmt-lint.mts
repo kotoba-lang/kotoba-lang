@@ -1544,8 +1544,39 @@ export function lintKotoba(source: string, options: LintOptions = {}): FileLintR
         ) {
           idx += 1;
         }
+        // A multi-arity defn: every remaining form is an arity clause ([params] ret? body..).
+        const clauses = node.items.slice(idx);
+        const isClause = (c: (typeof node.items)[number]) =>
+          c.kind === "list" && c.items.length > 0 && c.items[0]!.kind === "vector";
+        const checkArity = (forms: readonly (typeof node.items)[number][], range: typeof node.range) => {
+          const paramVec = forms[0]!;
+          if (hasExplicitCapParam(paramVec)) {
+            nextHasCapParam = true;
+          }
+          let bodyStart = 1;
+          // Optional return type annotation before body
+          if (bodyStart < forms.length && isReturnTypeAnnotation(forms[bodyStart]!)) {
+            bodyStart += 1;
+          }
+          const bodyForms = forms.slice(bodyStart);
+          if (bodyForms.length === 0) {
+            diagnostics.push(
+              createDiagnostic(
+                "KTB-L006",
+                range,
+                `Empty or missing body in '${headName}' definition.`,
+                undefined,
+                options.file,
+              ),
+            );
+          } else {
+            checkBodySequence(bodyForms, `${headName} body`);
+          }
+        };
         const paramVec = idx < node.items.length ? node.items[idx]! : undefined;
-        if (!paramVec || paramVec.kind !== "vector") {
+        if (clauses.length > 0 && clauses.every(isClause)) {
+          for (const c of clauses) if (c.kind === "list") checkArity(c.items, c.range);
+        } else if (!paramVec || paramVec.kind !== "vector") {
           diagnostics.push(
             createDiagnostic(
               "KTB-L006",
@@ -1556,28 +1587,7 @@ export function lintKotoba(source: string, options: LintOptions = {}): FileLintR
             ),
           );
         } else {
-          if (hasExplicitCapParam(paramVec)) {
-            nextHasCapParam = true;
-          }
-          let bodyStart = idx + 1;
-          // Optional return type annotation before body
-          if (bodyStart < node.items.length && isReturnTypeAnnotation(node.items[bodyStart]!)) {
-            bodyStart += 1;
-          }
-          const bodyForms = node.items.slice(bodyStart);
-          if (bodyForms.length === 0) {
-            diagnostics.push(
-              createDiagnostic(
-                "KTB-L006",
-                node.range,
-                `Empty or missing body in '${headName}' definition.`,
-                undefined,
-                options.file,
-              ),
-            );
-          } else {
-            checkBodySequence(bodyForms, `${headName} body`);
-          }
+          checkArity(node.items.slice(idx), node.range);
         }
       } else if (headName === "fn" && node.items.length >= 2) {
         const paramIdx = node.items[1]!.kind === "vector" ? 1 : node.items.length >= 3 && node.items[2]!.kind === "vector" ? 2 : -1;
