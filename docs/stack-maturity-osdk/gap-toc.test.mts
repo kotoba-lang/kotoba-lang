@@ -68,8 +68,8 @@ test("the route respects prerequisites: every prerequisite is done or earlier on
 test("injecting an owner gate on a route node removes it and its dependents", () => {
   const nodes = deriveGapNodes(ROOT);
   const gated: GapNode[] = nodes.map((n) =>
-    n.id === "amu-s2-aarch64-smp-mmio"
-      ? { ...n, ownerGate: { gateId: "test-gate", features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false }, route: "owner-one-step", ownerOneStep: "test", ref: "test" } }
+    n.id === "amu-s2-aarch64-smp-mmio" // done since amu#1967; reopened to test gate injection
+      ? { ...n, state: "open" as const, ownerGate: { gateId: "test-gate", features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false }, route: "owner-one-step", ownerOneStep: "test", ref: "test" } }
       : n,
   );
   const r = computeGapRoute(gated);
@@ -77,7 +77,8 @@ test("injecting an owner gate on a route node removes it and its dependents", ()
   for (const gone of ["amu-s2-aarch64-smp-mmio", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.equal(ids.has(gone), false, gone);
   }
-  assert.ok(r.ceiling.amu.eng < computeGapRoute(nodes).ceiling.amu.eng);
+  const reopened = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, state: "open" as const } : n));
+  assert.ok(r.ceiling.amu.eng < computeGapRoute(reopened).ceiling.amu.eng);
 });
 
 test("no KOTOBA-296 inflation: agent ceiling keeps hardwareDrivers <= 15 and the hardware gates at 0", () => {
@@ -218,7 +219,9 @@ test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both th
   const amu = nodes.find((n) => n.id === "amu-s2-aarch64-smp-mmio")!;
   assert.equal(requiresOwner(amu), false);
   const ids = route.route.map((e) => e.nodeId);
-  assert.ok(ids.indexOf("amu-s2-aarch64-smp-mmio") >= 0 && ids.indexOf("amu-s2-aarch64-smp-mmio") < ids.indexOf("os-aarch64-smp-kernel"));
+  // done since amu#1967: off the route, and the OS kernel lever stays on it
+  assert.equal(amu.state, "done");
+  assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && ids.includes("os-aarch64-smp-kernel"));
   const kernel = nodes.find((n) => n.id === "os-aarch64-smp-kernel")!;
   assert.equal(requiresOwner(kernel), false);
   assert.deepEqual(kernel.prerequisites.filter((p) => p.startsWith("amu-")), ["amu-s2-aarch64-smp-mmio"]);
@@ -253,14 +256,16 @@ test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependent
     assert.ok(requiresOwner(by(id)), id);
     assert.ok(!ids.includes(id), id);
   }
-  assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("amu-s2-wasm32-matrix"));
+  assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("amu-s2-wasm32-matrix"));
   assert.equal(by("amu-s2-wasm32-matrix").state, "done");
+  assert.equal(by("amu-s2-aarch64-smp-mmio").state, "done");
   for (const id of ["amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id);
     for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`);
   }
-  // The four open targets share the step's remaining isaTargetCoverage delta exactly (12 less the counted wasm32 part).
+  // The three open owner targets share the step's remaining isaTargetCoverage delta exactly
+  // (12 less the counted wasm32 and aarch64 SMP MMIO parts).
   const parts = nodes.filter((n) => n.id.startsWith("amu-s2-"));
   assert.equal(parts.length, 5);
-  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 9.6) < 1e-9);
+  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 7.2) < 1e-9);
 });

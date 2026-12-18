@@ -343,7 +343,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Amu (compiler).
   nodes.push({ id: "amu-frontend-heads", stack: "amu", title: "The two remaining Amu frontend heads (KOTOBA-987, :implemented-partial at the pinned amu)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1959 + amu#1965 merged 6c39b767 (ADR 0417): :missing empty; type variables and entry-module generic export not adopted by decision", covers: ["2 Amu frontend heads"], source: "item 1172 done-means; lang/surface-status.edn" });
   nodes.push({ id: "amu-generic-any-result", stack: "amu", title: "Self-recursive generic :any result settling and checking of uncalled generics", deltas: {}, bp: 0, effort: 5, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1962 + amu#1965 merged 6c39b767 (ADR 0417): uncalled generics checked, element-settled results, mutual recursion, fn-ref", covers: ["amu self-recursive generic :any result", "uncalled-generic checking"], source: "kotoba-lang#986 stdlib-set header" });
-  nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "open", stateRef: "handoff msg_aa1d05ba940d", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
+  nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "done", stateRef: "amu#1962 merged 85fce332 (ADR 0415 slice 1: lidt, lgdt, CR3 and CR0 writes in the aiueos kernel object) and amu#1966 merged f948a99e (ADR 0418, slice 2: closed PVH entry artifact, booted on gad QEMU KVM and TCG with W^X 4 KiB tables); the exception stubs and the COM1 / debug-exit ports stay in m3_entry.S (ports wait on ADR 0400)", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   // amu-s2's verification gate is a five-target matrix: aarch64 + SMP MMIO (ADR-0410 L1
@@ -352,10 +352,10 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // KVM / QEMU / wasm runtimes; the other three need an owner step and are never counted.
   const AMU_S2 = "amu-s2-multi-isa-targets-and-smp-mmio";
   const s2part = (id: string, title: string, extra: Partial<GapNode>): GapNode => ({
-    ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 4), // the step delta left after the wasm32 part was counted (amu#1964), over the four open parts
+    ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 3), // the step delta left after the wasm32 (amu#1964) and aarch64 SMP MMIO (amu#1967) parts were counted, over the three open owner parts
     id, title, ...extra,
   });
-  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, state: "in-progress", stateRef: "amu#1955 (0897e30d) runs the Amu aarch64 SMP atomics live on 4 cores (QEMU virt); the AArch64 system-register owner gate is resolved (owner 2026-12-18, item 1172: closed list of 23 in an amu ADR, no EL2; west-manifest GATE_INVENTORY#amu-aarch64-sysreg-allowlist agent-decides-by-rule, a0cc5cc); the sysreg ADR and compiler change are amu work (dispatch:ctx_1f3734d7b118)" }));
+  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, deltas: {}, state: "done", stateRef: "amu#1967 merged SMPMERGE: Kotoba MMIO (PL011 window + dsb) and the ADR 0416 system registers (MPIDR / TPIDR / CNTVCT) on 4 cores at EL1, QEMU virt on Mac HVF, Mac TCG and gad TCG, fixture objects equal across the Mac and gad compilers; SMP atomics amu#1955 (0897e30d), sysreg ADR 0416 amu#1963 (4b32f7a5); counted +2.4 isaTargetCoverage" }));
   nodes.push(s2part("amu-s2-wasm32-matrix", "Wasm32 target in the seed matrix (wasm32-wasi runtime landed in amu#1946)", { effort: 2, deltas: {}, state: "done", stateRef: "amu#1964 merged 2b5d5eba: 19/19 Embench kernels on wasm32-wasi equal native, x86_64 report byte-identical; counted +2.4 isaTargetCoverage" }));
   nodes.push(s2part("amu-s2-l1-windows-pe32", "Run seed-emitted PE32+ natively on Windows", { effort: 2, state: "blocked", stateRef: "needs an evaluation licence", ownerGate: GATE.windowsLicence, lockFiles: [] }));
   nodes.push(s2part("amu-s2-l1-ios", "Run seed-emitted iOS output natively", { effort: 2, state: "blocked", stateRef: "needs a developer signing identity", ownerGate: GATE.iosSigning, lockFiles: [] }));
@@ -366,7 +366,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Owner decision 2026-12-18 (DECISIONS[1]): the static SIR capacity raise is approved
   // and same-kind raises are agent-decided under the safety bar, so this node has no gate.
   nodes.push({ id: "amu-sir-capacity-655360", stack: "amu", title: "Raise the amu static SIR capacity 589824 -> 655360 (seed/MEMORY-MAP override; MM-WORDS 32768000 < 2^25)", deltas: {}, bp: 0, effort: 1, repo: AMU, lockFiles: ["seed/MEMORY-MAP", "seed/00-ns-static.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1953 merged 2520130d: SIR 655360, MM-WORDS 32768000 < 2^25", covers: ["static SIR capacity"], source: "amu#1953; owner decision 2026-12-18" });
-  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
+  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached; 2026-12-18 gad A/B (amu kotoba-1045-s4-backedge, not merged): back-edge fuel fusion 1.674x -> 1.696x and interval register sharing 1.762x -> 1.772x, cycles within ~1%; amu runs 1.3-15x the instructions of clang -O2 at IPC ~6-8, so the gap needs SIMD vectorization, in-place vector updates for provably dead vectors or inlining past the 48-temp limit", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
   nodes.push({ ...s4, prerequisites: ["amu-s2-aarch64-smp-mmio", "amu-sir-capacity-655360"] });
   nodes.push({ id: "amu-s5-dwarf-defcid-cache-ksl2", stack: "amu", title: "In-CLI DWARF variables/frames and the distributed DefCID build cache on native-typed and Linux CI", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["cli/dwarf", "cli/cache"], prerequisites: [], state: "done", stateRef: "amu#1961 merged ea6ccf52: live unwind through --dwarf frames, DefCID store reused across runners; native-typed --dwarf / --cache-dir case", covers: ["seed DWARF", "DefCID cache"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   nodes.push(roadmapNode("amu", "amu-s6-7735hs-physical-boot-signoff", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296", covers: ["hardwareValidationSignoff"], ownerGate: GATE.p5Physical }));
@@ -923,6 +923,11 @@ const AMU_S2_PARTS = ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix", ...AMU_
 
 export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecision[] {
   const base = computeGapRoute(nodes);
+  // Decisions 4 and 5 are scored as decided, with amu-s2-aarch64-smp-mmio still open (it is done
+  // since amu#1967). Open, it carried the same share of the step delta as each open owner part.
+  const s2Share = nodes.find((n) => n.id === "amu-s2-l1-ios")!.deltas;
+  const s2Open = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, state: "open" as const, deltas: s2Share } : n));
+  const s2BaseSum = ceilingSum(computeGapRoute(s2Open));
   const baseSum = ceilingSum(base);
   const delta = (r: GapRoute) => {
     const s = ceilingSum(r);
@@ -988,8 +993,9 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
 
   // 4. amu-s2 split. Counterfactuals: the whole step treated as one owner-gated node
   // (fail closed on its owner targets), or as one agent node counting all five targets.
-  const whole = computeGapRoute(withGate(nodes, ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix"], GATE.windowsLicence));
-  const allAgent = computeGapRoute(withGate(nodes, [...AMU_S2_OWNER_PARTS], undefined));
+  const whole = computeGapRoute(withGate(s2Open, ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix"], GATE.windowsLicence));
+  const allAgent = computeGapRoute(withGate(s2Open, [...AMU_S2_OWNER_PARTS], undefined));
+  const s2Delta = (r: GapRoute) => ({ engPoints: ceilingSum(r).eng - s2BaseSum.eng, fullPoints: ceilingSum(r).full - s2BaseSum.full });
   const d4 = decide({
     id: "kotoba-1045-amu-s2-split",
     question: "How is amu-s2 (multi-ISA matrix incl. Windows / iOS / Android L1 and ADR-0410 L1 MMIO) modelled?",
@@ -997,9 +1003,9 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
       { id: "split-agent-and-owner-l1", title: "Agent nodes aarch64+SMP MMIO and Wasm32; owner-gated L1 nodes Windows (c), iOS (b), Android physical (b)", gate: { features: NO_GATE },
         metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "agent parts verified on gad KVM / QEMU / wasm runtime", ownerGateClass: null } },
       { id: "whole-step-owner-gated", title: "Keep amu-s2 whole; its owner targets gate the whole step", gate: { gateId: "external-contract-or-submission" },
-        metrics: { ...delta(whole), uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no new nodes", ownerGateClass: "c" } },
+        metrics: { ...s2Delta(whole), uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no new nodes", ownerGateClass: "c" } },
       { id: "whole-step-agent", title: "Keep amu-s2 whole and count all five targets as agent work", gate: { features: NO_GATE },
-        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: ceilingSum(allAgent).eng + ceilingSum(allAgent).full - baseSum.eng - baseSum.full, cost: 0, risk: 0.2, riskRef: "counts contract / credential / physical-device targets the agent cannot verify", ownerGateClass: null } },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: ceilingSum(allAgent).eng + ceilingSum(allAgent).full - s2BaseSum.eng - s2BaseSum.full, cost: 0, risk: 0.2, riskRef: "counts contract / credential / physical-device targets the agent cannot verify", ownerGateClass: null } },
     ],
     decidedOption: "split-agent-and-owner-l1",
     linkedNodes: [...AMU_S2_PARTS, "os-aarch64-smp-kernel", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual"], // amu-s3 landed later without amu-s2 (amu#1960)
@@ -1010,8 +1016,8 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
   // 5. amu AArch64 sysreg allowlist (owner item 1172). Counterfactual for "no change": the
   // register list stays with the owner, so routeGate fails closed and amu-s2-aarch64-smp-mmio
   // (and everything behind it, os-aarch64-smp-kernel included) leaves the agent route.
-  const sysregHeld = computeGapRoute(withGate(nodes, ["amu-s2-aarch64-smp-mmio"], SYSREG_UNDECIDED_GATE));
-  const sysregGain = { engPoints: baseSum.eng - ceilingSum(sysregHeld).eng, fullPoints: baseSum.full - ceilingSum(sysregHeld).full };
+  const sysregHeld = computeGapRoute(withGate(s2Open, ["amu-s2-aarch64-smp-mmio"], SYSREG_UNDECIDED_GATE));
+  const sysregGain = { engPoints: s2BaseSum.eng - ceilingSum(sysregHeld).eng, fullPoints: s2BaseSum.full - ceilingSum(sysregHeld).full };
   const d5 = decide({
     id: "kotoba-1045-amu-aarch64-sysreg-allowlist",
     question: "Which AArch64 system registers may the amu compiler emit for the AIUEOS kernel (MMU / W^X, exceptions / EL0 SVC, DAIF, timer, GICv3, SMP), and who decides additions?",
