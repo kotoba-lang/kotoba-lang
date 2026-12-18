@@ -165,7 +165,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-keyword-key-order", "kotoba-1045-amu-collection-map-keys", "kotoba-1045-amu-collection-key-order-reads",
     "kotoba-1045-kotoba-set-relation-value-types", "kotoba-1045-kotoba-set-select-export",
     "kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope",
-    "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever"]);
+    "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever", "kotoba-1045-amu-s4-vs-miscompile-order"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -183,7 +183,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "lsp-inference-adr0417", "generated-from-pinned-amu",
     "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
     "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
-    "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch"]);
+    "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -475,4 +475,14 @@ test("amu-s4: the first lever is decided by score (amu ADR 0422); the node stays
   assert.equal(d.decidedOption, "startup-stack-single-touch");
   assert.deepEqual(d.totals, { "startup-stack-single-touch": 119, "in-place-dead-vectors": 100, "simd-vectorization": 103, "inline-past-48-temps": 108, "leave-open": 110 });
   assert.notEqual(nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!.state, "done");
+});
+
+test("amu-s4 lever 1 merged (amu#1971 eac9068b); s4 goes before the miscompile node by a unique score", () => {
+  const { nodes, decisions } = computeGapToc(ROOT);
+  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.match(s4.stateRef, /amu#1971 merged eac9068b/);
+  assert.notEqual(s4.state, "done");
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-s4-vs-miscompile-order")!;
+  assert.equal(d.computedBest, "s4-first");
+  assert.deepEqual(d.totals, { "s4-first": 113, "miscompile-first": 105, "leave-open": 110 });
 });
