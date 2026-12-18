@@ -1139,7 +1139,27 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items];
+  // ADR 0415 slice 2: the 32-bit PVH entry for x86_64-aiueos-kernel-v1.
+  const sysinsn = itemGain("amu-x86-system-insns");
+  const d6 = decide({
+    id: "kotoba-1045-amu-x86-pvh-entry-shape",
+    question: "How does Amu emit ADR 0415 slice 2 (.code32, the PVH note, the far jump into long mode and the segment reloads)?",
+    options: [
+      { id: "closed-entry-artifact", title: "--artifact pvh-entry: a closed, compiler-emitted ET_REL entry (XEN_ELFNOTE_PHYS32_ENTRY note, a fixed 32-bit body that builds the 4 KiB W^X tables from linker-script bounds, CR3 / CR4.PAE / EFER.LME|NXE / CR0.PG|WP|PE, lgdt of an in-object GDT, ljmp, segment reloads) that calls the source's one 64-bit export", gate: { features: NO_GATE },
+        metrics: agent(sysinsn, 5, 0.1, "fixed bytes compared to a hosted reference assembler; W^X from the first page-table load; no 32-bit code generation from Kotoba source") },
+      { id: "general-code32", title: "A 32-bit code generator, so Kotoba function bodies are emitted as .code32 and build the page tables themselves", gate: { features: NO_GATE },
+        metrics: agent(sysinsn, 20, 0.3, "a second x86 code generator (32-bit registers, no REX, different calling convention) inside the adopted compiler core") },
+      { id: "identity-2m-then-remap", title: "A closed entry that maps the first 1 GiB RWX with 2 MiB pages, leaving W^X to a later Kotoba CR3 switch", gate: { features: NO_GATE },
+        metrics: agent(sysinsn, 3, 0.35, "a window with writable, executable kernel text before the Kotoba remap; weaker than m3_entry.S today") },
+      open("the 32-bit entry"),
+    ],
+    decidedOption: "closed-entry-artifact",
+    linkedNodes: ["amu-x86-system-insns", "os-asm-free-entry"],
+    effect: "amu emits the PVH entry object; m3_entry.S keeps only what ADR 0400 (COM1 / debug-exit ports, owner decision) and the exception stubs need",
+    evidence: "amu ADR 0418 (ADR 0415 slice 2); m3_entry.S on kotoba main",
+  });
+
+  return [d1, d2, d3, d4, d5, ...items, d6];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {

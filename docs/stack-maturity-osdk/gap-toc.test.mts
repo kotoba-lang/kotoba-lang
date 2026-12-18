@@ -155,7 +155,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   const { decisions } = computeGapToc(ROOT);
   assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split", "kotoba-1045-amu-aarch64-sysreg-allowlist",
     "kotoba-1045-amu-uncalled-generic-check", "kotoba-1045-amu-element-type-variable", "kotoba-1045-amu-generic-as-value",
-    "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into"]);
+    "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into",
+    "kotoba-1045-amu-x86-pvh-entry-shape"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -168,12 +169,13 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     assert.equal(tops.length, 1, `${d.input.decisionId}: unique highest total`);
   }
   assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr",
-    "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe"]);
+    "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
+    "closed-entry-artifact"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
   const { decisions } = computeGapToc(ROOT);
-  const items = decisions.slice(5);
+  const items = decisions.slice(5, 11);
   assert.equal(items.length, 6);
   for (const d of items) {
     assert.ok("leave-open" in d.totals, d.input.decisionId);
@@ -192,6 +194,14 @@ test("the open frontend / generic items (msg_51f005db5051) are decided by score;
     "kotoba-1045-amu-entry-generic-export": { "entry-refusal-intentional": 130, "fixed-specializations": 122, "leave-open": 110 },
     "kotoba-1045-amu-keyword-set-into": { probe: 130, fix: 126, "leave-open": 110 },
   });
+});
+
+test("ADR 0415 slice 2 (the 32-bit PVH entry) is decided by score: a closed entry artifact, W^X from the first table load", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-x86-pvh-entry-shape")!;
+  assert.deepEqual(d.totals, { "closed-entry-artifact": 124, "general-code32": 111, "identity-2m-then-remap": 116, "leave-open": 110 });
+  assert.equal(d.computedBest, "closed-entry-artifact");
+  for (const o of d.input.options) assert.ok("features" in o.gate, o.id);
 });
 
 test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both the asked and the recomputed scores; the owner gate is resolved", () => {
