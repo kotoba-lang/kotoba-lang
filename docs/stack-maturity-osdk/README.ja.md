@@ -61,6 +61,25 @@
 - 設計判断 `kotoba-1045-lang-s3-publisher-keys` をスコアで決めた: 現時点では保留（110）。登録した発行者鍵（102、`credential-provisioning` のゲート b）、登録済み鍵 1 本（52、複数発行者にならないので計上しない）、keystore 外の鍵（47）を上回った。`requiresOwner` はスコアではなく GATE_INVENTORY の `credential-provisioning`（owner-one-step）から決まる。
 - lang-s3 は `blocked` になり、owner ゲート付きで agent 経路から外れた。agent 上限は Kotoba Eng `97.01 -> 94.78`、Full `61.33 -> 60.20`。現在値（91.24 / 58.40）は変わらない。オーナーの 1 ステップは、21mbp で準備した非エクスポートの発行者鍵を作成して KeyCustody に登録することの承認。
 
+### KOTOBA-1045 amu ADR 0421 で反映した `main` マージ証拠（`amu#1970` `c8da87e3`、スコアは変わらない）
+
+- `amu-x86-kernel-object-string-f64-export` を完了とした。`os-x86-kernel-codegen` の amu 側の前提は完了し、状態は `open` になった。
+  - kernel object 経路で、private 関数が `:string` を受け取り返せる。文字列リテラルは `.text` 内の `[長さ u64][バイト列]` で、`string-length` はインラインで計算する。
+  - 引数 5 個までの明示的な export が System V（`xmm0..`）で `:f64` を受け取り返せる。検証したのは elf64-rel だけ。
+  - `:string` の export、`string-length` 以外の文字列操作、`shared` / `pe32` での `:f64` export は拒否のまま。容量は変えていない。
+  - gad の C ハーネスで実行した: `klen` 403 / 1203、`dbl(1.25)` 2.5、`mixed(10, 1.5, 4, 2.0)` 9.0。カーネル上での実行ではない。
+- 設計判断 4 件をスコアで決めた:
+  - 文字列の保持: 長さ前置の 1 ワード 125。2 ワード 118、カーネル arena 113 を上回った。
+  - `:f64` export の ABI: System V の xmm ラッパー 126。汎用レジスタのビット列 117 を上回った。
+  - `:f64` export の範囲: 明示的な export のみ 126。暗黙の export も 117 を上回った。
+  - 文字列操作: `string-length` のみ 126。`string=?` も 125 を上回った。
+  - どれも同点はない。保留にすると 110。
+
+### KOTOBA-1045 amu-s4 の最初のレバー（amu ADR 0422、ノードは開いたまま）
+
+- 設計判断 `kotoba-1045-amu-s4-first-lever` をスコアで決めた: 起動時のスタック 1 回タッチ 119。48 temp 超のインライン化 108、SIMD 103、死んだベクタのインプレース更新 100 を上回った。保留にすると 110。
+- gad x86_64、19 ワークロードを `clang -O2` と交互に計測した。geomean（amu / clang の時間比）は 1.819 から 1.789（−1.7 %）。空のプログラムのページフォールトは 246 から 8。共有ホスト 1 台での計測で、公式スコアではない。
+
 ### KOTOBA-1045 amu ADR 0420 で反映した `main` マージ証拠（`amu#1969` `3f4ab7b1`、スコアは変わらない）
 
 - `amu-map-key-enumeration-and-map-keys` を完了とした。lang-s1 の amu 側の前提はすべて完了し、lang-s1 自体は Kotoba 側で閉じる。
