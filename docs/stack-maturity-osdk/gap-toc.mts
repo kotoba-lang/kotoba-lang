@@ -359,7 +359,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
     ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 3), // the step delta left after the wasm32 (amu#1964) and aarch64 SMP MMIO (amu#1967) parts were counted, over the three open owner parts
     id, title, ...extra,
   });
-  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, deltas: {}, state: "done", stateRef: "amu#1967 merged SMPMERGE: Kotoba MMIO (PL011 window + dsb) and the ADR 0416 system registers (MPIDR / TPIDR / CNTVCT) on 4 cores at EL1, QEMU virt on Mac HVF, Mac TCG and gad TCG, fixture objects equal across the Mac and gad compilers; SMP atomics amu#1955 (0897e30d), sysreg ADR 0416 amu#1963 (4b32f7a5); counted +2.4 isaTargetCoverage" }));
+  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, deltas: {}, state: "done", stateRef: "amu#1967 merged 50830488: Kotoba MMIO (PL011 window + dsb) and the ADR 0416 system registers (MPIDR / TPIDR / CNTVCT) on 4 cores at EL1, QEMU virt on Mac HVF, Mac TCG and gad TCG, fixture objects equal across the Mac and gad compilers; SMP atomics amu#1955 (0897e30d), sysreg ADR 0416 amu#1963 (4b32f7a5); counted +2.4 isaTargetCoverage" }));
   nodes.push(s2part("amu-s2-wasm32-matrix", "Wasm32 target in the seed matrix (wasm32-wasi runtime landed in amu#1946)", { effort: 2, deltas: {}, state: "done", stateRef: "amu#1964 merged 2b5d5eba: 19/19 Embench kernels on wasm32-wasi equal native, x86_64 report byte-identical; counted +2.4 isaTargetCoverage" }));
   nodes.push(s2part("amu-s2-l1-windows-pe32", "Run seed-emitted PE32+ natively on Windows", { effort: 2, state: "blocked", stateRef: "needs an evaluation licence", ownerGate: GATE.windowsLicence, lockFiles: [] }));
   nodes.push(s2part("amu-s2-l1-ios", "Run seed-emitted iOS output natively", { effort: 2, state: "blocked", stateRef: "needs a developer signing identity", ownerGate: GATE.iosSigning, lockFiles: [] }));
@@ -1152,6 +1152,60 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
+  // amu-nested-collection-element-types (kotoba-lang#998): three open design choices, decided by score.
+  // Costs and risks measured on amu main f948a99e with the candidate compiler (amu ADR 0419 probes).
+  const nested = itemGain("amu-nested-collection-element-types");
+  const ADR0419 = "amu ADR 0419 (nested collection element types), probes on amu main f948a99e";
+  const nestedItems = [
+    decide({
+      id: "kotoba-1045-amu-nested-vector-spelling",
+      question: "What does [:vector T] mean when T is not :i64 or :f64 ([:vector [:map ..]], [:vector :string])?",
+      options: [
+        { id: "vector-as-list", title: "[:vector :i64] is :vector-i64, [:vector :f64] the f64 vector, any other T is [:list T]: the same runtime vector of words, so nth / count / conj keep their heads; a tuple [:vector [:i64 :i64]] keeps its R6D meaning", gate: { features: NO_GATE },
+          metrics: agent(nested, 1, 0.05, "no new type constructor, no lowering change; [:vector [:map :keyword :i64]] counts 3 on two maps (probe c4)") },
+        { id: "vector-ctor", title: "A new :vector type constructor next to :list, with its own heads, lowering and Definition CID spelling", gate: { features: NO_GATE },
+          metrics: agent(nested, 5, 0.15, "a second constructor for the same runtime shape through checker, lowering and CID; every collection head gains a case") },
+        open("[:vector T] for other element types"),
+      ],
+      decidedOption: "vector-as-list",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "[:vector [:map ..]] and [:vector :string] check",
+      evidence: ADR0419,
+    }),
+    decide({
+      id: "kotoba-1045-amu-any-fn-param",
+      question: "How does a parameter of type [:fn [[:any] :bool]] check (today E2105)?",
+      options: [
+        { id: "generic-fn-param", title: "An :any inside a fn parameter type makes the defn generic (ADR 0417): each call specializes it at the passed fn's parameter types, and an uncalled one is checked by the element-type trials", gate: { features: NO_GATE },
+          metrics: agent(nested, 2, 0.05, "reuses ADR 0417 specialization; (sel (fn-ref big?) #{1 2 3}) counts 2 at :i64 and 2 at :string (probes c5, c6)") },
+        { id: "erased-any", title: "Erase :any in fn types to a machine word and call through it unchecked", gate: { features: NO_GATE },
+          metrics: agent(nested, 4, 0.3, "a predicate on :string would receive an unchecked word; the checker loses the element type") },
+        open("an :any predicate parameter"),
+      ],
+      decidedOption: "generic-fn-param",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "[:fn [[:any] :bool]] parameters check and specialize per call",
+      evidence: ADR0419,
+    }),
+    decide({
+      id: "kotoba-1045-amu-collection-set-items",
+      question: "How do sets compare items that are collections ([:set [:map :keyword :i64]], [:set [:vector :i64]])?",
+      options: [
+        { id: "word-compare-one-level", title: "One level: an item that is :vector-i64, [:list K] or [:map K K] (K keyable) compares by count, then word by word (strings by bytes) in inline loops; order-observing heads on such sets stay E2105", gate: { features: NO_GATE },
+          metrics: agent(nested, 3, 0.1, "maps are kept sorted, so equal maps have equal words; conj / disj / contains? / typed-set-equal measured (probes c1, c2, c3); deeper nesting stays E2105") },
+        { id: "recursive-structural", title: "Arbitrary depth: a recursive structural compare in a new runtime routine for every backend", gate: { features: NO_GATE },
+          metrics: agent(nested, 8, 0.2, "a new runtime entry in the aarch64, x86_64 and wasm runtimes and their pins") },
+        { id: "identity", title: "Compare collection items by reference", gate: { features: NO_GATE },
+          metrics: agent(nested, 1, 0.6, "two equal maps built separately would both stay in the set") },
+        open("collection items in sets"),
+      ],
+      decidedOption: "word-compare-one-level",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "sets of maps and sets of vectors check and run; clojure.set's relational half has a spelling",
+      evidence: ADR0419,
+    }),
+  ];
+
   // ADR 0415 slice 2: the 32-bit PVH entry for x86_64-aiueos-kernel-v1.
   const sysinsn = itemGain("amu-x86-system-insns");
   const d6 = decide({
@@ -1227,7 +1281,7 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "amu 6c39b767 probes (docs/evidence/kotoba-1045-k987-nested-element-types-20261218)",
   });
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8];
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, ...nestedItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {

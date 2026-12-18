@@ -157,7 +157,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split", "kotoba-1045-amu-aarch64-sysreg-allowlist",
     "kotoba-1045-amu-uncalled-generic-check", "kotoba-1045-amu-element-type-variable", "kotoba-1045-amu-generic-as-value",
     "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into",
-    "kotoba-1045-amu-x86-pvh-entry-shape", "kotoba-1045-lang-s2-s3-roadmap-dependency", "kotoba-1045-private-metadata-on-records"]);
+    "kotoba-1045-amu-x86-pvh-entry-shape", "kotoba-1045-lang-s2-s3-roadmap-dependency", "kotoba-1045-private-metadata-on-records",
+    "kotoba-1045-amu-nested-vector-spelling", "kotoba-1045-amu-any-fn-param", "kotoba-1045-amu-collection-set-items"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -171,7 +172,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   }
   assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr",
     "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
-    "closed-entry-artifact", "drop-dependency", "module-local-by-construction"]);
+    "closed-entry-artifact", "drop-dependency", "module-local-by-construction",
+    "vector-as-list", "generic-fn-param", "word-compare-one-level"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -194,6 +196,21 @@ test("the open frontend / generic items (msg_51f005db5051) are decided by score;
     "kotoba-1045-amu-generic-mutual-recursion": { "cycle-provisional": 126, "require-concrete": 124, "leave-open": 110 },
     "kotoba-1045-amu-entry-generic-export": { "entry-refusal-intentional": 130, "fixed-specializations": 122, "leave-open": 110 },
     "kotoba-1045-amu-keyword-set-into": { probe: 130, fix: 126, "leave-open": 110 },
+  });
+});
+
+test("amu-nested-collection-element-types (kotoba-lang#998): its three design choices are decided by score (amu ADR 0419)", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const items = decisions.slice(-3);
+  for (const d of items) {
+    assert.ok(d.linkedNodes.includes("amu-nested-collection-element-types"), d.input.decisionId);
+    assert.ok(d.totals[d.decidedOption]! > d.totals["leave-open"]!, d.input.decisionId);
+    for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-amu-nested-vector-spelling": { "vector-as-list": 126, "vector-ctor": 121, "leave-open": 110 },
+    "kotoba-1045-amu-any-fn-param": { "generic-fn-param": 126, "erased-any": 119, "leave-open": 110 },
+    "kotoba-1045-amu-collection-set-items": { "word-compare-one-level": 125, "recursive-structural": 120, identity: 111, "leave-open": 110 },
   });
 });
 
