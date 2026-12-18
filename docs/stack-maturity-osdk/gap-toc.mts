@@ -395,7 +395,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Owner decision 2026-12-18 (DECISIONS[1]): the static SIR capacity raise is approved
   // and same-kind raises are agent-decided under the safety bar, so this node has no gate.
   nodes.push({ id: "amu-sir-capacity-655360", stack: "amu", title: "Raise the amu static SIR capacity 589824 -> 655360 (seed/MEMORY-MAP override; MM-WORDS 32768000 < 2^25)", deltas: {}, bp: 0, effort: 1, repo: AMU, lockFiles: ["seed/MEMORY-MAP", "seed/00-ns-static.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1953 merged 2520130d: SIR 655360, MM-WORDS 32768000 < 2^25", covers: ["static SIR capacity"], source: "amu#1953; owner decision 2026-12-18" });
-  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "lever 1 amu#1971 merged eac9068b (ADR 0422, one stack touch at startup): gad Embench geomean vs clang -O2 1.819x -> 1.789x (19, one interleaved run, shared host), empty-program page faults 246 -> 8; round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached; 2026-12-18 gad A/B (amu kotoba-1045-s4-backedge, not merged): back-edge fuel fusion 1.674x -> 1.696x and interval register sharing 1.762x -> 1.772x, cycles within ~1%; amu runs 1.3-15x the instructions of clang -O2 at IPC ~6-8, so the gap needs SIMD vectorization, in-place vector updates for provably dead vectors or inlining past the 48-temp limit", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
+  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "lever 2 amu#1972 merged d2048c13 (ADR 0423, a pure and / or test of a recur select folded to one branch): gad Embench geomean vs clang -O2 1.7650x -> 1.7488x (19, rotating-order run of 15 rounds, shared host; huff-freq 2.935 -> 2.547, the other 18 binaries byte-identical); lever 1 amu#1971 merged eac9068b (ADR 0422, one stack touch at startup): 1.819x -> 1.789x in a fixed-order run, 1.7889x -> 1.7650x in the same rotating run, empty-program page faults 246 -> 8; round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached; 2026-12-18 gad A/B (amu kotoba-1045-s4-backedge, not merged): back-edge fuel fusion 1.674x -> 1.696x and interval register sharing 1.762x -> 1.772x, cycles within ~1%; amu runs 1.3-15x the instructions of clang -O2 at IPC ~6-8, so the gap needs SIMD vectorization, in-place vector updates for provably dead vectors or inlining past the 48-temp limit", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
   nodes.push({ ...s4, prerequisites: ["amu-s2-aarch64-smp-mmio", "amu-sir-capacity-655360"] });
   nodes.push({ id: "amu-s5-dwarf-defcid-cache-ksl2", stack: "amu", title: "In-CLI DWARF variables/frames and the distributed DefCID build cache on native-typed and Linux CI", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["cli/dwarf", "cli/cache"], prerequisites: [], state: "done", stateRef: "amu#1961 merged ea6ccf52: live unwind through --dwarf frames, DefCID store reused across runners; native-typed --dwarf / --cache-dir case", covers: ["seed DWARF", "DefCID cache"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   nodes.push(roadmapNode("amu", "amu-s6-7735hs-physical-boot-signoff", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296", covers: ["hardwareValidationSignoff"], ownerGate: GATE.p5Physical }));
@@ -1589,6 +1589,27 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
       linkedNodes: ["amu-s4-opt-regalloc-release-cli-qual", "amu-exported-any-fn-param-generic-miscompile"],
       effect: "amu-s4 continues; the miscompile node follows it",
       evidence: "gap-toc route on kotoba-lang 51c59f41 (amu-s4 rank 1, the defect node unranked); handoff msg_784599b36427",
+    }),
+    decide({
+      id: "kotoba-1045-amu-s4-second-lever",
+      question: "Which optimisation lever does amu-s4 take second? (perf stat on gad after lever 1: huff-freq 98.6x and nsichneu-net 238x the branch misses of clang -O2)",
+      options: [
+        { id: "recur-select-andor", title: "Fold a pure and / or (integer compares of locals / literals, or not of one) to one BIN AND / OR when it is the test of an if whose arms are both recur", gate: { features: NO_GATE },
+          metrics: agent(s4, 2, 0.05, "measured: only huff-freq changes (the other 18 binaries byte-identical), its cycles 58.4M -> 49.7M and branch misses 1.01M -> 0.51M; operands cannot trap or charge fuel, so the value is the short-circuit value") },
+        { id: "eager-pure-andor", title: "Fold every pure and / or of 2 to 4 operands", gate: { features: NO_GATE },
+          metrics: agent(s4, 2, 0.6, "measured: geomean 1.777 -> 1.776; huff-freq 0.876x but nsichneu-net 1.077x, tar-cksum 1.034x and shellsort 1.028x, where the backend's short-circuit threading and cmov diamonds were stronger") },
+        { id: "vector-cache-registers", title: "Hold the vector cache's item pointer and length in registers instead of frame slots", gate: { features: NO_GATE },
+          metrics: agent(s4, 6, 0.4, "not measured; the fast path reloads both from L1 each access, and the pointer load sits on the item load's address path") },
+        { id: "simd-vectorization", title: "SIMD vectorization of reduction loops over vectors", gate: { features: NO_GATE },
+          metrics: agent(s4, 15, 0.5, "as for the first lever: needs bounds-check hoisting first") },
+        { id: "inline-past-48-temps", title: "Inline calls whose callee exceeds the 48-temp limit", gate: { features: NO_GATE },
+          metrics: agent(s4, 5, 0.5, "as for the first lever: not measured") },
+        open("the second s4 lever"),
+      ],
+      decidedOption: "recur-select-andor",
+      linkedNodes: ["amu-s4-opt-regalloc-release-cli-qual"],
+      effect: "a data-dependent and / or in a loop-carried select branches once instead of once per operand",
+      evidence: "amu ADR 0423 measurements on gad (perf stat; abelf2 rotating-order A/B, 15 rounds)",
     }),
   ];
 
