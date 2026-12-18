@@ -52,6 +52,18 @@
 - 設計判断 `kotoba-1045-lang-s3-publisher-keys` をスコアで決めた: 現時点では保留（110）。登録した発行者鍵（102、`credential-provisioning` のゲート b）、登録済み鍵 1 本（52、複数発行者にならないので計上しない）、keystore 外の鍵（47）を上回った。`requiresOwner` はスコアではなく GATE_INVENTORY の `credential-provisioning`（owner-one-step）から決まる。
 - lang-s3 は `blocked` になり、owner ゲート付きで agent 経路から外れた。agent 上限は Kotoba Eng `97.01 -> 94.78`、Full `61.33 -> 60.20`。現在値（91.24 / 58.40）は変わらない。オーナーの 1 ステップは、21mbp で準備した非エクスポートの発行者鍵を作成して KeyCustody に登録することの承認。
 
+### KOTOBA-1045 amu ADR 0420 で反映した `main` マージ証拠（`amu#1969` `3f4ab7b1`、スコアは変わらない）
+
+- `amu-map-key-enumeration-and-map-keys` を完了とした。lang-s1 の amu 側の前提はすべて完了し、lang-s1 自体は Kotoba 側で閉じる。
+  - `typed-map-keys` と `(keys m)` が、値の型が `:string` / `:i64` / `:bool` / `:keyword` / `:symbol` の `[:map :keyword V]` で、参照実装の表示順のキーを返す。
+  - コレクションのキーは 1 段まで、要素数のあとワード単位で比べる。`clojure.set/index` の形 `[:map [:map :keyword :string] [:set [:map :keyword :string]]]` が検査と実行を通る。
+  - コレクションのキーの列挙は参照実装に順序がないので、E2105 / E2104 のまま。容量は変えていない。
+- 設計判断 3 件をスコアで決めた:
+  - キーの順序: 表示順のライブラリ関数 126。総称 1 本 120、seed のハッシュ順 114 を上回った。
+  - コレクションのキー: 1 段のワード比較 126。再帰比較 120 を上回った。
+  - コレクションのキーの列挙: 拒否 127。seed の順序 118 を上回った。
+  - どれも同点はない。保留にすると 110。
+
 ### KOTOBA-1045 amu ADR 0419 で反映した `main` マージ証拠（`amu#1968` `4ebbe9a7`、スコアは変わらない）
 
 - `amu-nested-collection-element-types` を完了とした。lang-s1 の最後の前提で、lang-s1 自体は Kotoba 側で閉じる。
