@@ -33,6 +33,12 @@
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
+### KOTOBA-1045 lang-s3（KOTOBA-989、agent 経路から外れる）
+
+- 公開レジストリの発行者鍵は KeyCustody（west-manifest `owner-gates-policy.mts` の `REGISTERED_RELEASE_KEYS`）に登録された鍵でなければ `evaluateKeystoreSignedRelease` が拒否する。登録済みは Awai のリリース鍵 1 本（Secure Enclave P-256）と Awai Store の RSA 鍵 3 本だけで、どれもオーナーの承認で登録された。新しい鍵を登録するルールは GATE_INVENTORY になく、`SIGNING_SCHEMES` に Ed25519 もない。
+- 設計判断 `kotoba-1045-lang-s3-publisher-keys` をスコアで決めた: 現時点では保留（110）。登録した発行者鍵（102、`credential-provisioning` のゲート b）、登録済み鍵 1 本（52、複数発行者にならないので計上しない）、keystore 外の鍵（47）を上回った。`requiresOwner` はスコアではなく GATE_INVENTORY の `credential-provisioning`（owner-one-step）から決まる。
+- lang-s3 は `blocked` になり、owner ゲート付きで agent 経路から外れた。agent 上限は Kotoba Eng `97.01 -> 94.78`、Full `61.33 -> 60.20`。現在値（91.24 / 58.40）は変わらない。オーナーの 1 ステップは、21mbp で準備した非エクスポートの発行者鍵を作成して KeyCustody に登録することの承認。
+
 ### KOTOBA-1045 amu-s2-aarch64-smp-mmio と ADR 0418 で反映した `main` マージ証拠（`amu#1967` `50830488`、`amu#1966` `f948a99e`）
 
 - **Amu**（Eng `94.96 -> 95.43`、Full `51.00 -> 51.20`）: Amu がコンパイルした aarch64 カーネルオブジェクトが、QEMU virt の 4 コア（EL1）で次を実行した。
@@ -59,7 +65,7 @@
 - **Kotoba**（Eng `90.42 -> 91.24`、Full `57.97 -> 58.40`）: LSP 0.2.3 の型ホバー（宣言型、let / loop 束縛と呼び出し位置の推論、ADR 0417 の `:any` 結果の確定）と、pin した amu `6c39b767` から生成するホスト診断カタログ（161 コード、166 ヘッド、`--check` で完全性を検査）。`diagnosticsToolingLsp 89 -> 94.33`（lang-s2 の 3 分の 2）。
 - 残る 3 分の 1 は Marketplace 公開で、発行者トークンが要るため `credential-provisioning` の owner ゲートのまま。agent 経路には載らず、計上しない。roadmap の lang-s2 は `scoreDelta 2.67` だけが残る。
 - 2 件の設計判断をスコアで決めた: `kotoba-1045-lsp-type-hover-source`（LSP 側推論、117 対 114 対 110）、`kotoba-1045-lsp-host-catalog-source`（pin した amu から生成、117 対 111 対 106）。
-- agent 上限（Kotoba Eng 97.01 / Full 61.33）と経路の順序は変わらない。lang-s2 が経路から外れた。
+- この時点で agent 上限（Kotoba Eng 97.01 / Full 61.33）と経路の順序は変わらず、lang-s2 が経路から外れた。
 
 ### KOTOBA-1045 lang-s1 の Kotoba 側（KOTOBA-987、スコアは変わらない）
 
