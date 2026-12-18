@@ -137,7 +137,7 @@ test("node set: #1437 C part done, the handed-off levers in progress, cycles ref
     assert.equal(by(id).state, "in-progress", id);
     assert.equal(by(id).heldBy, "dispatch:ctx_e91a5597ff43");
   }
-  const cyc = nodes.map((n) => (n.id === "amu-s1-f1f2f3-and-lean4-verify" ? { ...n, prerequisites: ["amu-s5-dwarf-defcid-cache-ksl2"] } : n));
+  const cyc = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, prerequisites: ["amu-s3-dynamic-elf64-pic-plt-got"] } : n));
   assert.throws(() => validateGapNodes(cyc), /prerequisite cycle/);
 });
 
