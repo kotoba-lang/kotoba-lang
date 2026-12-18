@@ -243,13 +243,14 @@ test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependent
     assert.ok(requiresOwner(by(id)), id);
     assert.ok(!ids.includes(id), id);
   }
-  assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && ids.includes("amu-s2-wasm32-matrix"));
+  assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("amu-s2-wasm32-matrix"));
+  assert.equal(by("amu-s2-wasm32-matrix").state, "done");
   for (const id of ["amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id);
     for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`);
   }
-  // The five targets share the step's isaTargetCoverage delta exactly.
+  // The four open targets share the step's remaining isaTargetCoverage delta exactly (12 less the counted wasm32 part).
   const parts = nodes.filter((n) => n.id.startsWith("amu-s2-"));
   assert.equal(parts.length, 5);
-  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 12) < 1e-9);
+  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 9.6) < 1e-9);
 });

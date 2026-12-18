@@ -352,11 +352,11 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // KVM / QEMU / wasm runtimes; the other three need an owner step and are never counted.
   const AMU_S2 = "amu-s2-multi-isa-targets-and-smp-mmio";
   const s2part = (id: string, title: string, extra: Partial<GapNode>): GapNode => ({
-    ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 5),
+    ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 4), // the step delta left after the wasm32 part was counted (amu#1964), over the four open parts
     id, title, ...extra,
   });
   nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, state: "in-progress", stateRef: "amu#1955 (0897e30d) runs the Amu aarch64 SMP atomics live on 4 cores (QEMU virt); the AArch64 system-register owner gate is resolved (owner 2026-12-18, item 1172: closed list of 23 in an amu ADR, no EL2; west-manifest GATE_INVENTORY#amu-aarch64-sysreg-allowlist agent-decides-by-rule, a0cc5cc); the sysreg ADR and compiler change are amu work (dispatch:ctx_1f3734d7b118)" }));
-  nodes.push(s2part("amu-s2-wasm32-matrix", "Wasm32 target in the seed matrix (wasm32-wasi runtime landed in amu#1946)", { effort: 2, stateRef: "amu#1946 merged the wasm32-wasi route; matrix pass open" }));
+  nodes.push(s2part("amu-s2-wasm32-matrix", "Wasm32 target in the seed matrix (wasm32-wasi runtime landed in amu#1946)", { effort: 2, deltas: {}, state: "done", stateRef: "amu#1964 merged 2b5d5eba: 19/19 Embench kernels on wasm32-wasi equal native, x86_64 report byte-identical; counted +2.4 isaTargetCoverage" }));
   nodes.push(s2part("amu-s2-l1-windows-pe32", "Run seed-emitted PE32+ natively on Windows", { effort: 2, state: "blocked", stateRef: "needs an evaluation licence", ownerGate: GATE.windowsLicence, lockFiles: [] }));
   nodes.push(s2part("amu-s2-l1-ios", "Run seed-emitted iOS output natively", { effort: 2, state: "blocked", stateRef: "needs a developer signing identity", ownerGate: GATE.iosSigning, lockFiles: [] }));
   nodes.push(s2part("amu-s2-l1-android-physical", "Run seed-emitted Android output on an inventoried physical device (ADR-0410 L1)", { effort: 2, state: "blocked", stateRef: "no Comet Q / Lab LAN Android device in inventory", ownerGate: GATE.androidPhysical, lockFiles: [] }));
