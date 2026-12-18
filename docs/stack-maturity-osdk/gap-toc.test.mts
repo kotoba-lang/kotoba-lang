@@ -358,3 +358,20 @@ test("lang-s3 has no counted agent path: publisher keys are a credential-provisi
   const keys = d.input.options.find((o) => o.id === "owner-registered-publisher-keys")!;
   assert.deepEqual(keys.gate, { gateId: "credential-provisioning" });
 });
+
+test("lang-s1 now waits on amu-map-key-enumeration-and-map-keys: join / rename / rename-keys / index need map key enumeration and map-keyed maps (amu 4ebbe9a7)", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const s1 = byId.get("lang-s1-kotoba-987-surface-stdlib")!;
+  assert.equal(s1.state, "open");
+  assert.ok(s1.prerequisites.includes("amu-map-key-enumeration-and-map-keys"));
+  const amu = byId.get("amu-map-key-enumeration-and-map-keys")!;
+  assert.equal(amu.stack, "amu");
+  assert.equal(amu.state, "open");
+  assert.equal(amu.repo, "kotoba-lang/amu");
+  assert.equal(amu.ownerGate, undefined);
+  assert.equal(byId.get("amu-nested-collection-element-types")!.state, "done");
+  const rank = (id: string) => route.route.findIndex((r) => r.nodeId === id);
+  assert.ok(rank(amu.id) >= 0 && rank(amu.id) < rank(s1.id));
+  assert.deepEqual(route.ceiling.kotoba, { eng: 94.78, full: 60.2 });
+});

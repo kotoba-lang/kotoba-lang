@@ -280,7 +280,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "tools/kotoba-d6-slo-kit.mts",
     ]);
     assert.equal(consistency.allToolingScriptsPresent, true);
-    assert.equal(consistency.nativeAmuRevision, "6c39b767f6fc878c2320fc8204322bf28974c8dc");
+    assert.equal(consistency.nativeAmuRevision, "4ebbe9a7746f5f4a517cf79885d325ebb811589b");
     assert.deepEqual(consistency.frontendHeadsMeasuredOnPinnedAmu, [":declaration-metadata", ":element-type-polymorphism"]);
     assert.equal(consistency.oacLayerWeightSumBp, 1000);
     assert.equal(consistency.oacSurfaceWeightSumBp, 1000);
