@@ -33,6 +33,18 @@
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`94.96`** (`95.14`) **`#1/10`** | **`51.00`** (`77.91`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `94.96`（到達済み、`effort=0`） | `51.00 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
+### KOTOBA-1045 ADR 0417 で反映した `main` マージ証拠（`amu#1965` `6c39b767`）
+
+- **Amu**（スコアは変わらない）: 総称関数まわりで残っていた 6 項目を、DesignDecision のスコア（正規の重み、`gap-toc.mts` の `kotoba-1045-amu-*`）で決め、合計が最も高い案を実装した。
+  - 呼ばれない総称関数を :i64 / :symbol / :string / :keyword で検査する。
+  - スカラー :any の結果を、最初の :any コレクション引数の要素型に決める。
+  - 相互再帰を扱う。
+  - fn 型が分かる位置で `(fn-ref g)` を値として渡せる。
+  - エントリーモジュールが総称関数を export できないのは、決定によるもの（E2183）。
+  - `[:set :keyword]` に対する `into` は 3 を返す。
+- 型変数は採らなかった。`native/native.json` を `6c39b767` に固定し直し、以前の 18 件のプローブは結果が変わらなかった。ADR 0417 のプローブを 9 件足した（`docs/evidence/kotoba-1045-amu-6c39b767-pin-20261218/receipt.json`）。
+- `amu-frontend-heads` と `amu-generic-any-result` は完了とした。`lang/surface-status.edn` の `:element-type-polymorphism` は `:implemented`（`:missing []`）にした。
+
 ### KOTOBA-1045 amu-s2-wasm32-matrix で反映した `main` マージ証拠（`amu#1964` `2b5d5eba`）
 
 - **Amu**（Eng `94.47 -> 94.96`、Full `50.79 -> 51.00`）: リリース CLI の Embench 19 カーネルを wasm32-wasi にコンパイルし、Mac の wasmtime、gad の node:wasi 24 と wasmtime で期待値どおりの結果を得た。モジュールのバイト列は Mac と gad のコンパイラで一致し、x86_64 ネイティブ（`--format static`）のレポートは fuel を含めて wasm のレポートとバイト単位で一致した。`isaTargetCoverage` は amu-s2 ステップ（12）の 5 分の 1 にあたる `+2.4`（`86 -> 88.4`）で、ステップの残りは `9.6`。レシートは amu の `docs/qualification/kotoba1045-s2-wasm32-matrix-20261218.json`。gad の node 22.23.1 は有効なモジュールの約 1% で SIGSEGV になった（node 24 と wasmtime は 400 回で 0 件）。これは失敗として数えていない。

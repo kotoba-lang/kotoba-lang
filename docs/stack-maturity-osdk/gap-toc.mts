@@ -341,8 +341,8 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   nodes.push(roadmapNode("kotoba", "lang-s5-external-ecosystem-slo", { repo: LANG, lockFiles: ["registry"], state: "blocked", stateRef: "90-day SLO stays uncounted", covers: ["90-day SLO"], ownerGate: GATE.externalHumans }));
 
   // Amu (compiler).
-  nodes.push({ id: "amu-frontend-heads", stack: "amu", title: "The two remaining Amu frontend heads (KOTOBA-987, :implemented-partial at the pinned amu)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "open", stateRef: "lang/surface-status.edn :implemented-partial", covers: ["2 Amu frontend heads"], source: "item 1172 done-means; lang/surface-status.edn" });
-  nodes.push({ id: "amu-generic-any-result", stack: "amu", title: "Self-recursive generic :any result settling and checking of uncalled generics", deltas: {}, bp: 0, effort: 5, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "open", stateRef: "amu#1951 settles non-recursive :any results only", covers: ["amu self-recursive generic :any result", "uncalled-generic checking"], source: "kotoba-lang#986 stdlib-set header" });
+  nodes.push({ id: "amu-frontend-heads", stack: "amu", title: "The two remaining Amu frontend heads (KOTOBA-987, :implemented-partial at the pinned amu)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1959 + amu#1965 merged 6c39b767 (ADR 0417): :missing empty; type variables and entry-module generic export not adopted by decision", covers: ["2 Amu frontend heads"], source: "item 1172 done-means; lang/surface-status.edn" });
+  nodes.push({ id: "amu-generic-any-result", stack: "amu", title: "Self-recursive generic :any result settling and checking of uncalled generics", deltas: {}, bp: 0, effort: 5, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1962 + amu#1965 merged 6c39b767 (ADR 0417): uncalled generics checked, element-settled results, mutual recursion, fn-ref", covers: ["amu self-recursive generic :any result", "uncalled-generic checking"], source: "kotoba-lang#986 stdlib-set header" });
   nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "open", stateRef: "handoff msg_aa1d05ba940d", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
@@ -1035,9 +1035,12 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
   // never be done, so lang-s1 (and lang-s2 / lang-s3 behind it) leave the agent route. Every other
   // option resolves the item, so it keeps those points; the options then differ in cost and risk,
   // each measured on amu main 85fce332 (probes in amu ADR 0417).
+  // Scored as decided, with the node still open (both generic nodes are done since amu#1965 merged 6c39b767).
   const itemGain = (node: string) => {
-    const held = computeGapRoute(withGate(nodes, [node], ITEM_OPEN_GATE));
-    return { engPoints: baseSum.eng - ceilingSum(held).eng, fullPoints: baseSum.full - ceilingSum(held).full };
+    const open = nodes.map((n) => (n.id === node ? { ...n, state: "open" as const } : n));
+    const openSum = ceilingSum(computeGapRoute(open));
+    const held = computeGapRoute(withGate(open, [node], ITEM_OPEN_GATE));
+    return { engPoints: openSum.eng - ceilingSum(held).eng, fullPoints: openSum.full - ceilingSum(held).full };
   };
   const heads = itemGain("amu-frontend-heads");
   const anyres = itemGain("amu-generic-any-result");
