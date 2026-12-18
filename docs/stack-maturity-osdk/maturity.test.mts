@@ -107,8 +107,10 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(langReport.dijkstraEngineering.blockedByKotoba296Cap, false);
     assert.deepEqual(langReport.dijkstraEngineering.stepIds, []);
     assert.equal(langReport.dijkstraFullMaturity.reachedTarget, true);
-    assert.equal(langReport.dijkstraFullMaturity.endScore, 95.9);
-    assert.equal(langReport.dijkstraFullMaturity.totalEffort, 124);
+    // lang-s2 no longer depends on lang-s1 (gap-toc decision kotoba-1045-lang-s2-s3-roadmap-dependency),
+    // so the full-maturity path reaches 90 without lang-s1 (was 95.9 / 124 with it).
+    assert.equal(langReport.dijkstraFullMaturity.endScore, 93.02);
+    assert.equal(langReport.dijkstraFullMaturity.totalEffort, 116);
     assert.equal(langReport.dijkstraFullMaturity.includesOwnerGates, true);
 
     // Amu: KOTOBA-1045 follow-up Engineering Readiness (95.43 GeoMean / 95.59 Arith, #1/10; 94.96 before amu#1967, 94.47 before amu#1964, 92.66 before amu#1961, 91.31 before amu#1960, 90.53 before amu#1954; Wave 7 was 89.64),
