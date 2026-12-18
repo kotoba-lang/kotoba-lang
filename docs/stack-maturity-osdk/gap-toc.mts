@@ -356,7 +356,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // every nested collection element type is refused E2105, so clojure.set's relational half
   // (sets of maps) has no spelling and Q9 kotoba.set stays :blocked behind this node.
   nodes.push({ id: "amu-nested-collection-element-types", stack: "amu", title: "Nested collection element types in the checker ([:set [:map :keyword :i64]], [:vector [:map ..]], [:set [:vector :i64]]) and a predicate over an :any element ([:fn [[:any] :bool]])", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/21-check.kotoba"], prerequisites: [], state: "open", stateRef: "E2105 on amu 6c39b767 for every nested element type and for [:fn [[:any] :bool]]; handed to the amu lane", covers: ["sets of maps for kotoba.set relations", ":any predicate parameter"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218/receipt.json" });
-  nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "open", stateRef: "handoff msg_aa1d05ba940d", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
+  nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "done", stateRef: "amu#1962 merged 85fce332 (ADR 0415 slice 1: lidt, lgdt, CR3 and CR0 writes in the aiueos kernel object) and amu#1966 merged f948a99e (ADR 0418, slice 2: closed PVH entry artifact, booted on gad QEMU KVM and TCG with W^X 4 KiB tables); the exception stubs and the COM1 / debug-exit ports stay in m3_entry.S (ports wait on ADR 0400)", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   // amu-s2's verification gate is a five-target matrix: aarch64 + SMP MMIO (ADR-0410 L1
@@ -365,10 +365,10 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // KVM / QEMU / wasm runtimes; the other three need an owner step and are never counted.
   const AMU_S2 = "amu-s2-multi-isa-targets-and-smp-mmio";
   const s2part = (id: string, title: string, extra: Partial<GapNode>): GapNode => ({
-    ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 4), // the step delta left after the wasm32 part was counted (amu#1964), over the four open parts
+    ...roadmapNode("amu", AMU_S2, { repo: AMU, lockFiles: ["seed/emit"], state: "open", stateRef: "in-seed emitters at amu#1939", covers: [title] }, 1 / 3), // the step delta left after the wasm32 (amu#1964) and aarch64 SMP MMIO (amu#1967) parts were counted, over the three open owner parts
     id, title, ...extra,
   });
-  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, state: "in-progress", stateRef: "amu#1955 (0897e30d) runs the Amu aarch64 SMP atomics live on 4 cores (QEMU virt); the AArch64 system-register owner gate is resolved (owner 2026-12-18, item 1172: closed list of 23 in an amu ADR, no EL2; west-manifest GATE_INVENTORY#amu-aarch64-sysreg-allowlist agent-decides-by-rule, a0cc5cc); the sysreg ADR and compiler change are amu work (dispatch:ctx_1f3734d7b118)" }));
+  nodes.push(s2part("amu-s2-aarch64-smp-mmio", "aarch64 multi-ISA codegen and SMP MMIO (ADR-0410 L1 MMIO), verified on gad KVM / QEMU", { effort: 6, deltas: {}, state: "done", stateRef: "amu#1967 merged 50830488: Kotoba MMIO (PL011 window + dsb) and the ADR 0416 system registers (MPIDR / TPIDR / CNTVCT) on 4 cores at EL1, QEMU virt on Mac HVF, Mac TCG and gad TCG, fixture objects equal across the Mac and gad compilers; SMP atomics amu#1955 (0897e30d), sysreg ADR 0416 amu#1963 (4b32f7a5); counted +2.4 isaTargetCoverage" }));
   nodes.push(s2part("amu-s2-wasm32-matrix", "Wasm32 target in the seed matrix (wasm32-wasi runtime landed in amu#1946)", { effort: 2, deltas: {}, state: "done", stateRef: "amu#1964 merged 2b5d5eba: 19/19 Embench kernels on wasm32-wasi equal native, x86_64 report byte-identical; counted +2.4 isaTargetCoverage" }));
   nodes.push(s2part("amu-s2-l1-windows-pe32", "Run seed-emitted PE32+ natively on Windows", { effort: 2, state: "blocked", stateRef: "needs an evaluation licence", ownerGate: GATE.windowsLicence, lockFiles: [] }));
   nodes.push(s2part("amu-s2-l1-ios", "Run seed-emitted iOS output natively", { effort: 2, state: "blocked", stateRef: "needs a developer signing identity", ownerGate: GATE.iosSigning, lockFiles: [] }));
@@ -379,7 +379,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Owner decision 2026-12-18 (DECISIONS[1]): the static SIR capacity raise is approved
   // and same-kind raises are agent-decided under the safety bar, so this node has no gate.
   nodes.push({ id: "amu-sir-capacity-655360", stack: "amu", title: "Raise the amu static SIR capacity 589824 -> 655360 (seed/MEMORY-MAP override; MM-WORDS 32768000 < 2^25)", deltas: {}, bp: 0, effort: 1, repo: AMU, lockFiles: ["seed/MEMORY-MAP", "seed/00-ns-static.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1953 merged 2520130d: SIR 655360, MM-WORDS 32768000 < 2^25", covers: ["static SIR capacity"], source: "amu#1953; owner decision 2026-12-18" });
-  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
+  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached; 2026-12-18 gad A/B (amu kotoba-1045-s4-backedge, not merged): back-edge fuel fusion 1.674x -> 1.696x and interval register sharing 1.762x -> 1.772x, cycles within ~1%; amu runs 1.3-15x the instructions of clang -O2 at IPC ~6-8, so the gap needs SIMD vectorization, in-place vector updates for provably dead vectors or inlining past the 48-temp limit", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
   nodes.push({ ...s4, prerequisites: ["amu-s2-aarch64-smp-mmio", "amu-sir-capacity-655360"] });
   nodes.push({ id: "amu-s5-dwarf-defcid-cache-ksl2", stack: "amu", title: "In-CLI DWARF variables/frames and the distributed DefCID build cache on native-typed and Linux CI", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["cli/dwarf", "cli/cache"], prerequisites: [], state: "done", stateRef: "amu#1961 merged ea6ccf52: live unwind through --dwarf frames, DefCID store reused across runners; native-typed --dwarf / --cache-dir case", covers: ["seed DWARF", "DefCID cache"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   nodes.push(roadmapNode("amu", "amu-s6-7735hs-physical-boot-signoff", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296", covers: ["hardwareValidationSignoff"], ownerGate: GATE.p5Physical }));
@@ -936,6 +936,11 @@ const AMU_S2_PARTS = ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix", ...AMU_
 
 export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecision[] {
   const base = computeGapRoute(nodes);
+  // Decisions 4 and 5 are scored as decided, with amu-s2-aarch64-smp-mmio still open (it is done
+  // since amu#1967). Open, it carried the same share of the step delta as each open owner part.
+  const s2Share = nodes.find((n) => n.id === "amu-s2-l1-ios")!.deltas;
+  const s2Open = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, state: "open" as const, deltas: s2Share } : n));
+  const s2BaseSum = ceilingSum(computeGapRoute(s2Open));
   const baseSum = ceilingSum(base);
   const delta = (r: GapRoute) => {
     const s = ceilingSum(r);
@@ -1001,8 +1006,9 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
 
   // 4. amu-s2 split. Counterfactuals: the whole step treated as one owner-gated node
   // (fail closed on its owner targets), or as one agent node counting all five targets.
-  const whole = computeGapRoute(withGate(nodes, ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix"], GATE.windowsLicence));
-  const allAgent = computeGapRoute(withGate(nodes, [...AMU_S2_OWNER_PARTS], undefined));
+  const whole = computeGapRoute(withGate(s2Open, ["amu-s2-aarch64-smp-mmio", "amu-s2-wasm32-matrix"], GATE.windowsLicence));
+  const allAgent = computeGapRoute(withGate(s2Open, [...AMU_S2_OWNER_PARTS], undefined));
+  const s2Delta = (r: GapRoute) => ({ engPoints: ceilingSum(r).eng - s2BaseSum.eng, fullPoints: ceilingSum(r).full - s2BaseSum.full });
   const d4 = decide({
     id: "kotoba-1045-amu-s2-split",
     question: "How is amu-s2 (multi-ISA matrix incl. Windows / iOS / Android L1 and ADR-0410 L1 MMIO) modelled?",
@@ -1010,9 +1016,9 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
       { id: "split-agent-and-owner-l1", title: "Agent nodes aarch64+SMP MMIO and Wasm32; owner-gated L1 nodes Windows (c), iOS (b), Android physical (b)", gate: { features: NO_GATE },
         metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "agent parts verified on gad KVM / QEMU / wasm runtime", ownerGateClass: null } },
       { id: "whole-step-owner-gated", title: "Keep amu-s2 whole; its owner targets gate the whole step", gate: { gateId: "external-contract-or-submission" },
-        metrics: { ...delta(whole), uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no new nodes", ownerGateClass: "c" } },
+        metrics: { ...s2Delta(whole), uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no new nodes", ownerGateClass: "c" } },
       { id: "whole-step-agent", title: "Keep amu-s2 whole and count all five targets as agent work", gate: { features: NO_GATE },
-        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: ceilingSum(allAgent).eng + ceilingSum(allAgent).full - baseSum.eng - baseSum.full, cost: 0, risk: 0.2, riskRef: "counts contract / credential / physical-device targets the agent cannot verify", ownerGateClass: null } },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: ceilingSum(allAgent).eng + ceilingSum(allAgent).full - s2BaseSum.eng - s2BaseSum.full, cost: 0, risk: 0.2, riskRef: "counts contract / credential / physical-device targets the agent cannot verify", ownerGateClass: null } },
     ],
     decidedOption: "split-agent-and-owner-l1",
     linkedNodes: [...AMU_S2_PARTS, "os-aarch64-smp-kernel", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual"], // amu-s3 landed later without amu-s2 (amu#1960)
@@ -1023,8 +1029,8 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
   // 5. amu AArch64 sysreg allowlist (owner item 1172). Counterfactual for "no change": the
   // register list stays with the owner, so routeGate fails closed and amu-s2-aarch64-smp-mmio
   // (and everything behind it, os-aarch64-smp-kernel included) leaves the agent route.
-  const sysregHeld = computeGapRoute(withGate(nodes, ["amu-s2-aarch64-smp-mmio"], SYSREG_UNDECIDED_GATE));
-  const sysregGain = { engPoints: baseSum.eng - ceilingSum(sysregHeld).eng, fullPoints: baseSum.full - ceilingSum(sysregHeld).full };
+  const sysregHeld = computeGapRoute(withGate(s2Open, ["amu-s2-aarch64-smp-mmio"], SYSREG_UNDECIDED_GATE));
+  const sysregGain = { engPoints: s2BaseSum.eng - ceilingSum(sysregHeld).eng, fullPoints: s2BaseSum.full - ceilingSum(sysregHeld).full };
   const d5 = decide({
     id: "kotoba-1045-amu-aarch64-sysreg-allowlist",
     question: "Which AArch64 system registers may the amu compiler emit for the AIUEOS kernel (MMU / W^X, exceptions / EL0 SVC, DAIF, timer, GICv3, SMP), and who decides additions?",
@@ -1155,6 +1161,60 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
+  // amu-nested-collection-element-types (kotoba-lang#998): three open design choices, decided by score.
+  // Costs and risks measured on amu main f948a99e with the candidate compiler (amu ADR 0419 probes).
+  const nested = itemGain("amu-nested-collection-element-types");
+  const ADR0419 = "amu ADR 0419 (nested collection element types), probes on amu main f948a99e";
+  const nestedItems = [
+    decide({
+      id: "kotoba-1045-amu-nested-vector-spelling",
+      question: "What does [:vector T] mean when T is not :i64 or :f64 ([:vector [:map ..]], [:vector :string])?",
+      options: [
+        { id: "vector-as-list", title: "[:vector :i64] is :vector-i64, [:vector :f64] the f64 vector, any other T is [:list T]: the same runtime vector of words, so nth / count / conj keep their heads; a tuple [:vector [:i64 :i64]] keeps its R6D meaning", gate: { features: NO_GATE },
+          metrics: agent(nested, 1, 0.05, "no new type constructor, no lowering change; [:vector [:map :keyword :i64]] counts 3 on two maps (probe c4)") },
+        { id: "vector-ctor", title: "A new :vector type constructor next to :list, with its own heads, lowering and Definition CID spelling", gate: { features: NO_GATE },
+          metrics: agent(nested, 5, 0.15, "a second constructor for the same runtime shape through checker, lowering and CID; every collection head gains a case") },
+        open("[:vector T] for other element types"),
+      ],
+      decidedOption: "vector-as-list",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "[:vector [:map ..]] and [:vector :string] check",
+      evidence: ADR0419,
+    }),
+    decide({
+      id: "kotoba-1045-amu-any-fn-param",
+      question: "How does a parameter of type [:fn [[:any] :bool]] check (today E2105)?",
+      options: [
+        { id: "generic-fn-param", title: "An :any inside a fn parameter type makes the defn generic (ADR 0417): each call specializes it at the passed fn's parameter types, and an uncalled one is checked by the element-type trials", gate: { features: NO_GATE },
+          metrics: agent(nested, 2, 0.05, "reuses ADR 0417 specialization; (sel (fn-ref big?) #{1 2 3}) counts 2 at :i64 and 2 at :string (probes c5, c6)") },
+        { id: "erased-any", title: "Erase :any in fn types to a machine word and call through it unchecked", gate: { features: NO_GATE },
+          metrics: agent(nested, 4, 0.3, "a predicate on :string would receive an unchecked word; the checker loses the element type") },
+        open("an :any predicate parameter"),
+      ],
+      decidedOption: "generic-fn-param",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "[:fn [[:any] :bool]] parameters check and specialize per call",
+      evidence: ADR0419,
+    }),
+    decide({
+      id: "kotoba-1045-amu-collection-set-items",
+      question: "How do sets compare items that are collections ([:set [:map :keyword :i64]], [:set [:vector :i64]])?",
+      options: [
+        { id: "word-compare-one-level", title: "One level: an item that is :vector-i64, [:list K] or [:map K K] (K keyable) compares by count, then word by word (strings by bytes) in inline loops; order-observing heads on such sets stay E2105", gate: { features: NO_GATE },
+          metrics: agent(nested, 3, 0.1, "maps are kept sorted, so equal maps have equal words; conj / disj / contains? / typed-set-equal measured (probes c1, c2, c3); deeper nesting stays E2105") },
+        { id: "recursive-structural", title: "Arbitrary depth: a recursive structural compare in a new runtime routine for every backend", gate: { features: NO_GATE },
+          metrics: agent(nested, 8, 0.2, "a new runtime entry in the aarch64, x86_64 and wasm runtimes and their pins") },
+        { id: "identity", title: "Compare collection items by reference", gate: { features: NO_GATE },
+          metrics: agent(nested, 1, 0.6, "two equal maps built separately would both stay in the set") },
+        open("collection items in sets"),
+      ],
+      decidedOption: "word-compare-one-level",
+      linkedNodes: ["amu-nested-collection-element-types", "lang-s1-kotoba-987-surface-stdlib"],
+      effect: "sets of maps and sets of vectors check and run; clojure.set's relational half has a spelling",
+      evidence: ADR0419,
+    }),
+  ];
+
   // ADR 0415 slice 2: the 32-bit PVH entry for x86_64-aiueos-kernel-v1.
   const sysinsn = itemGain("amu-x86-system-insns");
   const d6 = decide({
@@ -1234,18 +1294,18 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
   // node held open (counterfactual) against the current nodes.
   const S2N = "lang-s2-kotoba-988-resident-lsp-diag";
   // Scored as decided: before kotoba#1439 closed lang-s2 and before lang-s3's publisher-key gate.
-  const s2Open = withGate(nodes, ["lang-s3-kotoba-989-io-registry-envelopes"], undefined).map((n) => (n.id === S2N ? { ...n, state: "open" as const } : n));
-  const s2Base = ceilingSum(computeGapRoute(s2Open));
-  const s2Held = ceilingSum(computeGapRoute(withGate(s2Open, [S2N], ITEM_OPEN_GATE)));
-  const s2Gain = { engPoints: s2Base.eng - s2Held.eng, fullPoints: s2Base.full - s2Held.full };
+  const ls2Open = withGate(nodes, ["lang-s3-kotoba-989-io-registry-envelopes"], undefined).map((n) => (n.id === S2N ? { ...n, state: "open" as const } : n));
+  const ls2Base = ceilingSum(computeGapRoute(ls2Open));
+  const ls2Held = ceilingSum(computeGapRoute(withGate(ls2Open, [S2N], ITEM_OPEN_GATE)));
+  const ls2Gain = { engPoints: ls2Base.eng - ls2Held.eng, fullPoints: ls2Base.full - ls2Held.full };
   const d9 = decide({
     id: "kotoba-1045-lsp-type-hover-source",
     question: "Where do the LSP's hover types for let / loop bindings and generic calls come from?",
     options: [
       { id: "lsp-inference-adr0417", title: "LSP-side inference: literals, typed calls, typed constructors, core heads and ADR 0417 generic settling; anything else is shown as not inferred", gate: { features: NO_GATE },
-        metrics: agent(s2Gain, 4, 0.1, "the LSP's rules can diverge from the checker's; ADR 0417 settling is mirrored and tested, and an unknown type is said, not guessed") },
+        metrics: agent(ls2Gain, 4, 0.1, "the LSP's rules can diverge from the checker's; ADR 0417 settling is mirrored and tested, and an unknown type is said, not guessed") },
       { id: "amu-type-query", title: "Ask amu for the checked types (a new amu CLI type query)", gate: { features: NO_GATE },
-        metrics: agent(s2Gain, 10, 0.05, "amu lane work (a CLI surface the compiler does not have); exact types once it exists") },
+        metrics: agent(ls2Gain, 10, 0.05, "amu lane work (a CLI surface the compiler does not have); exact types once it exists") },
       open("let-binding and generic-call types (signatures only)"),
     ],
     decidedOption: "lsp-inference-adr0417",
@@ -1258,9 +1318,9 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     question: "What is the LSP's host diagnostic catalog generated from?",
     options: [
       { id: "generated-from-pinned-amu", title: "Generated from the pinned amu sources: seed/HEADS :errors, the 90-drv driver tables, route and CLI literals, each source's sha256 recorded and byte-compared", gate: { features: NO_GATE },
-        metrics: agent(s2Gain, 3, 0.05, "a new amu pin needs a regeneration; drift fails --check") },
+        metrics: agent(ls2Gain, 3, 0.05, "a new amu pin needs a regeneration; drift fails --check") },
       { id: "hand-curated", title: "A hand-written list of codes and messages", gate: { features: NO_GATE },
-        metrics: agent(s2Gain, 4, 0.3, "drifts from the compiler with no check") },
+        metrics: agent(ls2Gain, 4, 0.3, "drifts from the compiler with no check") },
       { id: "heads-errors-only", title: "Only seed/HEADS :errors (misses the driver-only codes E2009 / E6027, the route and the CLI codes)", gate: { features: NO_GATE },
         metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 2, risk: 0.05, riskRef: "not complete, so the catalog clause does not close", ownerGateClass: null } },
     ],
@@ -1301,7 +1361,7 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "west-manifest 0394dda owner-gates-policy.mts REGISTERED_RELEASE_KEYS / SIGNING_SCHEMES / evaluateKeystoreSignedRelease; autonomous-org-policy.mts GATE_INVENTORY#credential-provisioning (b, owner-one-step)",
   });
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, d11];
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {

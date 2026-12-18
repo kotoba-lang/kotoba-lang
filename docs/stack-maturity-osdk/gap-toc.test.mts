@@ -68,8 +68,8 @@ test("the route respects prerequisites: every prerequisite is done or earlier on
 test("injecting an owner gate on a route node removes it and its dependents", () => {
   const nodes = deriveGapNodes(ROOT);
   const gated: GapNode[] = nodes.map((n) =>
-    n.id === "amu-s2-aarch64-smp-mmio"
-      ? { ...n, ownerGate: { gateId: "test-gate", features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false }, route: "owner-one-step", ownerOneStep: "test", ref: "test" } }
+    n.id === "amu-s2-aarch64-smp-mmio" // done since amu#1967; reopened to test gate injection
+      ? { ...n, state: "open" as const, ownerGate: { gateId: "test-gate", features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false }, route: "owner-one-step", ownerOneStep: "test", ref: "test" } }
       : n,
   );
   const r = computeGapRoute(gated);
@@ -77,7 +77,8 @@ test("injecting an owner gate on a route node removes it and its dependents", ()
   for (const gone of ["amu-s2-aarch64-smp-mmio", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.equal(ids.has(gone), false, gone);
   }
-  assert.ok(r.ceiling.amu.eng < computeGapRoute(nodes).ceiling.amu.eng);
+  const reopened = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, state: "open" as const } : n));
+  assert.ok(r.ceiling.amu.eng < computeGapRoute(reopened).ceiling.amu.eng);
 });
 
 test("no KOTOBA-296 inflation: agent ceiling keeps hardwareDrivers <= 15 and the hardware gates at 0", () => {
@@ -157,7 +158,9 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-uncalled-generic-check", "kotoba-1045-amu-element-type-variable", "kotoba-1045-amu-generic-as-value",
     "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into",
     "kotoba-1045-amu-x86-pvh-entry-shape", "kotoba-1045-lang-s2-s3-roadmap-dependency", "kotoba-1045-private-metadata-on-records",
-    "kotoba-1045-lsp-type-hover-source", "kotoba-1045-lsp-host-catalog-source", "kotoba-1045-lang-s3-publisher-keys"]);
+    "kotoba-1045-lsp-type-hover-source", "kotoba-1045-lsp-host-catalog-source",
+    "kotoba-1045-amu-nested-vector-spelling", "kotoba-1045-amu-any-fn-param", "kotoba-1045-amu-collection-set-items",
+    "kotoba-1045-lang-s3-publisher-keys"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -172,7 +175,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr",
     "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
     "closed-entry-artifact", "drop-dependency", "module-local-by-construction",
-    "lsp-inference-adr0417", "generated-from-pinned-amu", "leave-open"]);
+    "lsp-inference-adr0417", "generated-from-pinned-amu",
+    "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -198,6 +202,22 @@ test("the open frontend / generic items (msg_51f005db5051) are decided by score;
   });
 });
 
+test("amu-nested-collection-element-types (kotoba-lang#998): its three design choices are decided by score (amu ADR 0419)", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const ids = ["kotoba-1045-amu-nested-vector-spelling", "kotoba-1045-amu-any-fn-param", "kotoba-1045-amu-collection-set-items"];
+  const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
+  for (const d of items) {
+    assert.ok(d.linkedNodes.includes("amu-nested-collection-element-types"), d.input.decisionId);
+    assert.ok(d.totals[d.decidedOption]! > d.totals["leave-open"]!, d.input.decisionId);
+    for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-amu-nested-vector-spelling": { "vector-as-list": 126, "vector-ctor": 121, "leave-open": 110 },
+    "kotoba-1045-amu-any-fn-param": { "generic-fn-param": 126, "erased-any": 119, "leave-open": 110 },
+    "kotoba-1045-amu-collection-set-items": { "word-compare-one-level": 125, "recursive-structural": 120, identity: 111, "leave-open": 110 },
+  });
+});
+
 test("ADR 0415 slice 2 (the 32-bit PVH entry) is decided by score: a closed entry artifact, W^X from the first table load", () => {
   const { decisions } = computeGapToc(ROOT);
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-x86-pvh-entry-shape")!;
@@ -220,7 +240,9 @@ test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both th
   const amu = nodes.find((n) => n.id === "amu-s2-aarch64-smp-mmio")!;
   assert.equal(requiresOwner(amu), false);
   const ids = route.route.map((e) => e.nodeId);
-  assert.ok(ids.indexOf("amu-s2-aarch64-smp-mmio") >= 0 && ids.indexOf("amu-s2-aarch64-smp-mmio") < ids.indexOf("os-aarch64-smp-kernel"));
+  // done since amu#1967: off the route, and the OS kernel lever stays on it
+  assert.equal(amu.state, "done");
+  assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && ids.includes("os-aarch64-smp-kernel"));
   const kernel = nodes.find((n) => n.id === "os-aarch64-smp-kernel")!;
   assert.equal(requiresOwner(kernel), false);
   assert.deepEqual(kernel.prerequisites.filter((p) => p.startsWith("amu-")), ["amu-s2-aarch64-smp-mmio"]);
@@ -255,16 +277,18 @@ test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependent
     assert.ok(requiresOwner(by(id)), id);
     assert.ok(!ids.includes(id), id);
   }
-  assert.ok(ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("amu-s2-wasm32-matrix"));
+  assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("amu-s2-wasm32-matrix"));
   assert.equal(by("amu-s2-wasm32-matrix").state, "done");
+  assert.equal(by("amu-s2-aarch64-smp-mmio").state, "done");
   for (const id of ["amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
     assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id);
     for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`);
   }
-  // The four open targets share the step's remaining isaTargetCoverage delta exactly (12 less the counted wasm32 part).
+  // The three open owner targets share the step's remaining isaTargetCoverage delta exactly
+  // (12 less the counted wasm32 and aarch64 SMP MMIO parts).
   const parts = nodes.filter((n) => n.id.startsWith("amu-s2-"));
   assert.equal(parts.length, 5);
-  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 9.6) < 1e-9);
+  assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 7.2) < 1e-9);
 });
 
 test("lang-s1 waits on amu nested element types; lang-s2 / lang-s3 drop the roadmap dependency on it by score (msg_cc714c096b3c)", () => {
