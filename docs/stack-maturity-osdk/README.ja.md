@@ -39,6 +39,14 @@
 - 設計判断 `kotoba-1045-lang-s3-publisher-keys` をスコアで決めた: 現時点では保留（110）。登録した発行者鍵（102、`credential-provisioning` のゲート b）、登録済み鍵 1 本（52、複数発行者にならないので計上しない）、keystore 外の鍵（47）を上回った。`requiresOwner` はスコアではなく GATE_INVENTORY の `credential-provisioning`（owner-one-step）から決まる。
 - lang-s3 は `blocked` になり、owner ゲート付きで agent 経路から外れた。agent 上限は Kotoba Eng `97.01 -> 94.78`、Full `61.33 -> 60.20`。現在値（91.24 / 58.40）は変わらない。オーナーの 1 ステップは、21mbp で準備した非エクスポートの発行者鍵を作成して KeyCustody に登録することの承認。
 
+### KOTOBA-1045 amu ADR 0419 で反映した `main` マージ証拠（`amu#1968` `4ebbe9a7`、スコアは変わらない）
+
+- `amu-nested-collection-element-types` を完了とした。lang-s1 の最後の前提で、lang-s1 自体は Kotoba 側で閉じる。
+  - `[:set [:vector :i64]]`、`[:set [:list K]]`、`[:set [:map K K]]`（K は i64 / bool / keyword / string / symbol、1 段まで、要素数のあとワード単位で比べる）、`[:vector T]`（`[:list T]` と同じ型）、`[:fn [[:any] :bool]]`（総称関数として呼び出しごとに特殊化）が検査と実行を通る。
+  - 2 段以上の入れ子と、コレクションを要素にする集合への順序を見るヘッドは E2105 のまま。
+  - owner-gates rule 32 で 2 つの容量を上げた: コアの TOK `655360 -> 786432`、静的の NODE `786432 -> 851968`。heap の大きさは変わらない。
+- `kotoba-1045-lang-s2-s3-roadmap-dependency` は、決めた時点の状態（このノードが open）で採点し続ける（106 対 102）。
+
 ### KOTOBA-1045 amu-s2-aarch64-smp-mmio と ADR 0418 で反映した `main` マージ証拠（`amu#1967` `50830488`、`amu#1966` `f948a99e`）
 
 - **Amu**（Eng `94.96 -> 95.43`、Full `51.00 -> 51.20`）: Amu がコンパイルした aarch64 カーネルオブジェクトが、QEMU virt の 4 コア（EL1）で次を実行した。
