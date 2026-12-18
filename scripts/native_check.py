@@ -13,6 +13,12 @@ count. Every verdict is amu's; nothing falls back to the oracle under oracle/.
 native/native.json "refusals" lists sources amu must REFUSE: `check` has to
 exit non-zero and name the expected error code. The verdict is still amu's;
 this script only compares amu's code with the one recorded beside the case.
+
+native/native.json "compileCases" (KOTOBA-1045 amu-s5) are compiled by the pinned
+CLI with --dwarf and --cache-dir: the first compile must store a cache entry,
+the second must be a cache hit with the same bytes, and a cache entry with one
+flipped byte must be refused with ECACHE. The script reads the ELF amu wrote
+only to confirm it carries DWARF and a PT_GNU_EH_FRAME segment.
 """
 import argparse
 import hashlib
@@ -113,6 +119,79 @@ def echo_first(cli, entry, lock, staged):
     return f'first violation (amu): {names.get(kind, kind)}: {item}'
 
 
+def elf_dwarf_facts(data):
+    """Section names and program header types of the ELF64 amu wrote; observation only."""
+    if data[:4] != b'\x7fELF' or data[4] != 2:
+        return None
+    u16 = lambda o: int.from_bytes(data[o:o + 2], 'little')
+    u32 = lambda o: int.from_bytes(data[o:o + 4], 'little')
+    u64 = lambda o: int.from_bytes(data[o:o + 8], 'little')
+    phoff, shoff, phnum, shnum, shstrndx = u64(32), u64(40), u16(56), u16(60), u16(62)
+    phdrs = [u32(phoff + 56 * i) for i in range(phnum)]
+    strtab = u64(shoff + 64 * shstrndx + 24)
+    names = []
+    for i in range(shnum):
+        off = strtab + u32(shoff + 64 * i)
+        names.append(data[off:data.index(b'\0', off)].decode('ascii', 'replace'))
+    return dict(type=u16(16), machine=u16(18), sections=names,
+                ehFrameHdr=0x6474E550 in phdrs)
+
+
+def compile_case(cli, case, work):
+    """Compile twice through --cache-dir with --dwarf, then once against a tampered entry."""
+    entry = ROOT / case['entry']
+    name = Path(case['entry']).stem
+    case_dir = work / 'compile' / name
+    case_dir.mkdir(parents=True, exist_ok=True)
+    cache = case_dir / 'cache'
+    args = ['compile', str(entry), '--target', case['target'], '--artifact', case['artifact'], '--dwarf',
+            '--cache-dir', str(cache)]
+    outs, texts = [], []
+    for i in (1, 2):
+        out = case_dir / f'{name}-{i}.so'
+        out.unlink(missing_ok=True)
+        r = subprocess.run([str(cli), *args, '-o', str(out)], capture_output=True, text=True, timeout=900)
+        texts.append((r.stdout + r.stderr).strip())
+        outs.append(out.read_bytes() if r.returncode == 0 and out.is_file() else None)
+    problems = []
+    if outs[0] is None or '(cache-store ' not in texts[0]:
+        problems.append('first compile did not store a cache entry')
+    if outs[1] is None or '(cache-hit ' not in texts[1]:
+        problems.append('second compile was not a cache hit')
+    if outs[0] is not None and outs[1] is not None and outs[0] != outs[1]:
+        problems.append('cache hit bytes differ from the stored compile')
+    facts = elf_dwarf_facts(outs[0]) if outs[0] else None
+    if not facts or facts['type'] != 3 or facts['machine'] != 62:
+        problems.append('not an x86_64 ET_DYN')
+    else:
+        for sec in ('.debug_info', '.debug_abbrev', '.eh_frame'):
+            if sec not in facts['sections']:
+                problems.append(f'missing {sec}')
+        if not facts['ehFrameHdr']:
+            problems.append('missing PT_GNU_EH_FRAME')
+    tampered = ''
+    bins = sorted(cache.glob('*.bin')) if cache.is_dir() else []
+    if len(bins) == 1:
+        data = bytearray(bins[0].read_bytes())
+        data[len(data) // 2] ^= 1
+        bins[0].chmod(0o600)
+        bins[0].write_bytes(data)
+        out = case_dir / f'{name}-tampered.so'
+        out.unlink(missing_ok=True)
+        r = subprocess.run([str(cli), *args, '-o', str(out)], capture_output=True, text=True, timeout=900)
+        tampered = (r.stdout + r.stderr).strip()
+        if r.returncode == 0 or out.exists() or 'ECACHE' not in tampered:
+            problems.append('a tampered cache entry was not refused with ECACHE')
+    else:
+        problems.append(f'expected one cache entry, found {len(bins)}')
+    ok = not problems
+    annotate('notice' if ok else 'error', f'native compile {name}',
+             f"{' | '.join(texts)} | tampered: {tampered[:300]}" + ('' if ok else ' | ' + '; '.join(problems)))
+    return dict(entry=case['entry'], target=case['target'], first=texts[0], second=texts[1], tampered=tampered,
+                sections=facts and facts['sections'], ehFrameHdr=bool(facts and facts['ehFrameHdr']),
+                problems=problems, ok=ok)
+
+
 def annotate(level, title, message):
     message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
     print(f'::{level} title={title}::{message}', flush=True)
@@ -205,10 +284,15 @@ def main():
                  f"expected {case['code']} | exit {check.returncode} | check: {check_text[:600]}")
         refusals.append(dict(entry=case['entry'], code=case['code'], exit=check.returncode,
                              check=check_text, ok=ok))
+    compiles = []
+    for case in spec.get('compileCases', []):
+        row = compile_case(cli, case, work)
+        failed += 0 if row['ok'] else 1
+        compiles.append(row)
     (work / 'summary.json').write_text(json.dumps(dict(amu=amu['revision'], results=results,
-                                                       refusals=refusals),
+                                                       refusals=refusals, compiles=compiles),
                                                   indent=2) + '\n')
-    print(json.dumps(dict(results=results, refusals=refusals), indent=2))
+    print(json.dumps(dict(results=results, refusals=refusals, compiles=compiles), indent=2))
     return 1 if failed else 0
 
 
