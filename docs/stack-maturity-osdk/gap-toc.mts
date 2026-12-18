@@ -355,7 +355,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Measured on the pinned amu 6c39b767 (kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218):
   // every nested collection element type is refused E2105, so clojure.set's relational half
   // (sets of maps) has no spelling and Q9 kotoba.set stays :blocked behind this node.
-  nodes.push({ id: "amu-nested-collection-element-types", stack: "amu", title: "Nested collection element types in the checker ([:set [:map :keyword :i64]], [:vector [:map ..]], [:set [:vector :i64]]) and a predicate over an :any element ([:fn [[:any] :bool]])", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/21-check.kotoba"], prerequisites: [], state: "open", stateRef: "E2105 on amu 6c39b767 for every nested element type and for [:fn [[:any] :bool]]; handed to the amu lane", covers: ["sets of maps for kotoba.set relations", ":any predicate parameter"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218/receipt.json" });
+  nodes.push({ id: "amu-nested-collection-element-types", stack: "amu", title: "Nested collection element types in the checker ([:set [:map :keyword :i64]], [:vector [:map ..]], [:set [:vector :i64]]) and a predicate over an :any element ([:fn [[:any] :bool]])", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/21-check.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1968 merged 4ebbe9a7 (ADR 0419): [:set [:vector :i64]], [:set [:list K]], [:set [:map K K]] (one level, compared word by word), [:vector T] as [:list T] and [:fn [[:any] :bool]] check and run; E2105 stays for deeper nesting and order heads on collection items; rule-32 raises core TOK 786432 and static NODE 851968", covers: ["sets of maps for kotoba.set relations", ":any predicate parameter"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218/receipt.json" });
   nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "done", stateRef: "amu#1962 merged 85fce332 (ADR 0415 slice 1: lidt, lgdt, CR3 and CR0 writes in the aiueos kernel object) and amu#1966 merged f948a99e (ADR 0418, slice 2: closed PVH entry artifact, booted on gad QEMU KVM and TCG with W^X 4 KiB tables); the exception stubs and the COM1 / debug-exit ports stay in m3_entry.S (ports wait on ADR 0400)", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
@@ -1242,7 +1242,10 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
   // start (lang-s1 and its unfinished prerequisites, from the nodes); dropping it costs one edit.
   const S1 = "lang-s1-kotoba-987-surface-stdlib";
   const S2 = "lang-s2-kotoba-988-resident-lsp-diag";
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  // Scored as decided (as itemGain does): amu-nested-collection-element-types held open, as it was when this was
+  // decided; it is done since amu#1968 merged 4ebbe9a7, which would otherwise erase the wait this decision weighed.
+  const asDecided = nodes.map((n) => (n.id === "amu-nested-collection-element-types" ? { ...n, state: "open" as const } : n));
+  const byId = new Map(asDecided.map((n) => [n.id, n]));
   const waitIds = new Set<string>();
   const walk = (id: string): void => {
     const n = byId.get(id)!;
@@ -1252,7 +1255,7 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
   };
   walk(S1);
   const waitEffort = [...waitIds].reduce((a, id) => a + byId.get(id)!.effort, 0);
-  const kept = nodes.map((n) => (n.id === S2 && !n.prerequisites.includes(S1) ? { ...n, prerequisites: [...n.prerequisites, S1] } : n));
+  const kept = asDecided.map((n) => (n.id === S2 && !n.prerequisites.includes(S1) ? { ...n, prerequisites: [...n.prerequisites, S1] } : n));
   const d7 = decide({
     id: "kotoba-1045-lang-s2-s3-roadmap-dependency",
     question: "Do lang-s2 (LSP hover / catalog) and lang-s3 (registry) keep their roadmap dependency on lang-s1 while lang-s1 waits on amu nested element types?",

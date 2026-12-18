@@ -299,7 +299,9 @@ test("lang-s1 waits on amu nested element types; lang-s2 / lang-s3 drop the road
   assert.ok(s1.prerequisites.includes("amu-nested-collection-element-types"));
   const amu = byId.get("amu-nested-collection-element-types")!;
   assert.equal(amu.stack, "amu");
-  assert.equal(amu.state, "open");
+  // amu#1968 merged 4ebbe9a7 (ADR 0419); lang-s1 itself is closed by the Kotoba worker.
+  assert.equal(amu.state, "done");
+  assert.match(amu.stateRef, /amu#1968 merged 4ebbe9a7/);
   assert.equal(amu.ownerGate, undefined);
   assert.ok(!byId.get("lang-s2-kotoba-988-resident-lsp-diag")!.prerequisites.includes(s1.id));
   assert.deepEqual(byId.get("lang-s3-kotoba-989-io-registry-envelopes")!.prerequisites, ["lang-s2-kotoba-988-resident-lsp-diag"]);
