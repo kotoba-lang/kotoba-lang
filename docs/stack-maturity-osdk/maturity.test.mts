@@ -111,26 +111,27 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(langReport.dijkstraFullMaturity.totalEffort, 124);
     assert.equal(langReport.dijkstraFullMaturity.includesOwnerGates, true);
 
-    // Amu: KOTOBA-1045 follow-up Engineering Readiness (91.31 GeoMean / 91.53 Arith, #3/10; 90.53 before amu#1954; Wave 7 was 89.64),
-    // Full Maturity (49.42 GeoMean / 75.03 Arith, #10/10, L2 / TRL 5; 49.09 before amu#1954; Wave 7 was 48.70),
-    // amu#1954 (amu-s1: signed cross-host F1=F2=F3, Lean 4 package 11) counted once;
+    // Amu: KOTOBA-1045 follow-up Engineering Readiness (92.66 GeoMean / 92.94 Arith, #3/10; 91.31 before amu#1960, 90.53 before amu#1954; Wave 7 was 89.64),
+    // Full Maturity (50.01 GeoMean / 76.15 Arith, #10/10, L3 / TRL 6 (L2 / TRL 5 before amu#1960); 49.42 before amu#1960, 49.09 before amu#1954; Wave 7 was 48.70),
+    // amu#1960 (amu-s3: live bionic ET_DYN multi-module + GD TLS) and amu#1954 (amu-s1: signed cross-host F1=F2=F3, Lean 4 package 11) counted once;
     // amu#1945-#1951 counted once each (no 7735HS device pass): #1950 x86_64 19-kernel 1.763980x / 14-kernel 1.642529x, <= 1.20x NOT met;
     // amu#1939 (d6a4c16e: 19-kernel Embench x86_64-linux 1.876686x, <= 1.20x NOT met; F1=F2=F3 b760542b / 457c16ad;
     // Lean 4.21.0 10 pkgs; in-seed PE32+/iOS/ET_DYN/--dwarf/--cache-dir without execution receipts) merged;
     // raw 0 hardwareValidationSignoff preserved in zeroDimensions & releaseEcosystemSlo untouched
     const amuRaw = COMPILER_DOMAIN.subjects[0]!;
-    assert.equal(compReport.targetScore.engineeringReadiness, 91.31);
-    assert.equal(compReport.targetScore.engineeringReadinessArithmetic, 91.53);
+    assert.equal(compReport.targetScore.engineeringReadiness, 92.66);
+    assert.equal(compReport.targetScore.engineeringReadinessArithmetic, 92.94);
     assert.equal(compReport.targetScore.engineeringRank, 3);
-    assert.equal(compReport.targetScore.fullWorldClassMaturity, 49.42);
-    assert.equal(compReport.targetScore.fullWorldClassMaturityArithmetic, 75.03);
+    assert.equal(compReport.targetScore.fullWorldClassMaturity, 50.01);
+    assert.equal(compReport.targetScore.fullWorldClassMaturityArithmetic, 76.15);
     assert.equal(compReport.targetScore.fullMaturityRank, 10);
     assert.equal(amuRaw.scores["selfhostBootstrapRepro"], 100);
     assert.equal(amuRaw.scores["isaTargetCoverage"], 86);
     assert.equal(amuRaw.scores["optimizationCodegenPerf"], 87);
-    assert.equal(amuRaw.scores["abiLinkingInterop"], 91);
+    assert.equal(amuRaw.scores["abiLinkingInterop"], 100);
     assert.equal(amuRaw.scores["verificationSafetySoundness"], 100);
     assert.ok(amuRaw.evidenceBasis.includes("amu#1954 (8bd14b37, 2026-12-18) amu-s1"));
+    assert.ok(amuRaw.evidenceBasis.includes("amu#1960 (825aca45, 2026-12-18) amu-s3"));
     assert.equal(amuRaw.scores["diagnosticsIncrementalBuild"], 84);
     assert.equal(amuRaw.scores["hardwareValidationSignoff"], 0);
     assert.equal(amuRaw.scores["releaseEcosystemSlo"], 18);
@@ -141,18 +142,18 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(amuRaw.evidenceBasis.includes("14-kernel subset 1.642529x"));
     assert.ok(amuRaw.evidenceBasis.includes("the <= 1.20x target is NOT met"));
     assert.ok(amuRaw.evidenceBasis.includes("devicePassCounted=false"));
-    assert.equal(compReport.targetScore.maturityLevel, "L2");
-    assert.equal(compReport.targetScore.trl, "TRL 5");
+    assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 50.01 >= 50 after amu#1960 (classifyMaturityLevel)
+    assert.equal(compReport.targetScore.trl, "TRL 6");
     assert.deepEqual(compReport.targetScore.zeroDimensions, ["hardwareValidationSignoff"]);
     assert.equal(compReport.dijkstraEngineering.reachedTarget, true);
-    assert.equal(compReport.dijkstraEngineering.endScore, 91.31);
+    assert.equal(compReport.dijkstraEngineering.endScore, 92.66);
     assert.equal(compReport.dijkstraEngineering.totalEffort, 0);
     assert.equal(compReport.dijkstraEngineering.includesOwnerGates, false);
     assert.equal(compReport.dijkstraEngineering.blockedByKotoba296Cap, false);
     assert.deepEqual(compReport.dijkstraEngineering.stepIds, []);
     assert.equal(compReport.dijkstraFullMaturity.reachedTarget, true);
     assert.equal(compReport.dijkstraFullMaturity.endScore, 97.85);
-    assert.equal(compReport.dijkstraFullMaturity.totalEffort, 122);
+    assert.equal(compReport.dijkstraFullMaturity.totalEffort, 112);
     assert.equal(compReport.dijkstraFullMaturity.includesOwnerGates, true);
 
     // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15), Wave 7 Eng Readiness 63.07 after kotoba#1438 (62.39 before; #8/10; Wave 6 was 59.94),

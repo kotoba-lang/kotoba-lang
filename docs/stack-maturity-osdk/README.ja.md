@@ -30,8 +30,12 @@
 | 領域 | 対象 | `#954` Eng / Full | `#963` W1–3 Eng / Full | `#968` W4 Eng / Full | `#970` W5 Eng / Full | `#973` W6 Eng / Full | `#984` W7 Eng / Full | **フォローアップ Eng Geo (Arith)** | **フォローアップ Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
 | `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`90.42`** (`90.44`) **`#2/10`** | **`57.97`** (`74.35`) `#10/10` | **`L3 / TRL 6`** | `none` | `90.42`（到達済み、`effort=0`） | `57.97 -> 95.90` (`effort=124`, `ownerGates=true`) |
-| `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`91.31`** (`91.53`) **`#3/10`** | **`49.42`** (`75.03`) `#10/10` | **`L2 / TRL 5`** | `hardwareValidationSignoff` | `91.31`（到達済み、`effort=0`） | `49.42 -> 97.85` (`effort=122`, `ownerGates=true`) |
+| `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`92.66`** (`92.94`) **`#3/10`** | **`50.01`** (`76.15`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `92.66`（到達済み、`effort=0`） | `50.01 -> 97.85` (`effort=112`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
+
+### KOTOBA-1045 amu-s3 で反映した `main` マージ証拠（`amu#1960` `825aca45`）
+
+- **Amu**（Eng `91.31 -> 92.66`、Full `49.42 -> 50.01`）: seed がビルドした複数モジュールの ELF64 ET_DYN（`--soname`・`--needed`・`--system-needed`、DT_VERNEED と DT_VERDEF `AMU_1.0`）と General-Dynamic PT_TLS を、gad の Cuttlefish（Android 17）の bionic linker64 で実行した。`app_compute(20)=42`、3 スレッドが別々の TLS 値を持ち、`dlclose` は 0。dlopen の否定対照 3 件とコンパイル拒否 7 件。レシートは `docs/qualification/kotoba1045-s3-et-dyn-multimod-tls-live-20261218.json`。`abiLinkingInterop 91 -> 100`。Full が `50.01` となり、`classifyMaturityLevel` の規則（Full >= 50）で `L2 / TRL 5 -> L3 / TRL 6`。aarch64 の ET_DYN TLS と `--soname` は拒否のままで、計上しない。ロードマップから amu-s3 を除いた。`amu#1957`（容量引き上げ）は計上しない。
 
 ### KOTOBA-1045 amu-s1 で反映した `main` マージ証拠（`amu#1954` `8bd14b37`）
 
