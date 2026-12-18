@@ -347,7 +347,9 @@ export const LANGUAGE_DOMAIN: DomainDataset = {
       dimensionId: "diagnosticsToolingLsp",
       scoreDelta: 8,
       effort: 6,
-      dependsOn: ["lang-s1-kotoba-987-surface-stdlib"],
+      // No technical dependency on lang-s1 (LSP / VSIX work reads no kotoba.set source); dropped by
+      // score, gap-toc.mts decision kotoba-1045-lang-s2-s3-roadmap-dependency (KOTOBA-1045).
+      dependsOn: [],
       requiresOwner: false,
       gateKind: "engineering-controllable",
       linearRef: "KOTOBA-988",

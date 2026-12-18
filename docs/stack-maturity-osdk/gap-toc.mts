@@ -331,7 +331,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Kotoba (language). lang-s2's verification gate has three clauses (type hover,
   // marketplace distribution, diagnostic catalog); the one that needs a publisher
   // credential carries 1/3 of the step and is owner-gated.
-  nodes.push(roadmapNode("kotoba", "lang-s1-kotoba-987-surface-stdlib", { repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], state: "open", stateRef: "kotoba-lang#986 landed kotoba.lang.stdlib-set; Q9 kotoba.set relations and exported generics open", covers: ["Q9 kotoba.set relations", "exported generics"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result"] }));
+  nodes.push(roadmapNode("kotoba", "lang-s1-kotoba-987-surface-stdlib", { repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], state: "open", stateRef: "kotoba-lang#986 landed kotoba.lang.stdlib-set; it exports its generics (amu#1959, measured at 6c39b767); ^:private on records decided (kotoba-1045-private-metadata-on-records); Q9 kotoba.set relations wait on amu-nested-collection-element-types", covers: ["Q9 kotoba.set relations", "exported generics"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result", "amu-nested-collection-element-types"] }));
   nodes.push(roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: LANG, lockFiles: ["editors/vscode", "tools/kotoba-lsp"], state: "open", stateRef: "LSP v2.2 VSIX built; hover / catalog open", covers: ["LSP full type hover", "diagnostic catalog"] }, 2 / 3));
   nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: LANG, lockFiles: ["editors/vscode"], state: "blocked", stateRef: "publisher token not provisioned", covers: ["LSP Marketplace publish"] }, 1 / 3), id: "lang-s2-marketplace-publish", title: "Publish the LSP VSIX to an IDE marketplace", prerequisites: ["lang-s2-kotoba-988-resident-lsp-diag"], ownerGate: GATE.marketplaceCredential });
   nodes.push(roadmapNode("kotoba", "lang-s3-kotoba-989-io-registry-envelopes", { repo: LANG, lockFiles: ["registry", "lang/capabilities"], state: "open", stateRef: "kotoba-lang#978 9351c2bd landed the external DNS/TLS host and federated k-of-n envelopes; the public hosted multi-publisher registry is open", covers: ["external DNS/TLS Capability (host landed in #978)", "multi-publisher signed registry"] }));
@@ -343,6 +343,10 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Amu (compiler).
   nodes.push({ id: "amu-frontend-heads", stack: "amu", title: "The two remaining Amu frontend heads (KOTOBA-987, :implemented-partial at the pinned amu)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1959 + amu#1965 merged 6c39b767 (ADR 0417): :missing empty; type variables and entry-module generic export not adopted by decision", covers: ["2 Amu frontend heads"], source: "item 1172 done-means; lang/surface-status.edn" });
   nodes.push({ id: "amu-generic-any-result", stack: "amu", title: "Self-recursive generic :any result settling and checking of uncalled generics", deltas: {}, bp: 0, effort: 5, repo: AMU, lockFiles: ["seed/checker"], prerequisites: [], state: "done", stateRef: "amu#1962 + amu#1965 merged 6c39b767 (ADR 0417): uncalled generics checked, element-settled results, mutual recursion, fn-ref", covers: ["amu self-recursive generic :any result", "uncalled-generic checking"], source: "kotoba-lang#986 stdlib-set header" });
+  // Measured on the pinned amu 6c39b767 (kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218):
+  // every nested collection element type is refused E2105, so clojure.set's relational half
+  // (sets of maps) has no spelling and Q9 kotoba.set stays :blocked behind this node.
+  nodes.push({ id: "amu-nested-collection-element-types", stack: "amu", title: "Nested collection element types in the checker ([:set [:map :keyword :i64]], [:vector [:map ..]], [:set [:vector :i64]]) and a predicate over an :any element ([:fn [[:any] :bool]])", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/21-check.kotoba"], prerequisites: [], state: "open", stateRef: "E2105 on amu 6c39b767 for every nested element type and for [:fn [[:any] :bool]]; handed to the amu lane", covers: ["sets of maps for kotoba.set relations", ":any predicate parameter"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-nested-element-types-20261218/receipt.json" });
   nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "open", stateRef: "handoff msg_aa1d05ba940d", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
@@ -1162,7 +1166,62 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     evidence: "amu ADR 0418 (ADR 0415 slice 2); m3_entry.S on kotoba main",
   });
 
-  return [d1, d2, d3, d4, d5, ...items, d6];
+  // 13. Do lang-s2 / lang-s3 keep the roadmap dependency on lang-s1 (coordinator msg_cc714c096b3c)?
+  // lang-s1 now waits on amu-nested-collection-element-types. The dependency is not technical:
+  // lang-s2 is LSP / VSIX work (tools/kotoba-lsp, editors/vscode), lang-s3 the registry, and
+  // neither reads kotoba.set. Cost of keeping it = the effort that must finish before lang-s2 can
+  // start (lang-s1 and its unfinished prerequisites, from the nodes); dropping it costs one edit.
+  const S1 = "lang-s1-kotoba-987-surface-stdlib";
+  const S2 = "lang-s2-kotoba-988-resident-lsp-diag";
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const waitIds = new Set<string>();
+  const walk = (id: string): void => {
+    const n = byId.get(id)!;
+    if (n.state === "done" || waitIds.has(id)) return;
+    waitIds.add(id);
+    for (const p of n.prerequisites) walk(p);
+  };
+  walk(S1);
+  const waitEffort = [...waitIds].reduce((a, id) => a + byId.get(id)!.effort, 0);
+  const kept = nodes.map((n) => (n.id === S2 && !n.prerequisites.includes(S1) ? { ...n, prerequisites: [...n.prerequisites, S1] } : n));
+  const d7 = decide({
+    id: "kotoba-1045-lang-s2-s3-roadmap-dependency",
+    question: "Do lang-s2 (LSP hover / catalog) and lang-s3 (registry) keep their roadmap dependency on lang-s1 while lang-s1 waits on amu nested element types?",
+    options: [
+      { id: "drop-dependency", title: "Drop it: lang-s2 depends only on its technical prerequisites; lang-s3 keeps lang-s2", gate: { features: NO_GATE },
+        metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 1, risk: 0.1, riskRef: "hover and the diagnostic catalog are built before amu-nested-collection-element-types lands; codes or hover text it adds need a catalog follow-up", ownerGateClass: null } },
+      { id: "keep-dependency", title: "Keep it: lang-s2 and lang-s3 start only after lang-s1", gate: { features: NO_GATE },
+        metrics: { ...delta(computeGapRoute(kept)), uncountedPoints: 0, cost: waitEffort, risk: 0, riskRef: `no change; lang-s2 waits on ${[...waitIds].sort().join(", ")} (effort ${waitEffort})`, ownerGateClass: null } },
+    ],
+    decidedOption: "drop-dependency",
+    linkedNodes: [S1, S2, "lang-s3-kotoba-989-io-registry-envelopes", "amu-nested-collection-element-types"],
+    effect: "maturity-data lang-s2 dependsOn is empty; lang-s2 and lang-s3 stay on the agent route while lang-s1 waits on amu",
+    evidence: "maturity-data.mts roadmap steps lang-s1..s3; amu 6c39b767 E2105 probes (docs/evidence/kotoba-1045-k987-nested-element-types-20261218)",
+  });
+
+  // 14. ^:private on defrecord / defprotocol / definterface names (surface-status
+  // :declaration-metadata :missing). Measured on amu 6c39b767: the reader skips the metadata
+  // without shifting, a record or protocol name in :export is refused E2005 and definterface is
+  // not a form (E2003), so no such name crosses a module boundary.
+  const recHeld = computeGapRoute(withGate(nodes, [S1], ITEM_OPEN_GATE));
+  const recGain = { engPoints: baseSum.eng - ceilingSum(recHeld).eng, fullPoints: baseSum.full - ceilingSum(recHeld).full };
+  const d8 = decide({
+    id: "kotoba-1045-private-metadata-on-records",
+    question: "How is ^:private on defrecord / defprotocol / definterface names closed (surface-status :declaration-metadata)?",
+    options: [
+      { id: "module-local-by-construction", title: "Record it as not applicable while those names cannot be exported, pinned by a refusal case (record name in :export is E2005); an amu change that admits the export fails the case and reopens the item", gate: { features: NO_GATE },
+        metrics: agent(recGain, 1, 0.05, "no compiler change; native/refusal/kotoba/lang/record_name_not_exportable.kotoba fails if amu starts exporting record names") },
+      { id: "amu-honours-private-on-records", title: "Have amu mark record / protocol names private in seed/20-names", gate: { features: NO_GATE },
+        metrics: agent(recGain, 4, 0.05, "an amu change for a flag with no observable effect while those names cannot be exported") },
+      open("^:private on record / protocol names"),
+    ],
+    decidedOption: "module-local-by-construction",
+    linkedNodes: [S1],
+    effect: ":declaration-metadata :missing is empty; the refusal case guards the condition",
+    evidence: "amu 6c39b767 probes (docs/evidence/kotoba-1045-k987-nested-element-types-20261218)",
+  });
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
