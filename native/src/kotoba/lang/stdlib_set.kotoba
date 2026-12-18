@@ -20,15 +20,20 @@
 ;; `typed-set-nth` that ab7bdea5 needed is gone: `nth` accepts a
 ;; `[:set :keyword]` since ea6ccf52.
 ;;
-;; What is NOT here (recorded in lang/surface-status.edn and
-;; lang/q9-migration.edn): clojure.set's relational half -- select, project,
-;; join, index, rename, rename-keys -- needs sets of maps, and amu 6c39b767
-;; refuses every nested collection element type (`[:set [:map :keyword :i64]]`
-;; is E2105), as well as a predicate over an `:any` element
-;; (`[:fn [[:any] :bool]]`, E2105). The typed set is also bounded to 32
-;; members by design. So this is not the Q9 whole-component migration of
-;; kotoba.set; that stays blocked on gap node
-;; amu-nested-collection-element-types.
+;; The relational half (amu 3f4ab7b1: ADR 0419 nested element types, ADR
+;; 0420 map key enumeration and one-level collection map keys). Relations are
+;; `[:set [:map :keyword V]]` for every keyable V (:i64 :bool :keyword :string
+;; :symbol); selfhost refuses template modules (E6023) and
+;; `[:map :keyword :any]` parameters, so each V has a concrete copy generated
+;; from one template: select-rel-V, project-V, rename-keys-V, rename-V,
+;; index-V (`{submap #{rows}}`) and join-V (natural join, or a join on a key
+;; map). select over a plain set is select-i64 / -keyword / -symbol / -string.
+;; All of them call one PRIVATE generic select*: exporting a generic with a
+;; `[:fn [[:any] :bool]]` parameter makes an importer's unrelated calls hang
+;; on amu 3f4ab7b1 (gap node amu-exported-any-fn-param-generic-miscompile,
+;; docs/evidence/kotoba-1045-k987-relations-20261218). The typed set is
+;; bounded to 32 members by design (lang/q9-migration.edn
+;; :bounded-typed-sets, intentional).
 ;;
 ;; Pure values only: zero host I/O, zero ambient authority, zero fallback.
 (ns kotoba.lang.stdlib-set
@@ -36,7 +41,14 @@
             union-i64 difference-i64 intersection-i64 subset-i64? superset-i64?
             union-keyword difference-keyword intersection-keyword subset-keyword? superset-keyword?
             union-symbol difference-symbol intersection-symbol subset-symbol? superset-symbol?
-            union-string difference-string intersection-string subset-string? superset-string?]))
+            union-string difference-string intersection-string subset-string? superset-string?
+            select-i64 select-keyword select-symbol select-string
+            select-rel-i64 select-rel-bool select-rel-keyword select-rel-string select-rel-symbol
+            project-i64 rename-i64 rename-keys-i64 index-i64 join-i64
+            project-bool rename-bool rename-keys-bool index-bool join-bool
+            project-keyword rename-keyword rename-keys-keyword index-keyword join-keyword
+            project-string rename-string rename-keys-string index-string join-string
+            project-symbol rename-symbol rename-keys-symbol index-symbol join-symbol]))
 
 ;; ── Generic interface (a library may export a generic, amu#1959) ────────────
 ;; An exported generic is copied into each importer, so its body may call only
@@ -83,7 +95,30 @@
         false)
       true)))
 
+;; The members of xset for which pred is true (clojure.set/select), written once
+;; over [:any] (amu#1968, ADR 0419) and kept private: at amu 3f4ab7b1 a library
+;; that EXPORTS a generic with an [:fn [[:any] :bool]] parameter makes an
+;; importer's unrelated calls hang or trap (gap node
+;; amu-exported-any-fn-param-generic-miscompile). So select is exported once per
+;; element type below, each calling this generic.
+(defn- select* [pred [:fn [[:any] :bool]] xset [:set :any]] [:set :any]
+  (loop [i 0 acc xset]
+    (if (< i (count xset))
+      (let [x (nth xset i)]
+        (recur (+ i 1) (if (pred x) acc (disj acc x))))
+      acc)))
+
 ;; ── Concrete interface, one specialization per element type ─────────────────
+
+(defn select-i64 [pred [:fn [[:i64] :bool]] xset [:set :i64]] [:set :i64] (select* pred xset))
+(defn select-keyword [pred [:fn [[:keyword] :bool]] xset [:set :keyword]] [:set :keyword] (select* pred xset))
+(defn select-symbol [pred [:fn [[:symbol] :bool]] xset [:set :symbol]] [:set :symbol] (select* pred xset))
+(defn select-string [pred [:fn [[:string] :bool]] xset [:set :string]] [:set :string] (select* pred xset))
+(defn select-rel-i64 [pred [:fn [[[:map :keyword :i64]] :bool]] xrel [:set [:map :keyword :i64]]] [:set [:map :keyword :i64]] (select* pred xrel))
+(defn select-rel-bool [pred [:fn [[[:map :keyword :bool]] :bool]] xrel [:set [:map :keyword :bool]]] [:set [:map :keyword :bool]] (select* pred xrel))
+(defn select-rel-keyword [pred [:fn [[[:map :keyword :keyword]] :bool]] xrel [:set [:map :keyword :keyword]]] [:set [:map :keyword :keyword]] (select* pred xrel))
+(defn select-rel-string [pred [:fn [[[:map :keyword :string]] :bool]] xrel [:set [:map :keyword :string]]] [:set [:map :keyword :string]] (select* pred xrel))
+(defn select-rel-symbol [pred [:fn [[[:map :keyword :symbol]] :bool]] xrel [:set [:map :keyword :symbol]]] [:set [:map :keyword :symbol]] (select* pred xrel))
 
 (defn union-i64 [a [:set :i64] b [:set :i64]] [:set :i64] (union a b))
 (defn difference-i64 [a [:set :i64] b [:set :i64]] [:set :i64] (difference a b))
@@ -108,3 +143,448 @@
 (defn intersection-string [a [:set :string] b [:set :string]] [:set :string] (intersection a b))
 (defn subset-string? [a [:set :string] b [:set :string]] :bool (subset? a b))
 (defn superset-string? [a [:set :string] b [:set :string]] :bool (superset? a b))
+
+;; ── Relations over [:set [:map :keyword :i64]] ─────────────────────────
+
+;; The entries of m whose key is in ks (clojure.core/select-keys).
+(defn- select-keys-i64 [m [:map :keyword :i64] ks [:list :keyword]] [:map :keyword :i64]
+  (loop [i 0 acc (typed-map-new [:map :keyword :i64])]
+    (if (< i (count ks))
+      (let [k (nth ks i)]
+        (recur (+ i 1) (if (contains? m k) (assoc acc k (get m k 0)) acc)))
+      acc)))
+
+;; a with every entry of b assoc'd (clojure.core/merge of two maps).
+(defn- merge-i64 [a [:map :keyword :i64] b [:map :keyword :i64]] [:map :keyword :i64]
+  (let [ks (keys b)]
+    (loop [i 0 acc a]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (assoc acc k (get b k 0))))
+        acc))))
+
+;; The keys of a that b also has, in a's key order.
+(defn- shared-keys-i64 [a [:map :keyword :i64] b [:map :keyword :i64]] [:list :keyword]
+  (let [ks (keys a)]
+    (loop [i 0 acc (typed-list-new [:list :keyword])]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (if (contains? b k) (conj acc k) acc)))
+        acc))))
+
+;; Every row restricted to the keys in ks; equal restrictions collapse.
+(defn project-i64 [xrel [:set [:map :keyword :i64]] ks [:list :keyword]] [:set [:map :keyword :i64]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :i64]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (select-keys-i64 (nth xrel i) ks)))
+      acc)))
+
+;; m with each key old of kmap renamed to (get kmap old); a key m lacks is skipped.
+(defn rename-keys-i64 [m [:map :keyword :i64] kmap [:map :keyword :keyword]] [:map :keyword :i64]
+  (let [ks (keys kmap)
+        base (loop [i 0 acc m] (if (< i (count ks)) (recur (+ i 1) (dissoc acc (nth ks i))) acc))]
+    (loop [i 0 acc base]
+      (if (< i (count ks))
+        (let [old (nth ks i)]
+          (recur (+ i 1) (if (contains? m old) (assoc acc (get kmap old :_) (get m old 0)) acc)))
+        acc))))
+
+;; Every row of xrel with its keys renamed by kmap.
+(defn rename-i64 [xrel [:set [:map :keyword :i64]] kmap [:map :keyword :keyword]] [:set [:map :keyword :i64]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :i64]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (rename-keys-i64 (nth xrel i) kmap)))
+      acc)))
+
+;; A map from each row's restriction to ks to the set of rows with that restriction.
+(defn index-i64 [xrel [:set [:map :keyword :i64]] ks [:list :keyword]] [:map [:map :keyword :i64] [:set [:map :keyword :i64]]]
+  (loop [i 0 acc (typed-map-new [:map [:map :keyword :i64] [:set [:map :keyword :i64]]])]
+    (if (< i (count xrel))
+      (let [x (nth xrel i)
+            ik (select-keys-i64 x ks)]
+        (recur (+ i 1) (assoc acc ik (conj (get acc ik (typed-set-new [:set [:map :keyword :i64]])) x))))
+      acc)))
+
+;; Every merge of a row of xrel with a row of yrel that agrees with it on probe's keys:
+;; probe-of maps a yrel row to the xrel-side restriction it must match.
+(defn- join-by-i64 [idx [:map [:map :keyword :i64] [:set [:map :keyword :i64]]] yrel [:set [:map :keyword :i64]] ks [:list :keyword] km [:map :keyword :keyword] renamed :bool] [:set [:map :keyword :i64]]
+  (loop [j 0 acc (typed-set-new [:set [:map :keyword :i64]])]
+    (if (< j (count yrel))
+      (let [y (nth yrel j)
+            probe (loop [k 0 m (typed-map-new [:map :keyword :i64])]
+                    (if (< k (count ks))
+                      (let [xk (nth ks k)
+                            yk (if renamed (get km xk :_) xk)]
+                        (recur (+ k 1) (if (contains? y yk) (assoc m xk (get y yk 0)) m)))
+                      m))
+            found (get idx probe (typed-set-new [:set [:map :keyword :i64]]))]
+        (recur (+ j 1)
+               (loop [k 0 a acc]
+                 (if (< k (count found)) (recur (+ k 1) (conj a (merge-i64 (nth found k) y))) a))))
+      acc)))
+
+;; Natural join on the keys the first rows share (none shared: every pair), or the
+;; join on km, which maps a key of xrel to the key of yrel it must equal.
+(defn join-i64
+  ([xrel [:set [:map :keyword :i64]] yrel [:set [:map :keyword :i64]]] [:set [:map :keyword :i64]]
+   (if (or (zero? (count xrel)) (zero? (count yrel)))
+     (typed-set-new [:set [:map :keyword :i64]])
+     (let [ks (shared-keys-i64 (nth xrel 0) (nth yrel 0))]
+       (join-by-i64 (index-i64 xrel ks) yrel ks (typed-map-new [:map :keyword :keyword]) false))))
+  ([xrel [:set [:map :keyword :i64]] yrel [:set [:map :keyword :i64]] km [:map :keyword :keyword]] [:set [:map :keyword :i64]]
+   (let [ks (keys km)]
+     (join-by-i64 (index-i64 xrel ks) yrel ks km true))))
+
+;; ── Relations over [:set [:map :keyword :bool]] ────────────────────────
+
+;; The entries of m whose key is in ks (clojure.core/select-keys).
+(defn- select-keys-bool [m [:map :keyword :bool] ks [:list :keyword]] [:map :keyword :bool]
+  (loop [i 0 acc (typed-map-new [:map :keyword :bool])]
+    (if (< i (count ks))
+      (let [k (nth ks i)]
+        (recur (+ i 1) (if (contains? m k) (assoc acc k (get m k false)) acc)))
+      acc)))
+
+;; a with every entry of b assoc'd (clojure.core/merge of two maps).
+(defn- merge-bool [a [:map :keyword :bool] b [:map :keyword :bool]] [:map :keyword :bool]
+  (let [ks (keys b)]
+    (loop [i 0 acc a]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (assoc acc k (get b k false))))
+        acc))))
+
+;; The keys of a that b also has, in a's key order.
+(defn- shared-keys-bool [a [:map :keyword :bool] b [:map :keyword :bool]] [:list :keyword]
+  (let [ks (keys a)]
+    (loop [i 0 acc (typed-list-new [:list :keyword])]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (if (contains? b k) (conj acc k) acc)))
+        acc))))
+
+;; Every row restricted to the keys in ks; equal restrictions collapse.
+(defn project-bool [xrel [:set [:map :keyword :bool]] ks [:list :keyword]] [:set [:map :keyword :bool]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :bool]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (select-keys-bool (nth xrel i) ks)))
+      acc)))
+
+;; m with each key old of kmap renamed to (get kmap old); a key m lacks is skipped.
+(defn rename-keys-bool [m [:map :keyword :bool] kmap [:map :keyword :keyword]] [:map :keyword :bool]
+  (let [ks (keys kmap)
+        base (loop [i 0 acc m] (if (< i (count ks)) (recur (+ i 1) (dissoc acc (nth ks i))) acc))]
+    (loop [i 0 acc base]
+      (if (< i (count ks))
+        (let [old (nth ks i)]
+          (recur (+ i 1) (if (contains? m old) (assoc acc (get kmap old :_) (get m old false)) acc)))
+        acc))))
+
+;; Every row of xrel with its keys renamed by kmap.
+(defn rename-bool [xrel [:set [:map :keyword :bool]] kmap [:map :keyword :keyword]] [:set [:map :keyword :bool]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :bool]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (rename-keys-bool (nth xrel i) kmap)))
+      acc)))
+
+;; A map from each row's restriction to ks to the set of rows with that restriction.
+(defn index-bool [xrel [:set [:map :keyword :bool]] ks [:list :keyword]] [:map [:map :keyword :bool] [:set [:map :keyword :bool]]]
+  (loop [i 0 acc (typed-map-new [:map [:map :keyword :bool] [:set [:map :keyword :bool]]])]
+    (if (< i (count xrel))
+      (let [x (nth xrel i)
+            ik (select-keys-bool x ks)]
+        (recur (+ i 1) (assoc acc ik (conj (get acc ik (typed-set-new [:set [:map :keyword :bool]])) x))))
+      acc)))
+
+;; Every merge of a row of xrel with a row of yrel that agrees with it on probe's keys:
+;; probe-of maps a yrel row to the xrel-side restriction it must match.
+(defn- join-by-bool [idx [:map [:map :keyword :bool] [:set [:map :keyword :bool]]] yrel [:set [:map :keyword :bool]] ks [:list :keyword] km [:map :keyword :keyword] renamed :bool] [:set [:map :keyword :bool]]
+  (loop [j 0 acc (typed-set-new [:set [:map :keyword :bool]])]
+    (if (< j (count yrel))
+      (let [y (nth yrel j)
+            probe (loop [k 0 m (typed-map-new [:map :keyword :bool])]
+                    (if (< k (count ks))
+                      (let [xk (nth ks k)
+                            yk (if renamed (get km xk :_) xk)]
+                        (recur (+ k 1) (if (contains? y yk) (assoc m xk (get y yk false)) m)))
+                      m))
+            found (get idx probe (typed-set-new [:set [:map :keyword :bool]]))]
+        (recur (+ j 1)
+               (loop [k 0 a acc]
+                 (if (< k (count found)) (recur (+ k 1) (conj a (merge-bool (nth found k) y))) a))))
+      acc)))
+
+;; Natural join on the keys the first rows share (none shared: every pair), or the
+;; join on km, which maps a key of xrel to the key of yrel it must equal.
+(defn join-bool
+  ([xrel [:set [:map :keyword :bool]] yrel [:set [:map :keyword :bool]]] [:set [:map :keyword :bool]]
+   (if (or (zero? (count xrel)) (zero? (count yrel)))
+     (typed-set-new [:set [:map :keyword :bool]])
+     (let [ks (shared-keys-bool (nth xrel 0) (nth yrel 0))]
+       (join-by-bool (index-bool xrel ks) yrel ks (typed-map-new [:map :keyword :keyword]) false))))
+  ([xrel [:set [:map :keyword :bool]] yrel [:set [:map :keyword :bool]] km [:map :keyword :keyword]] [:set [:map :keyword :bool]]
+   (let [ks (keys km)]
+     (join-by-bool (index-bool xrel ks) yrel ks km true))))
+
+;; ── Relations over [:set [:map :keyword :keyword]] ─────────────────────
+
+;; The entries of m whose key is in ks (clojure.core/select-keys).
+(defn- select-keys-keyword [m [:map :keyword :keyword] ks [:list :keyword]] [:map :keyword :keyword]
+  (loop [i 0 acc (typed-map-new [:map :keyword :keyword])]
+    (if (< i (count ks))
+      (let [k (nth ks i)]
+        (recur (+ i 1) (if (contains? m k) (assoc acc k (get m k :_)) acc)))
+      acc)))
+
+;; a with every entry of b assoc'd (clojure.core/merge of two maps).
+(defn- merge-keyword [a [:map :keyword :keyword] b [:map :keyword :keyword]] [:map :keyword :keyword]
+  (let [ks (keys b)]
+    (loop [i 0 acc a]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (assoc acc k (get b k :_))))
+        acc))))
+
+;; The keys of a that b also has, in a's key order.
+(defn- shared-keys-keyword [a [:map :keyword :keyword] b [:map :keyword :keyword]] [:list :keyword]
+  (let [ks (keys a)]
+    (loop [i 0 acc (typed-list-new [:list :keyword])]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (if (contains? b k) (conj acc k) acc)))
+        acc))))
+
+;; Every row restricted to the keys in ks; equal restrictions collapse.
+(defn project-keyword [xrel [:set [:map :keyword :keyword]] ks [:list :keyword]] [:set [:map :keyword :keyword]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :keyword]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (select-keys-keyword (nth xrel i) ks)))
+      acc)))
+
+;; m with each key old of kmap renamed to (get kmap old); a key m lacks is skipped.
+(defn rename-keys-keyword [m [:map :keyword :keyword] kmap [:map :keyword :keyword]] [:map :keyword :keyword]
+  (let [ks (keys kmap)
+        base (loop [i 0 acc m] (if (< i (count ks)) (recur (+ i 1) (dissoc acc (nth ks i))) acc))]
+    (loop [i 0 acc base]
+      (if (< i (count ks))
+        (let [old (nth ks i)]
+          (recur (+ i 1) (if (contains? m old) (assoc acc (get kmap old :_) (get m old :_)) acc)))
+        acc))))
+
+;; Every row of xrel with its keys renamed by kmap.
+(defn rename-keyword [xrel [:set [:map :keyword :keyword]] kmap [:map :keyword :keyword]] [:set [:map :keyword :keyword]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :keyword]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (rename-keys-keyword (nth xrel i) kmap)))
+      acc)))
+
+;; A map from each row's restriction to ks to the set of rows with that restriction.
+(defn index-keyword [xrel [:set [:map :keyword :keyword]] ks [:list :keyword]] [:map [:map :keyword :keyword] [:set [:map :keyword :keyword]]]
+  (loop [i 0 acc (typed-map-new [:map [:map :keyword :keyword] [:set [:map :keyword :keyword]]])]
+    (if (< i (count xrel))
+      (let [x (nth xrel i)
+            ik (select-keys-keyword x ks)]
+        (recur (+ i 1) (assoc acc ik (conj (get acc ik (typed-set-new [:set [:map :keyword :keyword]])) x))))
+      acc)))
+
+;; Every merge of a row of xrel with a row of yrel that agrees with it on probe's keys:
+;; probe-of maps a yrel row to the xrel-side restriction it must match.
+(defn- join-by-keyword [idx [:map [:map :keyword :keyword] [:set [:map :keyword :keyword]]] yrel [:set [:map :keyword :keyword]] ks [:list :keyword] km [:map :keyword :keyword] renamed :bool] [:set [:map :keyword :keyword]]
+  (loop [j 0 acc (typed-set-new [:set [:map :keyword :keyword]])]
+    (if (< j (count yrel))
+      (let [y (nth yrel j)
+            probe (loop [k 0 m (typed-map-new [:map :keyword :keyword])]
+                    (if (< k (count ks))
+                      (let [xk (nth ks k)
+                            yk (if renamed (get km xk :_) xk)]
+                        (recur (+ k 1) (if (contains? y yk) (assoc m xk (get y yk :_)) m)))
+                      m))
+            found (get idx probe (typed-set-new [:set [:map :keyword :keyword]]))]
+        (recur (+ j 1)
+               (loop [k 0 a acc]
+                 (if (< k (count found)) (recur (+ k 1) (conj a (merge-keyword (nth found k) y))) a))))
+      acc)))
+
+;; Natural join on the keys the first rows share (none shared: every pair), or the
+;; join on km, which maps a key of xrel to the key of yrel it must equal.
+(defn join-keyword
+  ([xrel [:set [:map :keyword :keyword]] yrel [:set [:map :keyword :keyword]]] [:set [:map :keyword :keyword]]
+   (if (or (zero? (count xrel)) (zero? (count yrel)))
+     (typed-set-new [:set [:map :keyword :keyword]])
+     (let [ks (shared-keys-keyword (nth xrel 0) (nth yrel 0))]
+       (join-by-keyword (index-keyword xrel ks) yrel ks (typed-map-new [:map :keyword :keyword]) false))))
+  ([xrel [:set [:map :keyword :keyword]] yrel [:set [:map :keyword :keyword]] km [:map :keyword :keyword]] [:set [:map :keyword :keyword]]
+   (let [ks (keys km)]
+     (join-by-keyword (index-keyword xrel ks) yrel ks km true))))
+
+;; ── Relations over [:set [:map :keyword :string]] ──────────────────────
+
+;; The entries of m whose key is in ks (clojure.core/select-keys).
+(defn- select-keys-string [m [:map :keyword :string] ks [:list :keyword]] [:map :keyword :string]
+  (loop [i 0 acc (typed-map-new [:map :keyword :string])]
+    (if (< i (count ks))
+      (let [k (nth ks i)]
+        (recur (+ i 1) (if (contains? m k) (assoc acc k (get m k "")) acc)))
+      acc)))
+
+;; a with every entry of b assoc'd (clojure.core/merge of two maps).
+(defn- merge-string [a [:map :keyword :string] b [:map :keyword :string]] [:map :keyword :string]
+  (let [ks (keys b)]
+    (loop [i 0 acc a]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (assoc acc k (get b k ""))))
+        acc))))
+
+;; The keys of a that b also has, in a's key order.
+(defn- shared-keys-string [a [:map :keyword :string] b [:map :keyword :string]] [:list :keyword]
+  (let [ks (keys a)]
+    (loop [i 0 acc (typed-list-new [:list :keyword])]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (if (contains? b k) (conj acc k) acc)))
+        acc))))
+
+;; Every row restricted to the keys in ks; equal restrictions collapse.
+(defn project-string [xrel [:set [:map :keyword :string]] ks [:list :keyword]] [:set [:map :keyword :string]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :string]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (select-keys-string (nth xrel i) ks)))
+      acc)))
+
+;; m with each key old of kmap renamed to (get kmap old); a key m lacks is skipped.
+(defn rename-keys-string [m [:map :keyword :string] kmap [:map :keyword :keyword]] [:map :keyword :string]
+  (let [ks (keys kmap)
+        base (loop [i 0 acc m] (if (< i (count ks)) (recur (+ i 1) (dissoc acc (nth ks i))) acc))]
+    (loop [i 0 acc base]
+      (if (< i (count ks))
+        (let [old (nth ks i)]
+          (recur (+ i 1) (if (contains? m old) (assoc acc (get kmap old :_) (get m old "")) acc)))
+        acc))))
+
+;; Every row of xrel with its keys renamed by kmap.
+(defn rename-string [xrel [:set [:map :keyword :string]] kmap [:map :keyword :keyword]] [:set [:map :keyword :string]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :string]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (rename-keys-string (nth xrel i) kmap)))
+      acc)))
+
+;; A map from each row's restriction to ks to the set of rows with that restriction.
+(defn index-string [xrel [:set [:map :keyword :string]] ks [:list :keyword]] [:map [:map :keyword :string] [:set [:map :keyword :string]]]
+  (loop [i 0 acc (typed-map-new [:map [:map :keyword :string] [:set [:map :keyword :string]]])]
+    (if (< i (count xrel))
+      (let [x (nth xrel i)
+            ik (select-keys-string x ks)]
+        (recur (+ i 1) (assoc acc ik (conj (get acc ik (typed-set-new [:set [:map :keyword :string]])) x))))
+      acc)))
+
+;; Every merge of a row of xrel with a row of yrel that agrees with it on probe's keys:
+;; probe-of maps a yrel row to the xrel-side restriction it must match.
+(defn- join-by-string [idx [:map [:map :keyword :string] [:set [:map :keyword :string]]] yrel [:set [:map :keyword :string]] ks [:list :keyword] km [:map :keyword :keyword] renamed :bool] [:set [:map :keyword :string]]
+  (loop [j 0 acc (typed-set-new [:set [:map :keyword :string]])]
+    (if (< j (count yrel))
+      (let [y (nth yrel j)
+            probe (loop [k 0 m (typed-map-new [:map :keyword :string])]
+                    (if (< k (count ks))
+                      (let [xk (nth ks k)
+                            yk (if renamed (get km xk :_) xk)]
+                        (recur (+ k 1) (if (contains? y yk) (assoc m xk (get y yk "")) m)))
+                      m))
+            found (get idx probe (typed-set-new [:set [:map :keyword :string]]))]
+        (recur (+ j 1)
+               (loop [k 0 a acc]
+                 (if (< k (count found)) (recur (+ k 1) (conj a (merge-string (nth found k) y))) a))))
+      acc)))
+
+;; Natural join on the keys the first rows share (none shared: every pair), or the
+;; join on km, which maps a key of xrel to the key of yrel it must equal.
+(defn join-string
+  ([xrel [:set [:map :keyword :string]] yrel [:set [:map :keyword :string]]] [:set [:map :keyword :string]]
+   (if (or (zero? (count xrel)) (zero? (count yrel)))
+     (typed-set-new [:set [:map :keyword :string]])
+     (let [ks (shared-keys-string (nth xrel 0) (nth yrel 0))]
+       (join-by-string (index-string xrel ks) yrel ks (typed-map-new [:map :keyword :keyword]) false))))
+  ([xrel [:set [:map :keyword :string]] yrel [:set [:map :keyword :string]] km [:map :keyword :keyword]] [:set [:map :keyword :string]]
+   (let [ks (keys km)]
+     (join-by-string (index-string xrel ks) yrel ks km true))))
+
+;; ── Relations over [:set [:map :keyword :symbol]] ──────────────────────
+
+;; The entries of m whose key is in ks (clojure.core/select-keys).
+(defn- select-keys-symbol [m [:map :keyword :symbol] ks [:list :keyword]] [:map :keyword :symbol]
+  (loop [i 0 acc (typed-map-new [:map :keyword :symbol])]
+    (if (< i (count ks))
+      (let [k (nth ks i)]
+        (recur (+ i 1) (if (contains? m k) (assoc acc k (get m k (quote _))) acc)))
+      acc)))
+
+;; a with every entry of b assoc'd (clojure.core/merge of two maps).
+(defn- merge-symbol [a [:map :keyword :symbol] b [:map :keyword :symbol]] [:map :keyword :symbol]
+  (let [ks (keys b)]
+    (loop [i 0 acc a]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (assoc acc k (get b k (quote _)))))
+        acc))))
+
+;; The keys of a that b also has, in a's key order.
+(defn- shared-keys-symbol [a [:map :keyword :symbol] b [:map :keyword :symbol]] [:list :keyword]
+  (let [ks (keys a)]
+    (loop [i 0 acc (typed-list-new [:list :keyword])]
+      (if (< i (count ks))
+        (let [k (nth ks i)] (recur (+ i 1) (if (contains? b k) (conj acc k) acc)))
+        acc))))
+
+;; Every row restricted to the keys in ks; equal restrictions collapse.
+(defn project-symbol [xrel [:set [:map :keyword :symbol]] ks [:list :keyword]] [:set [:map :keyword :symbol]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :symbol]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (select-keys-symbol (nth xrel i) ks)))
+      acc)))
+
+;; m with each key old of kmap renamed to (get kmap old); a key m lacks is skipped.
+(defn rename-keys-symbol [m [:map :keyword :symbol] kmap [:map :keyword :keyword]] [:map :keyword :symbol]
+  (let [ks (keys kmap)
+        base (loop [i 0 acc m] (if (< i (count ks)) (recur (+ i 1) (dissoc acc (nth ks i))) acc))]
+    (loop [i 0 acc base]
+      (if (< i (count ks))
+        (let [old (nth ks i)]
+          (recur (+ i 1) (if (contains? m old) (assoc acc (get kmap old :_) (get m old (quote _))) acc)))
+        acc))))
+
+;; Every row of xrel with its keys renamed by kmap.
+(defn rename-symbol [xrel [:set [:map :keyword :symbol]] kmap [:map :keyword :keyword]] [:set [:map :keyword :symbol]]
+  (loop [i 0 acc (typed-set-new [:set [:map :keyword :symbol]])]
+    (if (< i (count xrel))
+      (recur (+ i 1) (conj acc (rename-keys-symbol (nth xrel i) kmap)))
+      acc)))
+
+;; A map from each row's restriction to ks to the set of rows with that restriction.
+(defn index-symbol [xrel [:set [:map :keyword :symbol]] ks [:list :keyword]] [:map [:map :keyword :symbol] [:set [:map :keyword :symbol]]]
+  (loop [i 0 acc (typed-map-new [:map [:map :keyword :symbol] [:set [:map :keyword :symbol]]])]
+    (if (< i (count xrel))
+      (let [x (nth xrel i)
+            ik (select-keys-symbol x ks)]
+        (recur (+ i 1) (assoc acc ik (conj (get acc ik (typed-set-new [:set [:map :keyword :symbol]])) x))))
+      acc)))
+
+;; Every merge of a row of xrel with a row of yrel that agrees with it on probe's keys:
+;; probe-of maps a yrel row to the xrel-side restriction it must match.
+(defn- join-by-symbol [idx [:map [:map :keyword :symbol] [:set [:map :keyword :symbol]]] yrel [:set [:map :keyword :symbol]] ks [:list :keyword] km [:map :keyword :keyword] renamed :bool] [:set [:map :keyword :symbol]]
+  (loop [j 0 acc (typed-set-new [:set [:map :keyword :symbol]])]
+    (if (< j (count yrel))
+      (let [y (nth yrel j)
+            probe (loop [k 0 m (typed-map-new [:map :keyword :symbol])]
+                    (if (< k (count ks))
+                      (let [xk (nth ks k)
+                            yk (if renamed (get km xk :_) xk)]
+                        (recur (+ k 1) (if (contains? y yk) (assoc m xk (get y yk (quote _))) m)))
+                      m))
+            found (get idx probe (typed-set-new [:set [:map :keyword :symbol]]))]
+        (recur (+ j 1)
+               (loop [k 0 a acc]
+                 (if (< k (count found)) (recur (+ k 1) (conj a (merge-symbol (nth found k) y))) a))))
+      acc)))
+
+;; Natural join on the keys the first rows share (none shared: every pair), or the
+;; join on km, which maps a key of xrel to the key of yrel it must equal.
+(defn join-symbol
+  ([xrel [:set [:map :keyword :symbol]] yrel [:set [:map :keyword :symbol]]] [:set [:map :keyword :symbol]]
+   (if (or (zero? (count xrel)) (zero? (count yrel)))
+     (typed-set-new [:set [:map :keyword :symbol]])
+     (let [ks (shared-keys-symbol (nth xrel 0) (nth yrel 0))]
+       (join-by-symbol (index-symbol xrel ks) yrel ks (typed-map-new [:map :keyword :keyword]) false))))
+  ([xrel [:set [:map :keyword :symbol]] yrel [:set [:map :keyword :symbol]] km [:map :keyword :keyword]] [:set [:map :keyword :symbol]]
+   (let [ks (keys km)]
+     (join-by-symbol (index-symbol xrel ks) yrel ks km true))))

@@ -338,7 +338,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Kotoba (language). lang-s2's verification gate has three clauses (type hover,
   // marketplace distribution, diagnostic catalog); the one that needs a publisher
   // credential carries 1/3 of the step and is owner-gated.
-  nodes.push(roadmapNode("kotoba", "lang-s1-kotoba-987-surface-stdlib", { repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], state: "open", stateRef: "kotoba-lang#986 landed kotoba.lang.stdlib-set; it exports its generics (amu#1959, measured at 6c39b767); ^:private on records decided (kotoba-1045-private-metadata-on-records); the pinned amu 4ebbe9a7 (ADR 0419) makes select and project writable; join / rename / rename-keys / index wait on amu-map-key-enumeration-and-map-keys (docs/evidence/kotoba-1045-k987-map-keys-20261218)", covers: ["Q9 kotoba.set relations", "exported generics"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result", "amu-nested-collection-element-types", "amu-map-key-enumeration-and-map-keys"] }));
+  nodes.push(roadmapNode("kotoba", "lang-s1-kotoba-987-surface-stdlib", { repo: LANG, lockFiles: ["lang/surface-status.edn", "lang/q9-migration.edn", "native/native.json"], state: "open", stateRef: "kotoba-lang#986 landed kotoba.lang.stdlib-set; it exports its generics (amu#1959, measured at 6c39b767); ^:private on records decided (kotoba-1045-private-metadata-on-records); the pinned amu 3f4ab7b1 (ADR 0419 + 0420): select, project, rename-keys, rename, index and join written over [:set [:map :keyword V]] for every keyable V, Q9 kotoba.set off :blocked (docs/evidence/kotoba-1045-k987-relations-20261218); done is recorded with the merge commit", covers: ["Q9 kotoba.set relations", "exported generics"], prerequisites: ["amu-frontend-heads", "amu-generic-any-result", "amu-nested-collection-element-types", "amu-map-key-enumeration-and-map-keys"] }));
   // The hover and catalog parts landed in kotoba#1439 and are counted in maturity-data (+5.33);
   // the step delta left there (2.67) is the Marketplace third, so that node takes scale 1.
   nodes.push({ ...roadmapNode("kotoba", "lang-s2-kotoba-988-resident-lsp-diag", { repo: KOTOBA, lockFiles: ["tools/kotoba-lsp-server.mts", "tools/kotoba-host-diagnostic-catalog.mts", "tools/kotoba-host-diagnostic-catalog.json"], state: "done", stateRef: "kotoba#1439 merged 34c9a89c70c2917c0c4edf81741c5fa9dac88498: LSP 0.2.3 type hover (ADR 0417) and the host diagnostic catalog generated from amu 6c39b767 (161 codes, 166 heads); counted +5.33 diagnosticsToolingLsp", covers: ["LSP full type hover", "diagnostic catalog"] }), deltas: {} });
@@ -362,6 +362,9 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // i64-valued relations, rename, rename-keys, join with a key map and index have no spelling, so Q9
   // kotoba.set stays :blocked behind this node (select and project alone would be a smaller slice).
   nodes.push({ id: "amu-map-key-enumeration-and-map-keys", stack: "amu", title: "Map key enumeration (typed-map-keys / keys) for every keyable value type, and one-level collection map keys compared word by word ([:map [:map K V] [:set ..]] for clojure.set/index)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/30-lower.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1969 merged 3f4ab7b1 (ADR 0420): typed-map-keys and (keys m) on [:map :keyword V] for V :string :i64 :bool :keyword :symbol, in the reference's printed order; one-level collection map keys compared word by word, so [:map [:map :keyword :string] [:set [:map :keyword :string]]] checks and runs; enumerating collection keys stays E2105 / E2104 (was: 4ebbe9a7 E2105 / E2104)", covers: ["kotoba.set join / rename / rename-keys / index"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json" });
+  // Found while writing kotoba.set's relational half on 3f4ab7b1. Not a lang-s1 prerequisite: kotoba.set keeps
+  // its generic select private behind concrete exports (kotoba-1045-kotoba-set-select-export).
+  nodes.push({ id: "amu-exported-any-fn-param-generic-miscompile", stack: "amu", title: "A library that exports a generic with a [:fn [[:any] :bool]] parameter makes an importer's unrelated calls hang or trap", deltas: {}, bp: 0, effort: 4, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/30-lower.kotoba"], prerequisites: [], state: "open", stateRef: "repro on amu 3f4ab7b1 and 4ebbe9a7: lib (ns lib.s (:export [u ui sel])) with a generic union u, ui over [:set :i64] and the generic select sel; an entry calling (s/ui ..) times out (compiled exit 124, run ETIME); fine with sel private (defn-) or not exported", covers: ["exported generic select over [:fn [[:any] :bool]]"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-relations-20261218/receipt.json" });
   nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "done", stateRef: "amu#1962 merged 85fce332 (ADR 0415 slice 1: lidt, lgdt, CR3 and CR0 writes in the aiueos kernel object) and amu#1966 merged f948a99e (ADR 0418, slice 2: closed PVH entry artifact, booted on gad QEMU KVM and TCG with W^X 4 KiB tables); the exception stubs and the COM1 / debug-exit ports stay in m3_entry.S (ports wait on ADR 0400)", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   // Measured on amu 4ebbe9a7 (root c53235bd; docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218):
   // the rest of constraint amu-xg-scalar-and-legacy-provenance is amu work, so os-x86-kernel-codegen
@@ -1430,7 +1433,46 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems];
+  // lang-s1 closeout (KOTOBA-987): two open design choices in kotoba.set's relational half, decided by score.
+  // Costs and risks measured on the pinned amu 3f4ab7b1 (ADR 0419 + ADR 0420) with the stdlib_set_rel_test suite.
+  const s1Gain = itemGain(S1);
+  const REL = "kotoba-lang docs/evidence/kotoba-1045-k987-relations-20261218/receipt.json (amu 3f4ab7b1)";
+  const relItems = [
+    decide({
+      id: "kotoba-1045-kotoba-set-relation-value-types",
+      question: "Which relation shapes does kotoba.set's relational half (select, project, rename-keys, rename, index, join) cover, given that selfhost refuses template modules (E6023) and [:map :keyword :any] parameters?",
+      options: [
+        { id: "keyword-keys-keyable-values", title: "[:set [:map :keyword V]] for every keyable V (:i64 :bool :keyword :string :symbol): one concrete copy per V, generated from one template", gate: { features: NO_GATE },
+          metrics: agent(s1Gain, 6, 0.05, "every relation shape ADR 0420 enumerates; 1,024-pair join check and 6 mutants caught in stdlib_set_rel_test") },
+        { id: "two-value-types", title: "Only [:map :keyword :string] and [:map :keyword :i64] rows", gate: { features: NO_GATE },
+          metrics: { ...s1Gain, uncountedPoints: 3, cost: 3, risk: 0.05, riskRef: "keyword, bool and symbol valued relations stay unwritable; Q9 kotoba.set would leave :blocked with a hole", ownerGateClass: null } },
+        { id: "all-key-value-types", title: "Every keyable key type times every keyable value type (25 copies)", gate: { features: NO_GATE },
+          metrics: agent(s1Gain, 20, 0.15, "typed-map-keys enumerates only keyword-keyed maps (ADR 0420); the non-keyword copies of project / rename / join cannot be written") },
+        open("kotoba.set relation value types"),
+      ],
+      decidedOption: "keyword-keys-keyable-values",
+      linkedNodes: [S1, "amu-map-key-enumeration-and-map-keys"],
+      effect: "kotoba.set exports select-rel / project / rename-keys / rename / index / join for keyword-keyed rows of every keyable value type",
+      evidence: REL,
+    }),
+    decide({
+      id: "kotoba-1045-kotoba-set-select-export",
+      question: "How does kotoba.set export select, given that exporting a generic with a [:fn [[:any] :bool]] parameter makes an importer's other calls hang on amu 3f4ab7b1?",
+      options: [
+        { id: "concrete-over-private-generic", title: "A private generic select* with one concrete export per element type (select-i64 / -keyword / -symbol / -string and select-rel-V); the defect goes to amu as a new node", gate: { features: NO_GATE },
+          metrics: agent(s1Gain, 2, 0.1, "importers call concrete exports only; the defect stays recorded as amu-exported-any-fn-param-generic-miscompile and the generic export returns when it lands") },
+        { id: "export-generic", title: "Export the generic select", gate: { features: NO_GATE },
+          metrics: agent(s1Gain, 0.5, 1, "an importer's unrelated calls hang or trap (repro: lib exporting u / ui / sel; (s/ui ..) times out)") },
+        open("the select export (wait for amu)"),
+      ],
+      decidedOption: "concrete-over-private-generic",
+      linkedNodes: [S1, "amu-exported-any-fn-param-generic-miscompile"],
+      effect: "kotoba.set's select works for importers today without changing amu",
+      evidence: REL,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {

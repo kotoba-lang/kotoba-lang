@@ -161,7 +161,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-lsp-type-hover-source", "kotoba-1045-lsp-host-catalog-source",
     "kotoba-1045-amu-nested-vector-spelling", "kotoba-1045-amu-any-fn-param", "kotoba-1045-amu-collection-set-items",
     "kotoba-1045-lang-s3-publisher-keys",
-    "kotoba-1045-amu-keyword-key-order", "kotoba-1045-amu-collection-map-keys", "kotoba-1045-amu-collection-key-order-reads"]);
+    "kotoba-1045-amu-keyword-key-order", "kotoba-1045-amu-collection-map-keys", "kotoba-1045-amu-collection-key-order-reads",
+    "kotoba-1045-kotoba-set-relation-value-types", "kotoba-1045-kotoba-set-select-export"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -178,7 +179,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "closed-entry-artifact", "drop-dependency", "module-local-by-construction",
     "lsp-inference-adr0417", "generated-from-pinned-amu",
     "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
-    "printed-order-library", "word-compare-one-level", "refuse-order-reads"]);
+    "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -393,4 +394,35 @@ test("amu-map-key-enumeration-and-map-keys: its three design choices are decided
     "kotoba-1045-amu-collection-map-keys": { "word-compare-one-level": 126, "recursive-structural": 120, "leave-open": 110 },
     "kotoba-1045-amu-collection-key-order-reads": { "refuse-order-reads": 127, "seed-order": 118, "leave-open": 110 },
   });
+});
+
+test("lang-s1 closeout: kotoba.set's relational half has two design choices decided by score (amu 3f4ab7b1)", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const ids = ["kotoba-1045-kotoba-set-relation-value-types", "kotoba-1045-kotoba-set-select-export"];
+  const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
+  for (const d of items) {
+    assert.ok(d.linkedNodes.includes("lang-s1-kotoba-987-surface-stdlib"), d.input.decisionId);
+    assert.equal(d.computedBest, d.decidedOption, d.input.decisionId);
+    for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+    // A unique maximum: a tie would go to the owner.
+    const totals = Object.values(d.totals);
+    assert.equal(totals.filter((t) => t === Math.max(...totals)).length, 1, d.input.decisionId);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-kotoba-set-relation-value-types": { "keyword-keys-keyable-values": 124, "two-value-types": 83, "all-key-value-types": 114, "leave-open": 110 },
+    "kotoba-1045-kotoba-set-select-export": { "concrete-over-private-generic": 126, "export-generic": 100, "leave-open": 110 },
+  });
+});
+
+test("amu-exported-any-fn-param-generic-miscompile is an open amu node and not a lang-s1 prerequisite", () => {
+  const { nodes } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const n = byId.get("amu-exported-any-fn-param-generic-miscompile")!;
+  assert.equal(n.stack, "amu");
+  assert.equal(n.state, "open");
+  assert.equal(n.repo, "kotoba-lang/amu");
+  assert.equal(n.ownerGate, undefined);
+  assert.deepEqual(n.deltas, {});
+  assert.match(n.stateRef, /3f4ab7b1/);
+  assert.ok(!byId.get("lang-s1-kotoba-987-surface-stdlib")!.prerequisites.includes(n.id));
 });
