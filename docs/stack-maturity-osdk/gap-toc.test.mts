@@ -156,7 +156,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   assert.deepEqual(decisions.map((d) => d.input.decisionId), ["kotoba-1045-wave7-target", "kotoba-1045-amu-sir-capacity-655360", "kotoba-1045-adr0400-port-allowlist", "kotoba-1045-amu-s2-split", "kotoba-1045-amu-aarch64-sysreg-allowlist",
     "kotoba-1045-amu-uncalled-generic-check", "kotoba-1045-amu-element-type-variable", "kotoba-1045-amu-generic-as-value",
     "kotoba-1045-amu-generic-mutual-recursion", "kotoba-1045-amu-entry-generic-export", "kotoba-1045-amu-keyword-set-into",
-    "kotoba-1045-amu-x86-pvh-entry-shape"]);
+    "kotoba-1045-amu-x86-pvh-entry-shape", "kotoba-1045-lang-s2-s3-roadmap-dependency", "kotoba-1045-private-metadata-on-records"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -170,7 +170,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
   }
   assert.deepEqual(decisions.map((d) => d.decidedOption), ["agent-ceiling", "raise-655360", "no-change", "split-agent-and-owner-l1", "closed-list-in-adr",
     "element-type-set", "element-settled-any", "eta-expand", "cycle-provisional", "entry-refusal-intentional", "probe",
-    "closed-entry-artifact"]);
+    "closed-entry-artifact", "drop-dependency", "module-local-by-construction"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -263,4 +263,26 @@ test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependent
   const parts = nodes.filter((n) => n.id.startsWith("amu-s2-"));
   assert.equal(parts.length, 5);
   assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 9.6) < 1e-9);
+});
+
+test("lang-s1 waits on amu nested element types; lang-s2 / lang-s3 drop the roadmap dependency on it by score (msg_cc714c096b3c)", () => {
+  const { nodes, route, decisions } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const s1 = byId.get("lang-s1-kotoba-987-surface-stdlib")!;
+  assert.equal(s1.state, "open");
+  assert.ok(s1.prerequisites.includes("amu-nested-collection-element-types"));
+  const amu = byId.get("amu-nested-collection-element-types")!;
+  assert.equal(amu.stack, "amu");
+  assert.equal(amu.state, "open");
+  assert.equal(amu.ownerGate, undefined);
+  assert.ok(!byId.get("lang-s2-kotoba-988-resident-lsp-diag")!.prerequisites.includes(s1.id));
+  assert.deepEqual(byId.get("lang-s3-kotoba-989-io-registry-envelopes")!.prerequisites, ["lang-s2-kotoba-988-resident-lsp-diag"]);
+  // The agent ceiling is unchanged: the amu node is agent work, so lang-s1 stays reachable.
+  assert.equal(route.ceiling.kotoba.eng, 97.01);
+  const dep = decisions.find((d) => d.input.decisionId === "kotoba-1045-lang-s2-s3-roadmap-dependency")!;
+  assert.deepEqual(dep.totals, { "drop-dependency": 106, "keep-dependency": 102 });
+  assert.equal(dep.metrics["keep-dependency"]!.cost, 16); // lang-s1 (8) + amu-nested-collection-element-types (8)
+  const rec = decisions.find((d) => d.input.decisionId === "kotoba-1045-private-metadata-on-records")!;
+  assert.deepEqual(rec.totals, { "module-local-by-construction": 126, "amu-honours-private-on-records": 125, "leave-open": 110 });
+  for (const d of [dep, rec]) for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
 });

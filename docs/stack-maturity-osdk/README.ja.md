@@ -29,9 +29,16 @@
 
 | 領域 | 対象 | `#954` Eng / Full | `#963` W1–3 Eng / Full | `#968` W4 Eng / Full | `#970` W5 Eng / Full | `#973` W6 Eng / Full | `#984` W7 Eng / Full | **フォローアップ Eng Geo (Arith)** | **フォローアップ Full Geo (Arith)** | Level / TRL | Zero Dims | Eng Dijkstra (`-> 90+`) | Full Dijkstra (`-> 90+`) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
-| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`90.42`** (`90.44`) **`#2/10`** | **`57.97`** (`74.35`) `#10/10` | **`L3 / TRL 6`** | `none` | `90.42`（到達済み、`effort=0`） | `57.97 -> 95.90` (`effort=124`, `ownerGates=true`) |
+| `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`90.42`** (`90.44`) **`#2/10`** | **`57.97`** (`74.35`) `#10/10` | **`L3 / TRL 6`** | `none` | `90.42`（到達済み、`effort=0`） | `57.97 -> 93.02` (`effort=116`, `ownerGates=true`) |
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`94.96`** (`95.14`) **`#1/10`** | **`51.00`** (`77.91`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `94.96`（到達済み、`effort=0`） | `51.00 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
+
+### KOTOBA-1045 lang-s1 の Kotoba 側（KOTOBA-987、スコアは変わらない）
+
+- `kotoba.lang.stdlib-set` は総称関数 `union` / `difference` / `intersection` / `subset?` / `superset?` を export する（ライブラリは総称関数を export できる、amu#1959）。テストは 4 要素型 x 1,024 組で総称版も検査し、`fn-ref` で値として渡す 3 件を加えた。
+- pin した amu `6c39b767` では、入れ子のコレクション要素型（`[:set [:map :keyword :i64]]` など）と `[:fn [[:any] :bool]]` がすべて E2105 になる（`docs/evidence/kotoba-1045-k987-nested-element-types-20261218/receipt.json`）。そのため clojure.set の関係演算の半分は書けず、Q9 kotoba.set は `:blocked` のまま。新しい amu ノード `amu-nested-collection-element-types` を lang-s1 の前提に加えた。lang-s1 は open のまま。
+- 2 件の設計判断をスコアで決めた。(1) `kotoba-1045-lang-s2-s3-roadmap-dependency`: lang-s2 の lang-s1 への依存を外す（106 対 102）。技術的な依存ではないため。(2) `kotoba-1045-private-metadata-on-records`: record / protocol 名は export できない（E2005）ので、`^:private` は該当なしとし、拒否ケース `record_name_not_exportable.kotoba` で条件を固定する（126 対 125 対 110）。`:declaration-metadata` の `:missing` は空になった。
+- agent 上限（Kotoba Eng 97.01）は変わらない。Full Dijkstra は lang-s1 を経ずに 90 に届くようになり、`95.90 (effort=124)` から `93.02 (effort=116)` になった。
 
 ### KOTOBA-1045 ADR 0417 で反映した `main` マージ証拠（`amu#1965` `6c39b767`）
 
