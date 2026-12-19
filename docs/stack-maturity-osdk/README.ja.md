@@ -33,6 +33,20 @@
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
+### KOTOBA-1045 os-uefi-pe32-boot は amu 待ち（新ノード `amu-x86-uefi-pe32-application`）
+
+- C を使わない BOOTX64.EFI の部品は Kotoba で揃っている: `os/aiueos/kotoba/aiueos/uefi` の console / elf / memory / fs / exit / integrity と `loader-probe.kotoba`。ESP から KERNEL.ELF を読み、配置し、ExitBootServices を呼び、`kernel-jump-to` でカーネルへ飛ぶ。
+- ただし、これをビルドできるのは amu の nbb 経路だけ（ADR 0347）。ネイティブ seed（amu `9d1d20f7`）で 2026-12-19 に確かめた結果:
+  - `--target x86_64-aiueos-uefi-v1` は E1（そのターゲットがない）。
+  - kernel-v1 の成果物は `object|image|shared|pvh-entry|dll` で、PE32+ を書けるのは `x86_64-windows --artifact dll`（Windows コンソールの DLL）だけ。
+- ルールどおりこのノードを止め、amu の必要を新しいノード `amu-x86-uefi-pe32-application` として記録した。ネイティブ seed に UEFI アプリケーション（サブシステム 10、Microsoft x64 の 2 引数 `efi-main`、UEFI 組み込み関数、複数モジュール）を移す。`os-uefi-pe32-boot` はこれを前提にする。
+- 設計判断 `kotoba-1045-os-uefi-loader-route` で選んだ（同点なし）:
+  - amu を先に: 122。
+  - オブジェクト経路とアセンブリのサンク: 114。
+  - nbb 経路のビルドを数える: 70。Node が前提になるので数えない点になる。
+  - 保留: 110。
+- カーネルレーンの残りのノードは、推移的にすべて `os-uefi-pe32-boot` を待つ。AIUEOS の点数と agent 上限（63.94 / 34.27、73.87 / 38.47）は変わらない。
+
 ### KOTOBA-1045 os-aarch64-smp-kernel 完了（`kotoba#1441` `7bc6e262`、`kotoba#1442` `7c045923`）
 
 - `KERNEL_A64_O1.ELF`（sha256 `e18ab2d8…`、`.text` の 94.63% が Kotoba）は、Amu の `aarch64-aiueos-kernel-v1` オブジェクトをリンクした AArch64 EL1 カーネル。中身は次のとおり。
