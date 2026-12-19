@@ -294,7 +294,7 @@ interface OsLeverSpec {
 const OS_LEVERS: readonly OsLeverSpec[] = [
   { id: "os-x86-kernel-codegen", title: "Amu x86_64 kernel codegen surface on the AIUEOS route", surfaces: ["l0-amu-x86-64-kernel-codegen"], lockFiles: [OS_LOCK], state: "done", stateRef: "kotoba#1440 merged 1e229ac2: native/o1_kernel_codegen.kotoba (:string literals through private functions with string-length, :f64 arithmetic, the explicit :f64 export o1_tsc_ns) runs in KERNEL_M3_7735HS.ELF as kernel codegen stage bit 10, and the harness calls o1_tsc_ns as an :f64 extern-* (amu ADR 0424) with no m3_entry.S change; gad KVM + QEMU TCG exit 85 checks=163, 11/11 mutants, two negative controls exit 87; needs amu 9d1d20f7 or later. The 122 / 122 tie kotoba-1045-os-kernel-f64-call-site was decided by the owner as B (amu-f64-extern-first, item 1172, 2026-12-19; computeOwnerTies). Prerequisites: amu#1970 c8da87e3 (ADR 0421) and amu#1973 9d1d20f7 (ADR 0424); constraint amu-xg-scalar-and-legacy-provenance no longer blocks this surface", extraPrereqs: ["amu-x86-kernel-object-string-f64-export", "amu-x86-kernel-f64-extern-call"] },
   { id: "os-aarch64-smp-kernel", title: "AArch64 kernel codegen and SMP / MMIO / sysreg on the Amu route", surfaces: ["l0-amu-aarch64-kernel-codegen", "l0-amu-smp-mmio-sysreg"], lockFiles: [OS_LOCK], state: "done", stateRef: "kotoba#1441 merged 7bc6e262 + kotoba#1442 merged 7c045923: KERNEL_A64_O1.ELF (e18ab2d8, 94.63% Kotoba .text: the O1 modules, M3's O1 stages and native/o1_a64_smp_kernel.kotoba with MMU W^X via the ADR 0416 system registers, SMP atomics / CAS lock and PL011 MMIO) boots with 4 cores and powers off through PSCI; identical serial (6e082d00) on QEMU HVF on jacob-lan (Apple M4, the counted run, the same evidence class as x86 on gad KVM) and on QEMU TCG on gad and locally (foundation only): exit 85, checks=51, counter = plain = 80000, 4/4 mutants on HVF and TCG. Counted by decision kotoba-1045-os-a64-evidence-class (hvf-split-physical): l0-amu-smp-mmio-sysreg 14 -> 25 bp, l0-amu-aarch64-kernel-codegen 23 -> 26 bp; its bare-metal boot (4 bp) is os-aarch64-baremetal-boot, owner-gated under KOTOBA-296", physicalParts: { "l0-amu-aarch64-kernel-codegen": "os-aarch64-baremetal-boot" } },
-  { id: "os-uefi-pe32-boot", title: "UEFI PE32+ boot on the Amu route", surfaces: ["l1-uefi-pe32-boot"], lockFiles: [OS_LOCK], state: "open", stateRef: "qemu-only today" },
+  { id: "os-uefi-pe32-boot", title: "UEFI PE32+ boot on the Amu route", surfaces: ["l1-uefi-pe32-boot"], lockFiles: [OS_LOCK], state: "open", stateRef: "qemu-only today; waits on amu-x86-uefi-pe32-application (decision kotoba-1045-os-uefi-loader-route): the Kotoba loader modules (os/aiueos/kotoba/aiueos/uefi: console, elf, memory, fs, exit, integrity; loader-probe.kotoba) compile only on amu's nbb route, and the native seed on 9d1d20f7 has no x86_64-aiueos-uefi-v1 target (E1) and writes PE32+ only as an x86_64-windows DLL", extraPrereqs: ["amu-x86-uefi-pe32-application"] },
   { id: "os-cfree-pmm-vmm", title: "C-free PMM / VMM / W^X paging", surfaces: ["l2-pmm-vmm-wx-paging"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint aiueos-c-tcb-62392-loc" },
   // The handoff's "syscall/VFS/SMP" lever is two nodes: the OaC makes l3-vfs depend on
   // l2-storage-net, which depends on l2-sched, so one node would be a cycle.
@@ -388,6 +388,9 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Owner answer B on item 1172 (2026-12-19, tie kotoba-1045-os-kernel-f64-call-site): the kernel object calls its :f64
   // export o1_tsc_ns from Kotoba, not from m3_entry.S, so os-x86-kernel-codegen waits on this node.
   nodes.push({ id: "amu-x86-kernel-f64-extern-call", stack: "amu", title: "x86_64-aiueos-kernel-v1 object route: call an extern-* that takes or returns :f64 (System V xmm0..)", deltas: {}, bp: 0, effort: 4, repo: AMU, lockFiles: ["seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1973 merged 9d1d20f7 (ADR 0424): an extern-* declaration may take and return :f64 on the elf64-rel object; each :f64 argument goes in the next xmm register, each other argument in the System V register of its integer position, an :f64 result comes back from xmm0; an extern without :f64 keeps its bytes; at most six integer parameters beside an :f64 one, :f32 externs and :f64 externs on shared / pe32 / aarch64 stay E7102; ran linked on gad with C callees (was: c8da87e3 E7102)", covers: ["in-kernel :f64 call without assembly"], source: "owner answer B, item 1172 (2026-12-19); coordinator handoff msg_e5d5ea3ae1a4" });
+  // os-uefi-pe32-boot (2026-12-19): the native seed emits no UEFI application, so the C-free loader cannot be built
+  // on the selfhost route; the os node waits on this node (decision kotoba-1045-os-uefi-loader-route).
+  nodes.push({ id: "amu-x86-uefi-pe32-application", stack: "amu", title: "Native seed: x86_64-aiueos-uefi-v1 PE32+ EFI application (subsystem 10, two-arity efi-main on the Microsoft x64 entry, kernel-uefi-call*, kernel-load-ptr, kernel-system-table, kernel-uefi-alloc-region, kernel-jump-to; multi-module like --source-path), ported from the nbb route (ADRs 0291 / 0299 / 0318 / 0334)", deltas: {}, bp: 0, effort: 10, repo: AMU, lockFiles: ["seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "open", stateRef: "measured on amu 9d1d20f7 (2026-12-19): seed compile --target x86_64-aiueos-uefi-v1 -> E1 (no such target); kernel-v1 lists --artifact object|image|shared|pvh-entry|dll, and only --target x86_64-windows --artifact dll writes PE32+ (a 4096-byte DLL, Windows console subsystem); ADR 0347 keeps the UEFI application on the nbb route", covers: ["C-free UEFI loader on the selfhost route"], source: "KOTOBA-1045 kernel lane, os-uefi-pe32-boot probe 2026-12-19" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   // amu-s2's verification gate is a five-target matrix: aarch64 + SMP MMIO (ADR-0410 L1
@@ -1827,7 +1830,30 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items, ...a64Items];
+  // os-uefi-pe32-boot: which route builds the C-free UEFI loader. Probed on amu 9d1d20f7 (2026-12-19).
+  const uefi = itemGain("os-uefi-pe32-boot");
+  const UEFIEV = "amu 9d1d20f7 seed probes (2026-12-19): x86_64-aiueos-uefi-v1 E1; kernel-v1 artifacts object|image|shared|pvh-entry|dll; x86_64-windows dll writes a PE32+ DLL; ADR 0347 (UEFI application on the nbb route only)";
+  const uefiItems = [
+    decide({
+      id: "kotoba-1045-os-uefi-loader-route",
+      question: "How is the C-free BOOTX64.EFI loader (the Kotoba loader modules) built on the selfhost route, when the native seed emits no UEFI application?",
+      options: [
+        { id: "amu-uefi-application-first", title: "A new amu node: the native seed emits x86_64-aiueos-uefi-v1 PE32+ applications with the UEFI intrinsics; os-uefi-pe32-boot waits, then builds the loader from the existing modules", gate: { features: NO_GATE },
+          metrics: agent(uefi, 10, 0.05, "the intrinsics and the PE32+ writer exist (nbb route; seed DLL writer); the port has one consumer and a QEMU OVMF receipt on gad KVM") },
+        { id: "object-route-asm-thunks", title: "Compile the loader modules as kernel objects and link a PE32+ with zig lld-link, with an assembly Microsoft-x64 thunk for every firmware call", gate: { features: NO_GATE },
+          metrics: agent(uefi, 8, 0.4, "the firmware ABI would sit in assembly, one thunk per boot service, against os-asm-free-entry; the uefi intrinsics are gated to the uefi target, so the modules need rewriting") },
+        { id: "count-nbb-route", title: "Count the loader the nbb route builds", gate: { features: NO_GATE },
+          metrics: { ...uefi, uncountedPoints: uefi.engPoints + uefi.fullPoints, cost: 2, risk: 0.3, riskRef: "Node is a prerequisite of that build; the CDCI rule bars it from the native path, so its points do not count", ownerGateClass: null } },
+        open("the UEFI loader route"),
+      ],
+      decidedOption: "amu-uefi-application-first",
+      linkedNodes: ["amu-x86-uefi-pe32-application", "os-uefi-pe32-boot"],
+      effect: "os-uefi-pe32-boot waits on amu-x86-uefi-pe32-application; no assembly or Node in the loader's build",
+      evidence: UEFIEV,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items, ...a64Items, ...uefiItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {

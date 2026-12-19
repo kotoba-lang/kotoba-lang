@@ -169,7 +169,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope",
     "kotoba-1045-amu-generic-export-fix-or-refuse", "kotoba-1045-amu-generic-trial-stale-words",
     "kotoba-1045-amu-s4-third-lever-scope",
-    "kotoba-1045-os-a64-kernel-image", "kotoba-1045-os-a64-mmu-owner", "kotoba-1045-os-a64-evidence-class", "kotoba-1045-os-a64-physical-share"]);
+    "kotoba-1045-os-a64-kernel-image", "kotoba-1045-os-a64-mmu-owner", "kotoba-1045-os-a64-evidence-class", "kotoba-1045-os-a64-physical-share",
+    "kotoba-1045-os-uefi-loader-route"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -189,7 +190,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
     "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor",
     "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window", "loop-rotation-now",
-    "kotoba-el1-image", "kotoba-sysreg", "hvf-split-physical", "physical-4-agent-3"]);
+    "kotoba-el1-image", "kotoba-sysreg", "hvf-split-physical", "physical-4-agent-3", "amu-uefi-application-first"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -538,7 +539,7 @@ test("os-aarch64-smp-kernel is done on the HVF run, chosen by unique scores; its
   // No node on the agent route waits on the bare-metal part.
   for (const n of nodes) if (n.id !== bare.id) assert.ok(!n.prerequisites.includes(bare.id), n.id);
   const next = route.route.find((s) => s.nodeId === "os-uefi-pe32-boot")!;
-  assert.deepEqual(next.blockedBy, []);
+  assert.deepEqual(next.blockedBy, ["amu-x86-uefi-pe32-application"]); // [] until the native seed was found to emit no UEFI application
   assert.deepEqual(route.ceiling.aiueos, { eng: 73.87, full: 38.47 }); // 74.06 / 38.55 before the bare-metal part left the agent route
   const ev = decisions.find((d) => d.input.decisionId === "kotoba-1045-os-a64-evidence-class")!;
   assert.deepEqual(ev.totals, { "hvf-split-physical": 122, "tcg-split-physical": 70, "hold-node": 110 });
@@ -616,4 +617,24 @@ test("amu-s4 lever 3 is scored: loop rotation now, the register vector cache lat
   const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
   assert.equal(s4.state, "in-progress");
   assert.match(s4.stateRef, /ADR 0426/);
+});
+
+test("os-uefi-pe32-boot waits on amu-x86-uefi-pe32-application, chosen by a unique score", () => {
+  const { nodes, route, decisions } = computeGapToc(ROOT);
+  const amu = nodes.find((n) => n.id === "amu-x86-uefi-pe32-application")!;
+  assert.equal(amu.stack, "amu");
+  assert.equal(amu.state, "open");
+  assert.equal(requiresOwner(amu), false);
+  assert.match(amu.stateRef, /x86_64-aiueos-uefi-v1 -> E1/);
+  const os = nodes.find((n) => n.id === "os-uefi-pe32-boot")!;
+  assert.ok(os.prerequisites.includes(amu.id));
+  assert.equal(os.state, "open");
+  const ids = route.route.map((s) => s.nodeId);
+  assert.ok(ids.indexOf(amu.id) >= 0 && ids.indexOf(amu.id) < ids.indexOf(os.id));
+  assert.deepEqual(route.route.find((s) => s.nodeId === os.id)!.blockedBy, [amu.id]);
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-os-uefi-loader-route")!;
+  assert.deepEqual(d.totals, { "amu-uefi-application-first": 122, "object-route-asm-thunks": 114, "count-nbb-route": 70, "leave-open": 110 });
+  assert.equal(d.decidedOption, d.computedBest);
+  assert.ok(d.metrics["count-nbb-route"]!.uncountedPoints > 0, "a Node-built loader scores as uncounted");
+  assert.deepEqual(route.ceiling.aiueos, { eng: 73.87, full: 38.47 });
 });
