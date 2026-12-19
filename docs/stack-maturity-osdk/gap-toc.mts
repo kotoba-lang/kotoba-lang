@@ -413,7 +413,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // Owner decision 2026-12-18 (DECISIONS[1]): the static SIR capacity raise is approved
   // and same-kind raises are agent-decided under the safety bar, so this node has no gate.
   nodes.push({ id: "amu-sir-capacity-655360", stack: "amu", title: "Raise the amu static SIR capacity 589824 -> 655360 (seed/MEMORY-MAP override; MM-WORDS 32768000 < 2^25)", deltas: {}, bp: 0, effort: 1, repo: AMU, lockFiles: ["seed/MEMORY-MAP", "seed/00-ns-static.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1953 merged 2520130d: SIR 655360, MM-WORDS 32768000 < 2^25", covers: ["static SIR capacity"], source: "amu#1953; owner decision 2026-12-18" });
-  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "lever 3 amu#1975 merged 319956a8 (ADR 0426, x86_64 loop rotation: a back edge repeats the loop test): gad Embench geomean vs clang -O2 1.7543x -> 1.7248x (15 rounds), 1.7488x -> 1.7231x and 1.7651x -> 1.7340x (41 rounds each), rotating order, one-minute load 7-13; the register-resident vector cache stays open as a later lever; lever 2 amu#1972 merged d2048c13 (ADR 0423, a pure and / or test of a recur select folded to one branch): gad Embench geomean vs clang -O2 1.7650x -> 1.7488x (19, rotating-order run of 15 rounds, shared host; huff-freq 2.935 -> 2.547, the other 18 binaries byte-identical); lever 1 amu#1971 merged eac9068b (ADR 0422, one stack touch at startup): 1.819x -> 1.789x in a fixed-order run, 1.7889x -> 1.7650x in the same rotating run, empty-program page faults 246 -> 8; round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached; 2026-12-18 gad A/B (amu kotoba-1045-s4-backedge, not merged): back-edge fuel fusion 1.674x -> 1.696x and interval register sharing 1.762x -> 1.772x, cycles within ~1%; amu runs 1.3-15x the instructions of clang -O2 at IPC ~6-8, so the gap needs SIMD vectorization, in-place vector updates for provably dead vectors or inlining past the 48-temp limit", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
+  const s4 = roadmapNode("amu", "amu-s4-opt-regalloc-release-cli-qual", { repo: AMU, lockFiles: ["seed/opt", "bench/embench"], state: "in-progress", stateRef: "lever 4 parked unmerged (amu branch kotoba-1045-s4-lever4; decision kotoba-1045-amu-s4-lever4-adopt): the register vector cache measured 1.7567 -> 1.7659 and 1.7592 -> 1.7645 (41 rounds each, quiet gad), its pointer-only form 1.7603 / 1.7608, no gain; picojpeg-dct showed a front-end layout effect (starved dispatch slots 8.7M -> 39.7M at 3.4 % fewer instructions); a 16-byte loop-entry alignment probe measured 1.7566 -> 1.7509 once at load 7; amu-x86-uefi-pe32-application goes first (kotoba-1045-amu-uefi-vs-s4-order); lever 3 amu#1975 merged 319956a8 (ADR 0426, x86_64 loop rotation: a back edge repeats the loop test): gad Embench geomean vs clang -O2 1.7543x -> 1.7248x (15 rounds), 1.7488x -> 1.7231x and 1.7651x -> 1.7340x (41 rounds each), rotating order, one-minute load 7-13; the register-resident vector cache stays open as a later lever; lever 2 amu#1972 merged d2048c13 (ADR 0423, a pure and / or test of a recur select folded to one branch): gad Embench geomean vs clang -O2 1.7650x -> 1.7488x (19, rotating-order run of 15 rounds, shared host; huff-freq 2.935 -> 2.547, the other 18 binaries byte-identical); lever 1 amu#1971 merged eac9068b (ADR 0422, one stack touch at startup): 1.819x -> 1.789x in a fixed-order run, 1.7889x -> 1.7650x in the same rotating run, empty-program page faults 246 -> 8; round 2 amu#1953 merged 2520130d: 1.725878x / 1.753916x (19) and 1.587083x / 1.589406x (14) paired vs <= 1.20x, not reached; 2026-12-18 gad A/B (amu kotoba-1045-s4-backedge, not merged): back-edge fuel fusion 1.674x -> 1.696x and interval register sharing 1.762x -> 1.772x, cycles within ~1%; amu runs 1.3-15x the instructions of clang -O2 at IPC ~6-8, so the gap needs SIMD vectorization, in-place vector updates for provably dead vectors or inlining past the 48-temp limit", heldBy: "dispatch:ctx_f154b66e1ebb", covers: ["x86_64 Embench <=1.20x"] });
   nodes.push({ ...s4, prerequisites: ["amu-s2-aarch64-smp-mmio", "amu-sir-capacity-655360"] });
   nodes.push({ id: "amu-s5-dwarf-defcid-cache-ksl2", stack: "amu", title: "In-CLI DWARF variables/frames and the distributed DefCID build cache on native-typed and Linux CI", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["cli/dwarf", "cli/cache"], prerequisites: [], state: "done", stateRef: "amu#1961 merged ea6ccf52: live unwind through --dwarf frames, DefCID store reused across runners; native-typed --dwarf / --cache-dir case", covers: ["seed DWARF", "DefCID cache"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   nodes.push(roadmapNode("amu", "amu-s6-7735hs-physical-boot-signoff", { repo: AMU, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296", covers: ["hardwareValidationSignoff"], ownerGate: GATE.p5Physical }));
@@ -1853,7 +1853,76 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items, ...a64Items, ...uefiItems];
+  // amu-s4 lever 4: which lever comes next, decided by score over the register-resident vector cache and every lever
+  // measured on gad so far (coordinator dispatch task_389b0a4546e0), before any lever-4 code was written.
+  const s4l4 = itemGain("amu-s4-opt-regalloc-release-cli-qual");
+  const S4L4 = "gad Embench A/B measurements of ADR 0422, ADR 0423, ADR 0426 and the 2026-12-18 kotoba-1045-s4-backedge branch; edn-fir fir-frame disassembly on amu main 319956a8";
+  const s4Lever4Items = [
+    decide({
+      id: "kotoba-1045-amu-s4-fourth-lever",
+      question: "Which optimisation lever does amu-s4 take fourth, after loop rotation (amu#1975)?",
+      options: [
+        { id: "vector-cache-registers", title: "Hold a cached vector's item pointer in a register of a leaf function, allocated by loop weight against the locals; the vector handle's own weight no longer counts reads the cached fast path never makes", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 6, 0.4, "not measured; on main 319956a8 edn-fir's inner loop loads each of its two item pointers from the frame on every access, on the item load's address path, while the two vector handles hold rdi and rsi") },
+        { id: "simd-vectorization", title: "SIMD vectorization of reduction loops over vectors", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 15, 0.5, "not measured; needs bounds-check hoisting first, as for the first lever") },
+        { id: "inline-past-48-temps", title: "Inline calls whose callee exceeds the 48-temp limit", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 5, 0.5, "not measured; the hottest calls run 8 to 32 iterations of work each") },
+        { id: "in-place-dead-vectors", title: "Update a provably dead vector in place instead of copying it", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 4, 0.8, "measured upper bound: geomean 1.7979 against 1.7617, within noise") },
+        { id: "eager-pure-andor", title: "Fold every pure and / or of 2 to 4 operands", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 2, 0.6, "measured: geomean 1.777 -> 1.776, with nsichneu-net 1.077x, tar-cksum 1.034x and shellsort 1.028x slower") },
+        { id: "backedge-fuel-fusion", title: "Fuse the back edge's fuel charge into the loop test", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 3, 0.8, "measured 2026-12-18 (kotoba-1045-s4-backedge, not merged): geomean 1.674 -> 1.696, slower") },
+        { id: "interval-register-sharing", title: "Share registers between locals whose live intervals do not overlap", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 8, 0.8, "measured 2026-12-18 (kotoba-1045-s4-backedge, not merged): geomean 1.762 -> 1.772, slower") },
+        open("the fourth s4 lever"),
+      ],
+      decidedOption: "vector-cache-registers",
+      linkedNodes: ["amu-s4-opt-regalloc-release-cli-qual"],
+      effect: "the register vector cache was built and measured (kotoba-1045-amu-s4-lever4-adopt); it is not merged",
+      evidence: S4L4,
+    }),
+    decide({
+      id: "kotoba-1045-amu-s4-lever4-adopt",
+      question: "The register vector cache was built (amu branch kotoba-1045-s4-lever4, not merged) and measured on gad. Is it merged?",
+      options: [
+        { id: "merge-pointer-and-handle-discount", title: "Merge it as built: the pointer competes for any register, and a cached handle's register weight drops the reads its fast path never makes", gate: { features: NO_GATE },
+          metrics: agent({ engPoints: 0, fullPoints: 0 }, 2, 0.6, "measured, 2 x 41 rotating rounds on a quiet gad (load 0.5-1.2): geomean 1.7567 -> 1.7659 and 1.7592 -> 1.7645, slower; matmult-int 1.705 -> 1.410, huff-freq 2.662 -> 2.456, picojpeg-dct 2.330 -> 2.825 (front-end starved dispatch slots 8.7M -> 39.7M at 3.4 % fewer instructions, a layout effect), sglib-hash and shellsort +4 %; all 19 results equal") },
+        { id: "merge-pointer-only", title: "Merge the register pointer without the handle weight change", gate: { features: NO_GATE },
+          metrics: agent({ engPoints: 0, fullPoints: 0 }, 2, 0.4, "measured in the same runs: geomean 1.7603 and 1.7608 against 1.7567 and 1.7592, no gain; 4 binaries change (huff-freq -8 %, shellsort +4 %)") },
+        { id: "park", title: "Park it unmerged with its measurements; retry on top of loop-entry alignment", gate: { features: NO_GATE },
+          metrics: agent({ engPoints: 0, fullPoints: 0 }, 1, 0.05, "no change to amu main; the branch and the evidence stay; a 16-byte loop-entry alignment probe measured 1.7566 -> 1.7509 in one 41-round run while gad's load rose to 7") },
+      ],
+      decidedOption: "park",
+      linkedNodes: ["amu-s4-opt-regalloc-release-cli-qual"],
+      effect: "amu main is unchanged; lever 4 is parked with its measurements",
+      evidence: "gad abelf2 runs l4/ab-DE-41-1, l4/ab-DE-41-2 and l4/ab-F-41 (2026-12-19); perf stat de_no_dispatch_per_slot on picojpeg-dct",
+    }),
+  ];
+
+  // Order after #1016: the next amu-s4 lever or amu-x86-uefi-pe32-application, which the AIUEOS kernel lane waits on
+  // (coordinator handoff msg_688973702ba1). The route ranks amu-s4 first because the UEFI node carries no points of its
+  // own; its gain here is the lane it unblocks (itemGain of os-uefi-pe32-boot, as in kotoba-1045-os-uefi-loader-route).
+  const orderItems = [
+    decide({
+      id: "kotoba-1045-amu-uefi-vs-s4-order",
+      question: "After lever 4 is parked, does the amu worker take the next amu-s4 lever or amu-x86-uefi-pe32-application?",
+      options: [
+        { id: "uefi-application-first", title: "amu-x86-uefi-pe32-application next; amu-s4 resumes after it", gate: { features: NO_GATE },
+          metrics: agent(uefi, 10, 0.05, "the node's own estimate (effort 10); it unblocks os-uefi-pe32-boot and every later kernel node") },
+        { id: "s4-lever-first", title: "The next amu-s4 lever (loop-entry alignment) first", gate: { features: NO_GATE },
+          metrics: agent(s4l4, 3, 0.4, "one 41-round probe: 1.7566 -> 1.7509 at load 7; the node needs 1.20x and stands at about 1.75x") },
+        open("the order"),
+      ],
+      decidedOption: "uefi-application-first",
+      linkedNodes: ["amu-x86-uefi-pe32-application", "amu-s4-opt-regalloc-release-cli-qual"],
+      effect: "the amu worker takes amu-x86-uefi-pe32-application next",
+      evidence: "gap-toc route on kotoba-lang 719f02cb (amu-s4 rank 1 at weight 5.53, amu-x86-uefi-pe32-application rank 2 at 23.04)",
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items, ...a64Items, ...uefiItems, ...s4Lever4Items, ...orderItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
