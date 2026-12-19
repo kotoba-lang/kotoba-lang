@@ -280,7 +280,7 @@ interface OsLeverSpec {
 
 /** AIUEOS levers: groups of compat surfaces that land as one change in one repo. */
 const OS_LEVERS: readonly OsLeverSpec[] = [
-  { id: "os-x86-kernel-codegen", title: "Amu x86_64 kernel codegen surface on the AIUEOS route", surfaces: ["l0-amu-x86-64-kernel-codegen"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-xg-scalar-and-legacy-provenance; :implemented-partial. Its amu prerequisite is done: amu#1970 merged c8da87e3 (ADR 0421) admits :string values and :f64 exports on the kernel object route (stopped 2026-12-18 at amu 4ebbe9a7 with E7102, docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218)", extraPrereqs: ["amu-x86-kernel-object-string-f64-export"] },
+  { id: "os-x86-kernel-codegen", title: "Amu x86_64 kernel codegen surface on the AIUEOS route", surfaces: ["l0-amu-x86-64-kernel-codegen"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-xg-scalar-and-legacy-provenance; :implemented-partial. Its amu prerequisites are done: amu#1970 merged c8da87e3 (ADR 0421) admits :string values and :f64 exports on the kernel object route (stopped 2026-12-18 at amu 4ebbe9a7 with E7102, docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218), and amu#1973 merged 9d1d20f7 (ADR 0424) lets a kernel object call an extern-* taking or returning :f64 (owner answer B on item 1172, 2026-12-19: the in-kernel o1_tsc_ns call waits for amu, no m3_entry.S lines)", extraPrereqs: ["amu-x86-kernel-object-string-f64-export", "amu-x86-kernel-f64-extern-call"] },
   { id: "os-aarch64-smp-kernel", title: "AArch64 kernel codegen and SMP / MMIO / sysreg on the Amu route", surfaces: ["l0-amu-aarch64-kernel-codegen", "l0-amu-smp-mmio-sysreg"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-no-aarch64-kernel-et-rel" },
   { id: "os-uefi-pe32-boot", title: "UEFI PE32+ boot on the Amu route", surfaces: ["l1-uefi-pe32-boot"], lockFiles: [OS_LOCK], state: "open", stateRef: "qemu-only today" },
   { id: "os-cfree-pmm-vmm", title: "C-free PMM / VMM / W^X paging", surfaces: ["l2-pmm-vmm-wx-paging"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint aiueos-c-tcb-62392-loc" },
@@ -373,6 +373,9 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // the rest of constraint amu-xg-scalar-and-legacy-provenance is amu work, so os-x86-kernel-codegen
   // (and the serial kernel lane behind it) waits on this node. No owner gate: it is compiler work.
   nodes.push({ id: "amu-x86-kernel-object-string-f64-export", stack: "amu", title: "x86_64-aiueos-kernel-v1 object route: admit :string values and :f64-typed exports (xg-scalar E7102 today)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/70-x86_64-linux.kotoba", "seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1970 merged c8da87e3 (ADR 0421): a private function may take and return :string; string literals are [length u64][bytes] in .text and string-length is inline; an explicit export of at most five parameters takes and returns :f64 by System V (xmm0..), qualified on elf64-rel; :string exports, other string ops and :f64 exports on shared / pe32 stay refused (was: 4ebbe9a7 E7102)", covers: ["xg-scalar E7102 :string/:f64 on the kernel object route"], source: "kotoba-lang docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218" });
+  // Owner answer B on item 1172 (2026-12-19, tie kotoba-1045-os-kernel-f64-call-site): the kernel object calls its :f64
+  // export o1_tsc_ns from Kotoba, not from m3_entry.S, so os-x86-kernel-codegen waits on this node.
+  nodes.push({ id: "amu-x86-kernel-f64-extern-call", stack: "amu", title: "x86_64-aiueos-kernel-v1 object route: call an extern-* that takes or returns :f64 (System V xmm0..)", deltas: {}, bp: 0, effort: 4, repo: AMU, lockFiles: ["seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1973 merged 9d1d20f7 (ADR 0424): an extern-* declaration may take and return :f64 on the elf64-rel object; each :f64 argument goes in the next xmm register, each other argument in the System V register of its integer position, an :f64 result comes back from xmm0; an extern without :f64 keeps its bytes; at most six integer parameters beside an :f64 one, :f32 externs and :f64 externs on shared / pe32 / aarch64 stay E7102; ran linked on gad with C callees (was: c8da87e3 E7102)", covers: ["in-kernel :f64 call without assembly"], source: "owner answer B, item 1172 (2026-12-19); coordinator handoff msg_e5d5ea3ae1a4" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   // amu-s2's verification gate is a five-target matrix: aarch64 + SMP MMIO (ADR-0410 L1
@@ -1613,7 +1616,59 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items];
+  // amu-x86-kernel-f64-extern-call (owner answer B, item 1172): how a kernel object calls an :f64 extern, decided by
+  // score; measured on the amu candidate over main d2048c13.
+  const fext = itemGain("amu-x86-kernel-f64-extern-call");
+  const ADR0424 = "amu ADR 0424 (kernel object :f64 extern calls), probes on the amu candidate over main d2048c13, linked and run on gad";
+  const f64ExternItems = [
+    decide({
+      id: "kotoba-1045-amu-kernel-f64-extern-abi",
+      question: "How does a kernel object pass :f64 arguments to an extern-* and take an :f64 result from it?",
+      options: [
+        { id: "sysv-xmm-call", title: "System V: each :f64 argument in the next xmm register (movq from its slot), each other argument in the register of its integer position, the result from xmm0 by movq", gate: { features: NO_GATE },
+          metrics: agent(fext, 2, 0.05, "C callees declared with double: o1_tsc_ns() 2000.0, fscale(x, k), fmix(a, x, b, y, c) = 22337 and an eight-parameter h6 ran linked on gad; externs without :f64 keep their bytes (sha256 7f960ede of an eight-integer extern object)") },
+        { id: "raw-bits-gpr", title: "The bit pattern in the general register of its position, as inside", gate: { features: NO_GATE },
+          metrics: agent(fext, 1, 0.35, "every callee must be declared with integer parameters; a double prototype such as the kernel's o1_tsc_ns silently reads the wrong register") },
+        open("the :f64 extern ABI"),
+      ],
+      decidedOption: "sysv-xmm-call",
+      linkedNodes: ["amu-x86-kernel-f64-extern-call", "os-x86-kernel-codegen"],
+      effect: "a kernel object calls o1_tsc_ns and other :f64 C or Kotoba functions without assembly",
+      evidence: ADR0424,
+    }),
+    decide({
+      id: "kotoba-1045-amu-kernel-f64-extern-stack",
+      question: "What happens to an :f64 extern whose integer arguments overflow the six System V registers?",
+      options: [
+        { id: "refuse-past-six-integers", title: "Refuse it (E7102): at most six integer parameters beside an :f64 one, so no stack argument is passed beside an xmm one", gate: { features: NO_GATE },
+          metrics: agent(fext, 1, 0.05, "no known callee needs it (o1_tsc_ns takes none); the eight-parameter limit stays; refused with nothing written") },
+        { id: "stack-classification", title: "Classify each argument and push the integer overflow on the stack, as System V does", gate: { features: NO_GATE },
+          metrics: agent(fext, 4, 0.2, "a second push order beside the existing one, exercised by no probe of the node") },
+        open("the overflow rule"),
+      ],
+      decidedOption: "refuse-past-six-integers",
+      linkedNodes: ["amu-x86-kernel-f64-extern-call"],
+      effect: "an :f64 extern call never mixes stack and xmm arguments",
+      evidence: ADR0424,
+    }),
+    decide({
+      id: "kotoba-1045-amu-kernel-f64-extern-scope",
+      question: "Where may an extern-* take or return a float?",
+      options: [
+        { id: "elf64-rel-f64-only", title: "The x86_64 elf64-rel object only, :f64 only; :f32 externs and :f64 externs on the shared, pe32 and aarch64 object modes stay E7102", gate: { features: NO_GATE },
+          metrics: agent(fext, 1, 0.05, "the kernel lane links elf64-rel objects only; the same scope as the ADR 0421 :f64 export wrapper") },
+        { id: "all-object-modes", title: "Also the shared and pe32 modes, :f32 too, and the aarch64 object (d0.. / s0..)", gate: { features: NO_GATE },
+          metrics: agent(fext, 8, 0.3, "three more calling sequences, each needing its own linked run; no consumer on the route") },
+        open("the float extern scope"),
+      ],
+      decidedOption: "elf64-rel-f64-only",
+      linkedNodes: ["amu-x86-kernel-f64-extern-call"],
+      effect: "only the route the kernel lane uses gains the call",
+      evidence: ADR0424,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
@@ -1644,10 +1699,89 @@ export function computeDesignDecisionsAsDecided(nodes: readonly GapNode[]): Desi
   }
 }
 
-export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees; decisions: DesignDecision[] } {
+/**
+ * A scored decision whose highest total tied. design-decision-policy sends a tie to the owner, asked once with the
+ * scores; the owner's answer is recorded here beside the recomputed totals. The answer may be any option, not only a
+ * tied one. It grants no authority and changes no gate.
+ */
+export interface OwnerTieOutcome {
+  readonly decisionId: string;
+  readonly question: string;
+  readonly metrics: Readonly<Record<string, GapMetrics>>;
+  readonly totals: Readonly<Record<string, number>>;
+  readonly tiedOptions: readonly string[];
+  readonly ownerDecidedOption: string;
+  readonly ownerAnswer: string;
+  readonly source: "owner 2026-12-19 item 1172";
+  readonly linkedNodes: readonly string[];
+  readonly effect: string;
+  readonly policyRef: typeof DESIGN_DECISION_POLICY_REF;
+}
+
+function ownerTie(spec: { id: string; question: string; options: { id: string; metrics: GapMetrics }[]; ownerDecidedOption: string; ownerAnswer: string; linkedNodes: string[]; effect: string }): OwnerTieOutcome {
+  const metrics: Record<string, GapMetrics> = {};
+  const totals: Record<string, number> = {};
+  for (const o of spec.options) {
+    const m: GapMetrics = { ...o.metrics, engPoints: round2(o.metrics.engPoints), fullPoints: round2(o.metrics.fullPoints), uncountedPoints: round2(o.metrics.uncountedPoints) };
+    metrics[o.id] = m;
+    const sc = canonicalScores(m);
+    totals[o.id] = CRITERION_IDS.reduce((a, c) => a + DESIGN_DEFAULT_WEIGHTS[c] * sc[c], 0);
+  }
+  const top = Math.max(...Object.values(totals));
+  const tiedOptions = Object.keys(totals).filter((k) => totals[k] === top).sort();
+  if (tiedOptions.length < 2) throw Error(`${spec.id}: no tie (${tiedOptions[0]}); a unique maximum is an agent decision`);
+  if (!(spec.ownerDecidedOption in totals)) throw Error(`${spec.id}: the owner's answer ${spec.ownerDecidedOption} is not an option`);
+  return { decisionId: spec.id, question: spec.question, metrics, totals, tiedOptions, ownerDecidedOption: spec.ownerDecidedOption, ownerAnswer: spec.ownerAnswer,
+    source: "owner 2026-12-19 item 1172", linkedNodes: spec.linkedNodes, effect: spec.effect, policyRef: DESIGN_DECISION_POLICY_REF };
+}
+
+/** The two ties of item 1172 the owner answered on 2026-12-19 (event e22292), with the totals they were asked with. */
+export function computeOwnerTies(nodes: readonly GapNode[]): OwnerTieOutcome[] {
+  const itemGain = (node: string) => {
+    const open = nodes.map((n) => (n.id === node ? { ...n, state: "open" as const } : n));
+    const openSum = ceilingSum(computeGapRoute(open));
+    const held = computeGapRoute(withGate(open, [node], ITEM_OPEN_GATE));
+    return { engPoints: openSum.eng - ceilingSum(held).eng, fullPoints: openSum.full - ceilingSum(held).full };
+  };
+  const agent = (gain: { engPoints: number; fullPoints: number }, cost: number, risk: number, riskRef: string): GapMetrics =>
+    ({ ...gain, uncountedPoints: 0, cost, risk, riskRef, ownerGateClass: null });
+  const open: GapMetrics = { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change; the node is never done", ownerGateClass: null };
+  const kernel = itemGain("os-x86-kernel-codegen");
+  const s4 = itemGain("amu-s4-opt-regalloc-release-cli-qual");
+  return [
+    ownerTie({
+      id: "kotoba-1045-os-kernel-f64-call-site",
+      question: "Inside the all-Kotoba kernel, who calls the :f64 export o1_tsc_ns? (amu c8da87e3 refused an :f64 extern-* with E7102.) A fourth option, counting the node with the :string and :f64 helpers only, scored 119.",
+      options: [
+        { id: "asm-call-site", metrics: agent(kernel, 4, 0.2, "about 6 lines in m3_entry.S call o1_tsc_ns via xmm0 / xmm1 (210 -> about 216 code lines, ceiling 220), against os-asm-free-entry") },
+        { id: "amu-f64-extern-first", metrics: agent(kernel, 10, 0.05, "a new amu node for :f64 extern-* calls; the kernel waits, then the Kotoba harness calls the export with no assembly") },
+        { id: "leave-open", metrics: open },
+      ],
+      ownerDecidedOption: "amu-f64-extern-first",
+      ownerAnswer: "B: amu の対応を待ってから進める",
+      linkedNodes: ["os-x86-kernel-codegen", "amu-x86-kernel-f64-extern-call"],
+      effect: "amu-x86-kernel-f64-extern-call is added before os-x86-kernel-codegen; m3_entry.S gains no :f64 call lines",
+    }),
+    ownerTie({
+      id: "kotoba-1045-amu-s4-vs-miscompile-order-rescored",
+      question: "After amu-s4 levers 1 and 2 (geomean 1.7889 -> 1.7650 -> 1.7488 against clang -O2, rotating order), does the amu worker continue amu-s4 or fix amu-exported-any-fn-param-generic-miscompile first? The remaining s4 cost was re-measured at 20 or more (the original 14).",
+      options: [
+        { id: "s4-first", metrics: agent(s4, 20, 0.15, "each merged lever bought about 1%; the 1.20 target needs about 31% more, through large backend changes (register allocation across the vector cache, recur argument order, bounds-check hoisting, SIMD)") },
+        { id: "miscompile-first", metrics: agent(itemGain("amu-exported-any-fn-param-generic-miscompile"), 4, 0.05, "repro on amu 3f4ab7b1 (kotoba-lang docs/evidence/kotoba-1045-k987-relations-20261218); no route points") },
+        { id: "leave-open", metrics: open },
+      ],
+      ownerDecidedOption: "miscompile-first",
+      ownerAnswer: "b: 先に不具合を直す",
+      linkedNodes: ["amu-s4-opt-regalloc-release-cli-qual", "amu-exported-any-fn-param-generic-miscompile"],
+      effect: "the amu worker takes amu-x86-kernel-f64-extern-call, then the miscompile node, then amu-s4 lever 3",
+    }),
+  ];
+}
+
+export function computeGapToc(repoRoot: string): { nodes: GapNode[]; route: GapRoute; trees: TocTrees; decisions: DesignDecision[]; ownerTies: OwnerTieOutcome[] } {
   const nodes = deriveGapNodes(repoRoot);
   const route = computeGapRoute(nodes);
-  return { nodes, route, trees: buildTocTrees(nodes, route), decisions: computeDesignDecisionsAsDecided(nodes) };
+  return { nodes, route, trees: buildTocTrees(nodes, route), decisions: computeDesignDecisionsAsDecided(nodes), ownerTies: computeOwnerTies(nodes) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
