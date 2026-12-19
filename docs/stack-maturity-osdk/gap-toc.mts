@@ -390,7 +390,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   nodes.push({ id: "amu-x86-kernel-f64-extern-call", stack: "amu", title: "x86_64-aiueos-kernel-v1 object route: call an extern-* that takes or returns :f64 (System V xmm0..)", deltas: {}, bp: 0, effort: 4, repo: AMU, lockFiles: ["seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1973 merged 9d1d20f7 (ADR 0424): an extern-* declaration may take and return :f64 on the elf64-rel object; each :f64 argument goes in the next xmm register, each other argument in the System V register of its integer position, an :f64 result comes back from xmm0; an extern without :f64 keeps its bytes; at most six integer parameters beside an :f64 one, :f32 externs and :f64 externs on shared / pe32 / aarch64 stay E7102; ran linked on gad with C callees (was: c8da87e3 E7102)", covers: ["in-kernel :f64 call without assembly"], source: "owner answer B, item 1172 (2026-12-19); coordinator handoff msg_e5d5ea3ae1a4" });
   // os-uefi-pe32-boot (2026-12-19): the native seed emits no UEFI application, so the C-free loader cannot be built
   // on the selfhost route; the os node waits on this node (decision kotoba-1045-os-uefi-loader-route).
-  nodes.push({ id: "amu-x86-uefi-pe32-application", stack: "amu", title: "Native seed: x86_64-aiueos-uefi-v1 PE32+ EFI application (subsystem 10, two-arity efi-main on the Microsoft x64 entry, kernel-uefi-call*, kernel-load-ptr, kernel-system-table, kernel-uefi-alloc-region, kernel-jump-to; multi-module like --source-path), ported from the nbb route (ADRs 0291 / 0299 / 0318 / 0334)", deltas: {}, bp: 0, effort: 10, repo: AMU, lockFiles: ["seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "open", stateRef: "measured on amu 9d1d20f7 (2026-12-19): seed compile --target x86_64-aiueos-uefi-v1 -> E1 (no such target); kernel-v1 lists --artifact object|image|shared|pvh-entry|dll, and only --target x86_64-windows --artifact dll writes PE32+ (a 4096-byte DLL, Windows console subsystem); ADR 0347 keeps the UEFI application on the nbb route", covers: ["C-free UEFI loader on the selfhost route"], source: "KOTOBA-1045 kernel lane, os-uefi-pe32-boot probe 2026-12-19" });
+  nodes.push({ id: "amu-x86-uefi-pe32-application", stack: "amu", title: "Native seed: x86_64-aiueos-uefi-v1 PE32+ EFI application (subsystem 10, two-arity efi-main on the Microsoft x64 entry, kernel-uefi-call*, kernel-load-ptr, kernel-system-table, kernel-uefi-alloc-region, kernel-jump-to; multi-module like --source-path), ported from the nbb route (ADRs 0291 / 0299 / 0318 / 0334)", deltas: {}, bp: 0, effort: 10, repo: AMU, lockFiles: ["seed/74-x86_64-aiueos-object.kotoba"], prerequisites: [], state: "in-progress", heldBy: "dispatch:ctx_7de5f58d7f91", stateRef: "part A amu#1976 merged 0061f0c9 (ADR 0427): --target x86_64-aiueos-uefi-v1 writes a PE32+ EFI application (subsystem 10, efi-main entry parking ImageHandle / SystemTable at context +0x40 / +0x48) with kernel-system-table, kernel-load-ptr and kernel-uefi-call2/4/6; booted on gad QEMU 8.2.2 OVMF KVM (six firmware vendor prints, ResetSystem exit 0); parts B (jump-to, regions, ucs2 / guid / bytes-literal) and C (multi-module, loader probe) open (decision kotoba-1045-amu-uefi-pr-split); before: measured on amu 9d1d20f7 (2026-12-19): seed compile --target x86_64-aiueos-uefi-v1 -> E1 (no such target); kernel-v1 lists --artifact object|image|shared|pvh-entry|dll, and only --target x86_64-windows --artifact dll writes PE32+ (a 4096-byte DLL, Windows console subsystem); ADR 0347 keeps the UEFI application on the nbb route", covers: ["C-free UEFI loader on the selfhost route"], source: "KOTOBA-1045 kernel lane, os-uefi-pe32-boot probe 2026-12-19" });
   nodes.push({ id: "amu-adr0400-port-allowlist", stack: "amu", title: "Add out-u8 COM1 (0x3f8..) and 0xf4 to the ADR 0400 literal port allowlist (saves about 25 asm lines)", deltas: {}, bp: 0, effort: 2, repo: AMU, lockFiles: ["docs/adr/0400-literal-output-ports-for-the-aiueos-object-route.md"], prerequisites: [], state: "blocked", stateRef: "E7107 today", covers: ["assembly-free entry: port allowlist decision"], source: "coordinator handoff 2026-12-18", ownerGate: GATE.portAllowlist });
   nodes.push({ id: "amu-s1-f1f2f3-and-lean4-verify", stack: "amu", title: "Signed aarch64 F3, cross-host F1=F2=F3 equality and an eleventh Lean 4 backend proof package", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["proofs/lean", "seed/bootstrap"], prerequisites: [], state: "done", stateRef: "amu#1954 merged 8bd14b37: signed F1=F2=F3, cross-host equality, Lean 4 package 11", covers: ["F1=F2=F3", "Lean4 10pkg"], source: "maturity-data.mts (step landed; its deltas are in the amu scores)" });
   // amu-s2's verification gate is a five-target matrix: aarch64 + SMP MMIO (ADR-0410 L1
@@ -1922,7 +1922,59 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items, ...a64Items, ...uefiItems, ...s4Lever4Items, ...orderItems];
+  // amu-x86-uefi-pe32-application part A (amu ADR 0427): three design choices, decided by score before the PR.
+  const UEFIA = "amu kotoba-1045-uefi-app 167fccf8 (ADR 0427): the console example refused E7107 by the ADR 0400 allowlist; the firmware example booted on gad OVMF KVM (six vendor prints, ResetSystem exit 0); llvm-objdump of the image reads only context +8, +0x40 and +0x48";
+  const uefiAItems = [
+    decide({
+      id: "kotoba-1045-amu-uefi-pr-split",
+      question: "How does amu-x86-uefi-pe32-application land: one PR, or three PRs each with its own OVMF boot?",
+      options: [
+        { id: "three-prs", title: "A: target, PE32+ writer, efi-main entry, system-table, load-ptr, uefi-call2/4/6; B: jump-to, scratch / alloc regions, ucs2 / guid / bytes-literal; C: multi-module builds and the loader-probe boot", gate: { features: NO_GATE },
+          metrics: agent(uefi, 10, 0.1, "each PR boots on gad OVMF with its own acceptance; a failed slice reverts alone") },
+        { id: "one-pr", title: "All of it in one PR, accepted by the loader-probe boot", gate: { features: NO_GATE },
+          metrics: agent(uefi, 10, 0.3, "one review over the writer, ten intrinsics and multi-module builds; a failure in the loader probe blocks all of it") },
+        open("the node's PR split"),
+      ],
+      decidedOption: "three-prs",
+      linkedNodes: ["amu-x86-uefi-pe32-application"],
+      effect: "part A lands first; parts B and C follow on the same node",
+      evidence: UEFIA,
+    }),
+    decide({
+      id: "kotoba-1045-amu-uefi-context-slots",
+      question: "Where does the EFI entry park ImageHandle and SystemTable for kernel-system-table?",
+      options: [
+        { id: "context-words", title: "Context words +0x40 / +0x48 of the 80-byte object context", gate: { features: NO_GATE },
+          metrics: agent(uefi, 1, 0.05, "the words are zero and unread on the object route (llvm-objdump of the image: only +8, +0x40, +0x48); no data layout changes") },
+        { id: "data-cells", title: "Two new data cells after the context", gate: { features: NO_GATE },
+          metrics: agent(uefi, 3, 0.1, "every cell offset after +80 moves, so every existing object's data layout changes") },
+        { id: "explicit-parameter", title: "No kernel-system-table: pass the table as a parameter", gate: { features: NO_GATE },
+          metrics: agent(uefi, 4, 0.3, "the loader modules call (system-table) inside helpers (console, memory, fs, exit) and would need rewriting") },
+        open("the context slots"),
+      ],
+      decidedOption: "context-words",
+      linkedNodes: ["amu-x86-uefi-pe32-application"],
+      effect: "kernel-system-table reads context +0x48",
+      evidence: UEFIA,
+    }),
+    decide({
+      id: "kotoba-1045-amu-uefi-acceptance",
+      question: "The ADR 0291 console example marks progress on ports 0xe9 and 0xf4, outside the ADR 0400 allowlist (E7107). What is part A's acceptance boot?",
+      options: [
+        { id: "firmware-conout-module", title: "A new example reports each check through ConOut->OutputString with the firmware's vendor string and ends with ResetSystem(EfiResetShutdown)", gate: { features: NO_GATE },
+          metrics: agent(uefi, 1, 0.05, "booted on gad OVMF KVM: six vendor prints, QEMU exit 0 before its timeout; the allowlist is unchanged") },
+        { id: "amend-allowlist", title: "Add 0xe9 and 0xf4 to the ADR 0400 allowlist and boot the console example", gate: { gateId: "amu-adr0400-port-allowlist" },
+          metrics: { ...uefi, uncountedPoints: 0, cost: 2, risk: 0.1, riskRef: "widens the port-write surface ADR 0400 bounded; GATE_INVENTORY#amu-adr0400-port-allowlist owner-hold, no change for now", ownerGateClass: "a" } },
+        open("part A's acceptance"),
+      ],
+      decidedOption: "firmware-conout-module",
+      linkedNodes: ["amu-x86-uefi-pe32-application", "amu-adr0400-port-allowlist"],
+      effect: "the allowlist stays unchanged; examples/aiueos-uefi-firmware.kotoba is part A's acceptance",
+      evidence: UEFIA,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items, ...a64Items, ...uefiItems, ...s4Lever4Items, ...orderItems, ...uefiAItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
