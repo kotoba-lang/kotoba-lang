@@ -165,8 +165,8 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(compReport.dijkstraFullMaturity.totalEffort, 106);
     assert.equal(compReport.dijkstraFullMaturity.includesOwnerGates, true);
 
-    // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15), Wave 7 Eng Readiness 63.26 after kotoba#1440 os-x86-kernel-codegen (63.07 after kotoba#1438, 62.39 before; #8/10; Wave 6 was 59.94),
-    // Full Maturity 33.98 (33.90 after kotoba#1438, 33.61 before) (#9/10, L2 / TRL 4), aiueos#553 (Gate K CTS/VTS subset, 3/4 after aiueos#556 voided the main-table-only K4 Green-Cross pass, + 11-Gate A-K, 22 child receipts, 31/0/5;
+    // AIUEOS: strictly honors KOTOBA-296 (hardwareGateScore=0, hardwareDrivers<=15), Wave 7 Eng Readiness 63.94 after kotoba#1441 os-aarch64-smp-kernel (63.26 after kotoba#1440 os-x86-kernel-codegen, 63.07 after kotoba#1438, 62.39 before; #8/10; Wave 6 was 59.94),
+    // Full Maturity 34.27 (33.98 after kotoba#1440, 33.90 after kotoba#1438, 33.61 before) (#9/10, L2 / TRL 4), aiueos#553 (Gate K CTS/VTS subset, 3/4 after aiueos#556 voided the main-table-only K4 Green-Cross pass, + 11-Gate A-K, 22 child receipts, 31/0/5;
     // Comet Q pre-flight blocked-unverified-inventory, not counted) & kotoba#1430 (O1 17 objects / 133 exports, 11/11 mutants) merged,
     // O1 -> O2 P5 -> O3 -> O4 -> O5
     const aiueosRaw = OS_DOMAIN.subjects[0]!;
@@ -175,7 +175,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(aiueosRaw.scores["hardwareDrivers"]! <= 15);
     assert.equal(aiueosRaw.scores["hardwareDrivers"], 15);
     assert.equal(aiueosRaw.scores["externalProductionSlo"], 8);
-    assert.equal(aiueosRaw.scores["kernelMemoryIsolation"], 83.38);
+    assert.equal(aiueosRaw.scores["kernelMemoryIsolation"], 88.23);
     assert.equal(aiueosRaw.scores["schedIpcSyscallAbi"], 76);
     assert.equal(aiueosRaw.scores["securityVerifiedBoot"], 82);
     assert.equal(aiueosRaw.scores["runtimeAppCompat"], 80);
@@ -184,22 +184,22 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(aiueosRaw.evidenceBasis.includes("kotoba#1430 (1a2a5ee52a33dae613ff85a30be168e8b5935715"));
     assert.ok(aiueosRaw.evidenceBasis.includes("status=blocked-unverified-inventory"));
     assert.deepEqual(osReport.targetScore.zeroDimensions, ["hardwareGateScore"]);
-    assert.equal(osReport.targetScore.engineeringReadiness, 63.26);
-    assert.equal(osReport.targetScore.engineeringReadinessArithmetic, 72.23);
+    assert.equal(osReport.targetScore.engineeringReadiness, 63.94);
+    assert.equal(osReport.targetScore.engineeringReadinessArithmetic, 73.14);
     assert.equal(osReport.targetScore.engineeringRank, 8);
-    assert.equal(osReport.targetScore.fullWorldClassMaturity, 33.98);
-    assert.equal(osReport.targetScore.fullWorldClassMaturityArithmetic, 58.58);
+    assert.equal(osReport.targetScore.fullWorldClassMaturity, 34.27);
+    assert.equal(osReport.targetScore.fullWorldClassMaturityArithmetic, 59.31);
     assert.equal(osReport.targetScore.fullMaturityRank, 9);
     assert.equal(osReport.targetScore.maturityLevel, "L2");
     assert.equal(osReport.targetScore.trl, "TRL 4");
     assert.equal(osReport.dijkstraEngineering.reachedTarget, false);
-    assert.equal(osReport.dijkstraEngineering.endScore, 67.78);
+    assert.equal(osReport.dijkstraEngineering.endScore, 68.12);
     assert.equal(osReport.dijkstraEngineering.totalEffort, 16);
     assert.equal(osReport.dijkstraEngineering.includesOwnerGates, false);
     assert.equal(osReport.dijkstraEngineering.blockedByKotoba296Cap, true);
     assert.deepEqual(osReport.dijkstraEngineering.stepIds, ["os-o1-cfree-kernel-smp-abi"]);
     assert.equal(osReport.dijkstraFullMaturity.reachedTarget, true);
-    assert.equal(osReport.dijkstraFullMaturity.endScore, 95.88);
+    assert.equal(osReport.dijkstraFullMaturity.endScore, 96.27);
     assert.equal(osReport.dijkstraFullMaturity.totalEffort, 156);
     assert.equal(osReport.dijkstraFullMaturity.includesOwnerGates, true);
     assert.deepEqual(osReport.dijkstraFullMaturity.stepIds, [

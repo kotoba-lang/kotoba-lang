@@ -34,7 +34,7 @@ test("start scores are the maturity-data scoreVector values, not copies", () => 
     amu: stackScore("amu", []),
     aiueos: stackScore("aiueos", []),
   });
-  assert.deepEqual(r.start.aiueos, { eng: 63.26, full: 33.98 }); // 63.07 / 33.90 before os-x86-kernel-codegen
+  assert.deepEqual(r.start.aiueos, { eng: 63.94, full: 34.27 }); // 63.26 / 33.98 before os-aarch64-smp-kernel, 63.07 / 33.90 before os-x86-kernel-codegen
 });
 
 test("an owner-gated node, or one that needs one, never appears on the agent route", () => {
@@ -101,11 +101,11 @@ test("no KOTOBA-296 inflation: agent ceiling keeps hardwareDrivers <= 15 and the
   }
 });
 
-test("compat surface deltas: 36 surfaces, 911 remaining bp, each dimension's headroom shared exactly", () => {
+test("compat surface deltas: 36 surfaces, 897 remaining bp, each dimension's headroom shared exactly", () => {
   const surfaces = readCompatSurfaces(ROOT);
   assert.equal(surfaces.length, 36);
   assert.equal(surfaces.reduce((a, s) => a + s.weightBp, 0), 1000);
-  assert.equal(surfaces.reduce((a, s) => a + s.strictBp, 0), 89); // 85 before os-x86-kernel-codegen (l0-amu-x86-64-kernel-codegen 21 -> 25)
+  assert.equal(surfaces.reduce((a, s) => a + s.strictBp, 0), 103); // 89 before os-aarch64-smp-kernel (smp-mmio-sysreg 14 -> 25, aarch64-kernel-codegen 23 -> 26); 85 before os-x86-kernel-codegen (21 -> 25)
   const d = osSurfaceDeltas(surfaces);
   const os = currentScores("aiueos");
   const perDim = new Map<string, number>();
@@ -114,7 +114,7 @@ test("compat surface deltas: 36 surfaces, 911 remaining bp, each dimension's hea
     perDim.set(x.dimension, (perDim.get(x.dimension) ?? 0) + x.delta);
     rem += x.remainingBp;
   }
-  assert.equal(rem, 911);
+  assert.equal(rem, 897);
   for (const [dim, total] of perDim) assert.ok(Math.abs(total - (100 - os[dim]!)) < 1e-9, dim);
   assert.equal(surfaceDimension("l9-cts-vts-android-vm-oracle"), "oracleVerificationCi");
 });
@@ -168,7 +168,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever", "kotoba-1045-amu-s4-vs-miscompile-order", "kotoba-1045-amu-s4-second-lever",
     "kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope",
     "kotoba-1045-amu-generic-export-fix-or-refuse", "kotoba-1045-amu-generic-trial-stale-words",
-    "kotoba-1045-amu-s4-third-lever-scope"]);
+    "kotoba-1045-amu-s4-third-lever-scope",
+    "kotoba-1045-os-a64-kernel-image", "kotoba-1045-os-a64-mmu-owner", "kotoba-1045-os-a64-evidence-class", "kotoba-1045-os-a64-physical-share"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -187,7 +188,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
     "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
     "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor",
-    "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window", "loop-rotation-now"]);
+    "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window", "loop-rotation-now",
+    "kotoba-el1-image", "kotoba-sysreg", "hvf-split-physical", "physical-4-agent-3"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -251,9 +253,9 @@ test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both th
   const amu = nodes.find((n) => n.id === "amu-s2-aarch64-smp-mmio")!;
   assert.equal(requiresOwner(amu), false);
   const ids = route.route.map((e) => e.nodeId);
-  // done since amu#1967: off the route, and the OS kernel lever stays on it
+  // done since amu#1967, and the OS kernel lever since kotoba#1441: both off the route
   assert.equal(amu.state, "done");
-  assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && ids.includes("os-aarch64-smp-kernel"));
+  assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("os-aarch64-smp-kernel"));
   const kernel = nodes.find((n) => n.id === "os-aarch64-smp-kernel")!;
   assert.equal(requiresOwner(kernel), false);
   assert.deepEqual(kernel.prerequisites.filter((p) => p.startsWith("amu-")), ["amu-s2-aarch64-smp-mmio"]);
@@ -263,7 +265,7 @@ test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both th
 test("the Wave 7 target equals the recomputed agent ceiling and counts no owner-gated points", () => {
   const { route, decisions } = computeGapToc(ROOT);
   assert.deepEqual(wave7Target(route), { kotoba: route.ceiling.kotoba.eng, amu: route.ceiling.amu.eng, aiueos: route.ceiling.aiueos.eng });
-  assert.deepEqual(wave7Target(route), { kotoba: 94.78, amu: 97.96, aiueos: 74.06 }); // kotoba 97.01 before lang-s3 left the route (kotoba-1045-lang-s3-publisher-keys)
+  assert.deepEqual(wave7Target(route), { kotoba: 94.78, amu: 97.96, aiueos: 73.87 }); // aiueos 74.06 before os-aarch64-baremetal-boot left the route; kotoba 97.01 before lang-s3 left the route (kotoba-1045-lang-s3-publisher-keys)
   assert.equal(decisions[0]!.metrics["agent-ceiling"]!.uncountedPoints, 0);
   assert.ok(decisions[0]!.metrics["flat-98"]!.uncountedPoints > 0);
 });
@@ -514,9 +516,38 @@ test("os-x86-kernel-codegen is done (kotoba#1440 1e229ac2); the owner's B answer
   assert.equal(tie.ownerDecidedOption, "amu-f64-extern-first");
   assert.deepEqual([...tie.tiedOptions].sort(), ["amu-f64-extern-first", "asm-call-site"]);
   assert.ok(!route.route.some((s) => s.nodeId === "os-x86-kernel-codegen"));
-  const next = route.route.find((s) => s.nodeId === "os-aarch64-smp-kernel")!;
+  assert.equal(nodes.find((n) => n.id === "os-aarch64-smp-kernel")!.state, "done"); // the next node; done since kotoba#1441
+});
+
+test("os-aarch64-smp-kernel is done on the HVF run, chosen by unique scores; its bare-metal part is owner-gated and uncounted", () => {
+  const { nodes, route, decisions } = computeGapToc(ROOT);
+  const os = nodes.find((n) => n.id === "os-aarch64-smp-kernel")!;
+  assert.equal(os.state, "done");
+  assert.match(os.stateRef, /kotoba#1441 merged 7bc6e262/);
+  assert.match(os.stateRef, /QEMU HVF on jacob-lan/);
+  assert.deepEqual(os.deltas, { kernelMemoryIsolation: 0 });
+  assert.equal(os.bp, 0);
+  const bare = nodes.find((n) => n.id === "os-aarch64-baremetal-boot")!;
+  assert.equal(bare.state, "blocked");
+  assert.equal(bare.bp, 4);
+  assert.deepEqual(bare.prerequisites, ["os-aarch64-smp-kernel"]);
+  assert.equal(requiresOwner(bare), true);
+  assert.equal(classifyGate(bare.ownerGate!.features), "b");
+  assert.ok(bare.deltas.kernelMemoryIsolation! > 0);
+  assert.ok(!route.route.some((s) => s.nodeId === "os-aarch64-baremetal-boot" || s.nodeId === "os-aarch64-smp-kernel"));
+  // No node on the agent route waits on the bare-metal part.
+  for (const n of nodes) if (n.id !== bare.id) assert.ok(!n.prerequisites.includes(bare.id), n.id);
+  const next = route.route.find((s) => s.nodeId === "os-uefi-pe32-boot")!;
   assert.deepEqual(next.blockedBy, []);
-  assert.deepEqual(route.ceiling.aiueos, { eng: 74.06, full: 38.55 });
+  assert.deepEqual(route.ceiling.aiueos, { eng: 73.87, full: 38.47 }); // 74.06 / 38.55 before the bare-metal part left the agent route
+  const ev = decisions.find((d) => d.input.decisionId === "kotoba-1045-os-a64-evidence-class")!;
+  assert.deepEqual(ev.totals, { "hvf-split-physical": 122, "tcg-split-physical": 70, "hold-node": 110 });
+  assert.equal(ev.computedBest, "hvf-split-physical");
+  assert.equal(ev.decidedOption, ev.computedBest);
+  assert.ok(ev.metrics["tcg-split-physical"]!.uncountedPoints > 0, "TCG in strict is scored as uncounted");
+  const share = decisions.find((d) => d.input.decisionId === "kotoba-1045-os-a64-physical-share")!;
+  assert.deepEqual(share.totals, { "physical-4-agent-3": 126, "physical-3-agent-4": 96, "fractional-bp": 117 });
+  assert.equal(share.decidedOption, share.computedBest);
 });
 
 test("amu-x86-kernel-f64-extern-call is done (ADR 0424), decided by unique scores; os-x86-kernel-codegen waits on it (owner answer B)", () => {

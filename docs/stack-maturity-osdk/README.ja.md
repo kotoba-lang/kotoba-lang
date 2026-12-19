@@ -33,6 +33,34 @@
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
+### KOTOBA-1045 os-aarch64-smp-kernel 完了（`kotoba#1441` `7bc6e262`、`kotoba#1442` `7c045923`）
+
+- `KERNEL_A64_O1.ELF`（sha256 `e18ab2d8…`、`.text` の 94.63% が Kotoba）は、Amu の `aarch64-aiueos-kernel-v1` オブジェクトをリンクした AArch64 EL1 カーネル。中身は次のとおり。
+  - O1 の 3 モジュールと M3 の O1 ステージ（x86_64 と同じソース）。
+  - `native/o1_a64_smp_kernel.kotoba`: ADR 0416 のシステムレジスタで MMU を W^X 付きで有効にし、SMP のアトミックと CAS ロックを使い、PL011 に MMIO で書く。
+  - 生成したハーネス。
+  - 75 行のエントリ。
+- 4 コアで起動し、自分で `AIUEOS_A64_EXIT code=85` を出してから PSCI `SYSTEM_OFF` で電源を切る（セミホスティングは HVF で動かないため置き換えた）。
+- 計測。次の 3 か所でシリアル出力が同一（`6e082d00…`）: exit 85、`checks=51`、`counter = plain = 80000`。変異体 4/4 を HVF と TCG の両方で捕捉した。
+  - jacob-lan（Apple M4、Lab LAN Mac mini）の QEMU HVF。4 vCPU が実コアで動く。数えるのはこの実行。
+  - gad の QEMU TCG。
+  - ローカルの QEMU TCG。
+  - TCG は foundation のみ。
+- どの実行を strict に数えるかは設計判断 `kotoba-1045-os-a64-evidence-class` のスコアで決めた（同点なし）。
+  - HVF の実行で数え、ベアメタル分を分離: 122。
+  - TCG で数える: 70。TCG を strict に入れると数えない点になるため。
+  - 保留: 110。
+  - HVF は x86 の gad KVM と同じ証拠クラス（コーディネーター判断、2026-12-19）。
+- ベアメタルの AArch64 起動は新しいノード `os-aarch64-baremetal-boot`（4 bp）に分けた。オーナーゲート区分 b（`hardware-power-and-cabling`、KOTOBA-296）で、agent 経路に載らず、数えない。
+  - 分け方 7 bp を 3 / 4 にした理由: strict bp は整数なので、半分ずつを数える側に不利な向きに丸めた。設計判断 `kotoba-1045-os-a64-physical-share` で 126、ほかの案は 96 と 117。
+- x86 の前例を確認した: `l0-amu-x86-64-kernel-codegen` の残り項目は xg-scalar E7102 と F1=F2=F3 だけで、物理起動を挙げていない。そのため同じ分割はしない。
+- コンパチ面の変更:
+  - `l0-amu-smp-mmio-sysreg` は strict 14 から 25 bp にし、`gap-kind` を `:closed` にした。
+  - `l0-amu-aarch64-kernel-codegen` は strict 23 から 26 bp にした。
+  - strict の合計は `89 -> 103 / 1000 bp`。
+- kernelMemoryIsolation は `83.38 -> 88.23`（残り 48 bp のうち 14 bp × 余地 16.62）。ロードマップ `os-o1-cfree-kernel-smp-abi` のこの次元の差分は 100 を超えないよう `14 -> 11.77` にした。
+- AIUEOS Eng `63.26 -> 63.94`、Full `33.98 -> 34.27`。agent 上限は `74.06 / 38.55 -> 73.87 / 38.47`（ベアメタル分が経路から外れたため）。次のノードは `os-uefi-pe32-boot`。
+
 ### KOTOBA-1045 os-x86-kernel-codegen 完了（`kotoba#1440` `1e229ac2`）
 
 - `native/o1_kernel_codegen.kotoba` を `KERNEL_M3_7735HS.ELF` に入れた。amu ADR 0421 / 0424 で使えるようになった次のものを使う。
