@@ -34,7 +34,7 @@ test("start scores are the maturity-data scoreVector values, not copies", () => 
     amu: stackScore("amu", []),
     aiueos: stackScore("aiueos", []),
   });
-  assert.deepEqual(r.start.aiueos, { eng: 63.07, full: 33.9 });
+  assert.deepEqual(r.start.aiueos, { eng: 63.26, full: 33.98 }); // 63.07 / 33.90 before os-x86-kernel-codegen
 });
 
 test("an owner-gated node, or one that needs one, never appears on the agent route", () => {
@@ -101,11 +101,11 @@ test("no KOTOBA-296 inflation: agent ceiling keeps hardwareDrivers <= 15 and the
   }
 });
 
-test("compat surface deltas: 36 surfaces, 915 remaining bp, each dimension's headroom shared exactly", () => {
+test("compat surface deltas: 36 surfaces, 911 remaining bp, each dimension's headroom shared exactly", () => {
   const surfaces = readCompatSurfaces(ROOT);
   assert.equal(surfaces.length, 36);
   assert.equal(surfaces.reduce((a, s) => a + s.weightBp, 0), 1000);
-  assert.equal(surfaces.reduce((a, s) => a + s.strictBp, 0), 85);
+  assert.equal(surfaces.reduce((a, s) => a + s.strictBp, 0), 89); // 85 before os-x86-kernel-codegen (l0-amu-x86-64-kernel-codegen 21 -> 25)
   const d = osSurfaceDeltas(surfaces);
   const os = currentScores("aiueos");
   const perDim = new Map<string, number>();
@@ -114,7 +114,7 @@ test("compat surface deltas: 36 surfaces, 915 remaining bp, each dimension's hea
     perDim.set(x.dimension, (perDim.get(x.dimension) ?? 0) + x.delta);
     rem += x.remainingBp;
   }
-  assert.equal(rem, 915);
+  assert.equal(rem, 911);
   for (const [dim, total] of perDim) assert.ok(Math.abs(total - (100 - os[dim]!)) < 1e-9, dim);
   assert.equal(surfaceDimension("l9-cts-vts-android-vm-oracle"), "oracleVerificationCi");
 });
@@ -455,7 +455,7 @@ test("amu-x86-kernel-object-string-f64-export is done (amu#1970 c8da87e3, ADR 04
   assert.match(amu.stateRef, /amu#1970 merged c8da87e3/);
   const os = byId.get("os-x86-kernel-codegen")!;
   assert.ok(os.prerequisites.includes(amu.id));
-  assert.equal(os.state, "open");
+  assert.equal(os.state, "done");
   const ids = ["kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope", "kotoba-1045-amu-kernel-string-ops"];
   const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
   for (const d of items) {
@@ -499,6 +499,23 @@ test("amu-s4 lever 2 merged (amu#1972 d2048c13, ADR 0423), chosen by a unique sc
   assert.deepEqual(d.totals, { "recur-select-andor": 122, "eager-pure-andor": 107, "vector-cache-registers": 111, "simd-vectorization": 103, "inline-past-48-temps": 108, "leave-open": 110 });
 });
 
+test("os-x86-kernel-codegen is done (kotoba#1440 1e229ac2); the owner's B answer is the outcome of its 122 / 122 tie", () => {
+  const { nodes, route, ownerTies } = computeGapToc(ROOT);
+  const os = nodes.find((n) => n.id === "os-x86-kernel-codegen")!;
+  assert.equal(os.state, "done");
+  assert.match(os.stateRef, /kotoba#1440 merged 1e229ac2/);
+  assert.match(os.stateRef, /kotoba-1045-os-kernel-f64-call-site/);
+  assert.deepEqual(os.deltas, { kernelMemoryIsolation: 0 });
+  assert.equal(os.bp, 0);
+  const tie = ownerTies.find((t) => t.decisionId === "kotoba-1045-os-kernel-f64-call-site")!;
+  assert.equal(tie.ownerDecidedOption, "amu-f64-extern-first");
+  assert.deepEqual([...tie.tiedOptions].sort(), ["amu-f64-extern-first", "asm-call-site"]);
+  assert.ok(!route.route.some((s) => s.nodeId === "os-x86-kernel-codegen"));
+  const next = route.route.find((s) => s.nodeId === "os-aarch64-smp-kernel")!;
+  assert.deepEqual(next.blockedBy, []);
+  assert.deepEqual(route.ceiling.aiueos, { eng: 74.06, full: 38.55 });
+});
+
 test("amu-x86-kernel-f64-extern-call is done (ADR 0424), decided by unique scores; os-x86-kernel-codegen waits on it (owner answer B)", () => {
   const { nodes, decisions } = computeGapToc(ROOT);
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -509,7 +526,7 @@ test("amu-x86-kernel-f64-extern-call is done (ADR 0424), decided by unique score
   assert.match(amu.stateRef, /ADR 0424/);
   const os = byId.get("os-x86-kernel-codegen")!;
   assert.ok(os.prerequisites.includes(amu.id));
-  assert.equal(os.state, "open");
+  assert.equal(os.state, "done");
   const ids = ["kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope"];
   const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
   for (const d of items) {
