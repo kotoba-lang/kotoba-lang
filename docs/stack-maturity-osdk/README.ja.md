@@ -33,6 +33,20 @@
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
 | `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
 
+### KOTOBA-1045 os-x86-kernel-codegen 完了（`kotoba#1440` `1e229ac2`）
+
+- `native/o1_kernel_codegen.kotoba` を `KERNEL_M3_7735HS.ELF` に入れた。amu ADR 0421 / 0424 で使えるようになった次のものを使う。
+  - `:string` のリテラルを private 関数に渡し、`string-length` で長さを測る。
+  - `:f64` の演算と、明示的な `:f64` の export `o1_tsc_ns`。
+- ハーネスのカーネルコード生成ステージ（bit 10、マスク `2047`）は `o1_tsc_ns` を `:f64` の `extern-*` として呼ぶ（引数は xmm0 / xmm1、戻り値は xmm0）。`m3_entry.S` は変えていない（210 行）。
+  - これは同点 `kotoba-1045-os-kernel-f64-call-site`（122 対 122、保留 110）に対するオーナーの回答 B（amu を待つ、item 1172、2026-12-19）の結果で、ノードの `stateRef` に記録した。
+- amu は `9d1d20f7` 以降が必要。`c8da87e3` はハーネスのオブジェクトを E7102 で拒否する。
+- 計測（gad KVM とローカル QEMU TCG）:
+  - どちらも exit 85、`checks=163`。変異体は `11/11` を捕捉し、NIC なしの対照は exit 87。
+  - 負の対照 2 件はどちらも exit 87: 識別文字列を変えた場合と、`o1_tsc_ns` の引数を入れ替えた場合（`kcg.f64x.order` だけが失敗）。
+- コンパチ面 `l0-amu-x86-64-kernel-codegen` を strict 21 から 25 bp にし、`gap-kind` を `:closed` にした。制約 `amu-xg-scalar-and-legacy-provenance` はこの面を塞がなくなった（WebView と Awai アプリは引き続き塞ぐ）。strict の合計は `85 -> 89 / 1000 bp`。
+- kernelMemoryIsolation は `82 -> 83.38`（この次元の残り 52 bp のうち 4 bp × 余地 18）。AIUEOS Eng `63.07 -> 63.26`、Full `33.90 -> 33.98`。agent 上限（74.06 / 38.55）は変わらない。次のノード `os-aarch64-smp-kernel` は前提がなくなった。
+
 ### KOTOBA-1045 lang-s1 完了（KOTOBA-987、kotoba-lang#1006 `4e89b65b`）
 
 - `native/native.json` の amu を `3f4ab7b1`（amu#1969、ADR 0420）に更新した。以前の 27 プローブは変わらず、マップキーの 4 件の拒否は通るようになった（`docs/evidence/kotoba-1045-amu-3f4ab7b1-pin-20261218/receipt.json`）。
@@ -272,7 +286,7 @@
 - [`compute.mts`](compute.mts): デュアルスコア計算・TOC ボトルネック・Dijkstra 最短工数経路・リポジトリ整合性検証（`lang/surface-status.edn`, `native/native.json` stdlib 12 スイート + ツーリング 2 スイート, `tools/kotoba-pkg-registry.mts` & `tools/kotoba-fmt-lint.mts` & `tools/kotoba-conformance-runner.mts` & `tools/kotoba-async-io-host.mts` & `tools/kotoba-d6-slo-kit.mts` 実在確認, `lang/aiueos-aosp-compat-ontology.kotoba`, `docs/maturity.md`）
 - [`gap-toc.mts`](gap-toc.mts): 残ギャップのオントロジー（KOTOBA-1045, item 1172）。`GapNode`（スタック・次元別デルタ・工数・リポジトリとロックファイル・前提・状態・オーナーゲート）を `maturity-data.mts` のロードマップと `scoreVector`、`lang/aiueos-aosp-compat-ontology.kotoba` の 36 CompatSurface（残り 915 bp を次元ごとの余地に按分）から導出し、CRT / EC / FRT / NBR / PRT / TT を `GapNode` に結び付け、ADR-0012 型の多経路 Dijkstra（重み = 工数 ÷ 得点、待ち・競合ペナルティ付き）で agent 経路・並列レーン・スタック別上限・オーナーのみが供給できる点数を計算する。オーナーゲート付きノードと、それを推移的に前提とするノードは経路に載らず、点数にも数えない。KOTOBA-296 の上限（hardwareDrivers <= 15、hardwareGateScore = 0）は経路上でも維持する。提案専用で、権限を与えず、`maturity-data.mts` の点数も変えない
 - 設計判断オブジェクト（`computeDesignDecisions`、オーナー 2026-12-18 常設指示「常に設計判断は オントロジー化して、score を計算して判断」）: west-manifest `design-decision-policy.mts`（#403、2026-12-18.1）の `DesignDecisionInput` 形状で出力する。design-default 基準の 0..10 整数スコアは、gap モデルの選択肢別指標（agent が数えられる Eng/Full 点、数えない点、工数、リスク、オーナーゲート区分）から固定写像 `canonicalScores` で導出し、重み付き合計の一意最大を採る。4 判断: (1) Wave 7 目標 = 再計算した agent 上限（Kotoba 97.01 / Amu 97.96 / AIUEOS 74.06 Eng、オーナーゲート分は別管理で非計上）、(2) amu 静的 SIR 容量 589824 -> 655360 承認（`compiler-static-capacity-raise`、agent 規則判断）、(3) ADR 0400 ポート許可リストは当面変更なし（owner-hold）、(4) amu-s2 を agent ノード（aarch64+SMP MMIO、Wasm32）とオーナーゲート L1 ノード（Windows c、iOS b、Android 実機 b）に分割
-- [`gap-toc.test.mts`](gap-toc.test.mts): 再計算の決定性、オーナーゲートの隔離（注入テストを含む）、前提順序、KOTOBA-296 非膨張、915 bp 按分の厳密性、`classifyGate` の写し、TOC ツリーの参照整合性
+- [`gap-toc.test.mts`](gap-toc.test.mts): 再計算の決定性、オーナーゲートの隔離（注入テストを含む）、前提順序、KOTOBA-296 非膨張、911 bp 按分の厳密性、`classifyGate` の写し、TOC ツリーの参照整合性
 - [`maturity.test.mts`](maturity.test.mts): 正例・Wave 1–7 証拠整合性・リポジトリ整合性・ロードマップ上限 (`<= 100`)・Fail-Closed 負例テスト（重み != 1000 bp、スコア範囲外、KOTOBA-296 混同 3 種、Dijkstra 非正工数、依存循環）
 
 ```text
