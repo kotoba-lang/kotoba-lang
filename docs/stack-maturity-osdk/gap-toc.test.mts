@@ -165,7 +165,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-keyword-key-order", "kotoba-1045-amu-collection-map-keys", "kotoba-1045-amu-collection-key-order-reads",
     "kotoba-1045-kotoba-set-relation-value-types", "kotoba-1045-kotoba-set-select-export",
     "kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope",
-    "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever", "kotoba-1045-amu-s4-vs-miscompile-order", "kotoba-1045-amu-s4-second-lever"]);
+    "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever", "kotoba-1045-amu-s4-vs-miscompile-order", "kotoba-1045-amu-s4-second-lever",
+    "kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -183,7 +184,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "lsp-inference-adr0417", "generated-from-pinned-amu",
     "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
     "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
-    "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor"]);
+    "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor",
+    "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -495,4 +497,47 @@ test("amu-s4 lever 2 merged (amu#1972 d2048c13, ADR 0423), chosen by a unique sc
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-s4-second-lever")!;
   assert.equal(d.computedBest, "recur-select-andor");
   assert.deepEqual(d.totals, { "recur-select-andor": 122, "eager-pure-andor": 107, "vector-cache-registers": 111, "simd-vectorization": 103, "inline-past-48-temps": 108, "leave-open": 110 });
+});
+
+test("amu-x86-kernel-f64-extern-call is done (ADR 0424), decided by unique scores; os-x86-kernel-codegen waits on it (owner answer B)", () => {
+  const { nodes, decisions } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const amu = byId.get("amu-x86-kernel-f64-extern-call")!;
+  assert.equal(amu.state, "done");
+  assert.equal(amu.repo, "kotoba-lang/amu");
+  assert.equal(amu.ownerGate, undefined);
+  assert.match(amu.stateRef, /ADR 0424/);
+  const os = byId.get("os-x86-kernel-codegen")!;
+  assert.ok(os.prerequisites.includes(amu.id));
+  assert.equal(os.state, "open");
+  const ids = ["kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope"];
+  const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
+  for (const d of items) {
+    assert.ok(d.linkedNodes.includes(amu.id), d.input.decisionId);
+    assert.equal(d.computedBest, d.decidedOption, d.input.decisionId);
+    for (const o of d.input.options) assert.ok("features" in o.gate, `${d.input.decisionId}/${o.id}: no owner gate`);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-amu-kernel-f64-extern-abi": { "sysv-xmm-call": 126, "raw-bits-gpr": 117, "leave-open": 110 },
+    "kotoba-1045-amu-kernel-f64-extern-stack": { "refuse-past-six-integers": 126, "stack-classification": 122, "leave-open": 110 },
+    "kotoba-1045-amu-kernel-f64-extern-scope": { "elf64-rel-f64-only": 126, "all-object-modes": 117, "leave-open": 110 },
+  });
+});
+
+test("the two ties of item 1172 are recorded with the owner's answers (2026-12-19) and the totals they were asked with", () => {
+  const { ownerTies } = computeGapToc(ROOT);
+  assert.deepEqual(ownerTies.map((t) => t.decisionId), ["kotoba-1045-os-kernel-f64-call-site", "kotoba-1045-amu-s4-vs-miscompile-order-rescored"]);
+  const [kernel, order] = ownerTies;
+  assert.deepEqual(kernel!.totals, { "asm-call-site": 122, "amu-f64-extern-first": 122, "leave-open": 110 });
+  assert.deepEqual(kernel!.tiedOptions, ["amu-f64-extern-first", "asm-call-site"]);
+  assert.equal(kernel!.ownerDecidedOption, "amu-f64-extern-first");
+  assert.deepEqual(order!.totals, { "s4-first": 110, "miscompile-first": 105, "leave-open": 110 });
+  assert.deepEqual(order!.tiedOptions, ["leave-open", "s4-first"]);
+  // the owner may answer with an option outside the tie
+  assert.equal(order!.ownerDecidedOption, "miscompile-first");
+  for (const t of ownerTies) {
+    assert.equal(t.source, "owner 2026-12-19 item 1172");
+    assert.ok(t.tiedOptions.length >= 2);
+    assert.ok(t.ownerDecidedOption in t.totals);
+  }
 });
