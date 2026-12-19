@@ -167,7 +167,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope",
     "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever", "kotoba-1045-amu-s4-vs-miscompile-order", "kotoba-1045-amu-s4-second-lever",
     "kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope",
-    "kotoba-1045-amu-generic-export-fix-or-refuse", "kotoba-1045-amu-generic-trial-stale-words"]);
+    "kotoba-1045-amu-generic-export-fix-or-refuse", "kotoba-1045-amu-generic-trial-stale-words",
+    "kotoba-1045-amu-s4-third-lever-scope"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -186,7 +187,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
     "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
     "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor",
-    "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window"]);
+    "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window", "loop-rotation-now"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -574,4 +575,14 @@ test("the generic export defect's two decisions are scored without a leave-open 
     "kotoba-1045-amu-generic-export-fix-or-refuse": { "fix-in-compiler": 106, "compile-time-refusal": 100 },
     "kotoba-1045-amu-generic-trial-stale-words": { "trial-zeroes-its-window": 106, "reader-clears-all-fields": 103 },
   });
+});
+
+test("amu-s4 lever 3 is scored: loop rotation now, the register vector cache later (ADR 0426)", () => {
+  const { decisions, nodes } = computeGapToc(ROOT);
+  const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-s4-third-lever-scope")!;
+  assert.equal(d.computedBest, "loop-rotation-now");
+  assert.deepEqual(d.totals, { "loop-rotation-now": 122, "rotation-and-register-cache": 110, "register-cache-first": 111, "leave-open": 110 });
+  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.equal(s4.state, "in-progress");
+  assert.match(s4.stateRef, /ADR 0426/);
 });
