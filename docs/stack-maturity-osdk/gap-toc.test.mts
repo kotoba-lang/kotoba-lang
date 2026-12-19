@@ -170,7 +170,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-generic-export-fix-or-refuse", "kotoba-1045-amu-generic-trial-stale-words",
     "kotoba-1045-amu-s4-third-lever-scope",
     "kotoba-1045-os-a64-kernel-image", "kotoba-1045-os-a64-mmu-owner", "kotoba-1045-os-a64-evidence-class", "kotoba-1045-os-a64-physical-share",
-    "kotoba-1045-os-uefi-loader-route"]);
+    "kotoba-1045-os-uefi-loader-route",
+    "kotoba-1045-amu-s4-fourth-lever", "kotoba-1045-amu-s4-lever4-adopt", "kotoba-1045-amu-uefi-vs-s4-order"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -190,7 +191,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
     "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor",
     "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window", "loop-rotation-now",
-    "kotoba-el1-image", "kotoba-sysreg", "hvf-split-physical", "physical-4-agent-3", "amu-uefi-application-first"]);
+    "kotoba-el1-image", "kotoba-sysreg", "hvf-split-physical", "physical-4-agent-3", "amu-uefi-application-first",
+    "vector-cache-registers", "park", "uefi-application-first"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -637,4 +639,12 @@ test("os-uefi-pe32-boot waits on amu-x86-uefi-pe32-application, chosen by a uniq
   assert.equal(d.decidedOption, d.computedBest);
   assert.ok(d.metrics["count-nbb-route"]!.uncountedPoints > 0, "a Node-built loader scores as uncounted");
   assert.deepEqual(route.ceiling.aiueos, { eng: 73.87, full: 38.47 });
+});
+
+test("amu-s4 lever 4 is parked by score and amu-x86-uefi-pe32-application goes before the next s4 lever", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const get = (id: string) => decisions.find((x) => x.input.decisionId === id)!;
+  assert.equal(get("kotoba-1045-amu-s4-fourth-lever").computedBest, "vector-cache-registers");
+  assert.deepEqual(get("kotoba-1045-amu-s4-lever4-adopt").totals, { "merge-pointer-and-handle-discount": 91, "merge-pointer-only": 97, park: 106 });
+  assert.deepEqual(get("kotoba-1045-amu-uefi-vs-s4-order").totals, { "uefi-application-first": 122, "s4-lever-first": 112, "leave-open": 110 });
 });
