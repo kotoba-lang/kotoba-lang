@@ -171,7 +171,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-amu-s4-third-lever-scope",
     "kotoba-1045-os-a64-kernel-image", "kotoba-1045-os-a64-mmu-owner", "kotoba-1045-os-a64-evidence-class", "kotoba-1045-os-a64-physical-share",
     "kotoba-1045-os-uefi-loader-route",
-    "kotoba-1045-amu-s4-fourth-lever", "kotoba-1045-amu-s4-lever4-adopt", "kotoba-1045-amu-uefi-vs-s4-order"]);
+    "kotoba-1045-amu-s4-fourth-lever", "kotoba-1045-amu-s4-lever4-adopt", "kotoba-1045-amu-uefi-vs-s4-order",
+    "kotoba-1045-amu-uefi-pr-split", "kotoba-1045-amu-uefi-context-slots", "kotoba-1045-amu-uefi-acceptance"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -192,7 +193,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor",
     "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window", "loop-rotation-now",
     "kotoba-el1-image", "kotoba-sysreg", "hvf-split-physical", "physical-4-agent-3", "amu-uefi-application-first",
-    "vector-cache-registers", "park", "uefi-application-first"]);
+    "vector-cache-registers", "park", "uefi-application-first", "three-prs", "context-words", "firmware-conout-module"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -625,9 +626,10 @@ test("os-uefi-pe32-boot waits on amu-x86-uefi-pe32-application, chosen by a uniq
   const { nodes, route, decisions } = computeGapToc(ROOT);
   const amu = nodes.find((n) => n.id === "amu-x86-uefi-pe32-application")!;
   assert.equal(amu.stack, "amu");
-  assert.equal(amu.state, "open");
+  assert.equal(amu.state, "in-progress");
   assert.equal(requiresOwner(amu), false);
   assert.match(amu.stateRef, /x86_64-aiueos-uefi-v1 -> E1/);
+  assert.match(amu.stateRef, /part A amu#1976 merged 0061f0c9/);
   const os = nodes.find((n) => n.id === "os-uefi-pe32-boot")!;
   assert.ok(os.prerequisites.includes(amu.id));
   assert.equal(os.state, "open");
@@ -647,4 +649,18 @@ test("amu-s4 lever 4 is parked by score and amu-x86-uefi-pe32-application goes b
   assert.equal(get("kotoba-1045-amu-s4-fourth-lever").computedBest, "vector-cache-registers");
   assert.deepEqual(get("kotoba-1045-amu-s4-lever4-adopt").totals, { "merge-pointer-and-handle-discount": 91, "merge-pointer-only": 97, park: 106 });
   assert.deepEqual(get("kotoba-1045-amu-uefi-vs-s4-order").totals, { "uefi-application-first": 122, "s4-lever-first": 112, "leave-open": 110 });
+});
+
+test("amu-x86-uefi-pe32-application part A: three design choices are decided by unique scores (amu ADR 0427)", () => {
+  const { nodes, decisions } = computeGapToc(ROOT);
+  const get = (id: string) => decisions.find((x) => x.input.decisionId === id)!;
+  assert.deepEqual(get("kotoba-1045-amu-uefi-pr-split").totals, { "three-prs": 122, "one-pr": 116, "leave-open": 110 });
+  assert.deepEqual(get("kotoba-1045-amu-uefi-context-slots").totals, { "context-words": 126, "data-cells": 125, "explicit-parameter": 119, "leave-open": 110 });
+  assert.deepEqual(get("kotoba-1045-amu-uefi-acceptance").totals, { "firmware-conout-module": 126, "amend-allowlist": 120, "leave-open": 110 });
+  for (const id of ["kotoba-1045-amu-uefi-pr-split", "kotoba-1045-amu-uefi-context-slots", "kotoba-1045-amu-uefi-acceptance"]) {
+    assert.equal(get(id).decidedOption, get(id).computedBest, id);
+  }
+  // the allowlist option is owner-gated and loses; the allowlist node stays blocked
+  assert.equal(get("kotoba-1045-amu-uefi-acceptance").metrics["amend-allowlist"]!.ownerGateClass, "a");
+  assert.equal(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!.state, "blocked");
 });
