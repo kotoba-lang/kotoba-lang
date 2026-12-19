@@ -166,7 +166,8 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "kotoba-1045-kotoba-set-relation-value-types", "kotoba-1045-kotoba-set-select-export",
     "kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope",
     "kotoba-1045-amu-kernel-string-ops", "kotoba-1045-amu-s4-first-lever", "kotoba-1045-amu-s4-vs-miscompile-order", "kotoba-1045-amu-s4-second-lever",
-    "kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope"]);
+    "kotoba-1045-amu-kernel-f64-extern-abi", "kotoba-1045-amu-kernel-f64-extern-stack", "kotoba-1045-amu-kernel-f64-extern-scope",
+    "kotoba-1045-amu-generic-export-fix-or-refuse", "kotoba-1045-amu-generic-trial-stale-words"]);
   for (const d of decisions) {
     assert.equal(d.source, "owner 2026-12-18");
     assert.equal(d.input.criteriaSetId, "design-default");
@@ -185,7 +186,7 @@ test("owner decisions 2026-12-18 are scored objects whose computed best is the d
     "vector-as-list", "generic-fn-param", "word-compare-one-level", "leave-open",
     "printed-order-library", "word-compare-one-level", "refuse-order-reads", "keyword-keys-keyable-values", "concrete-over-private-generic",
     "text-length-prefixed-word", "sysv-xmm-wrapper", "explicit-export-only", "length-only", "startup-stack-single-touch", "s4-first", "recur-select-andor",
-    "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only"]);
+    "sysv-xmm-call", "refuse-past-six-integers", "elf64-rel-f64-only", "fix-in-compiler", "trial-zeroes-its-window"]);
 });
 
 test("the open frontend / generic items (msg_51f005db5051) are decided by score; leaving one open loses the lang-s1..s3 points", () => {
@@ -434,12 +435,13 @@ test("lang-s1 closeout: kotoba.set's relational half has two design choices deci
   });
 });
 
-test("amu-exported-any-fn-param-generic-miscompile is an open amu node and not a lang-s1 prerequisite", () => {
+test("amu-exported-any-fn-param-generic-miscompile is a done amu node (ADR 0425) and not a lang-s1 prerequisite", () => {
   const { nodes } = computeGapToc(ROOT);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const n = byId.get("amu-exported-any-fn-param-generic-miscompile")!;
   assert.equal(n.stack, "amu");
-  assert.equal(n.state, "open");
+  assert.equal(n.state, "done");
+  assert.match(n.stateRef, /ADR 0425/);
   assert.equal(n.repo, "kotoba-lang/amu");
   assert.equal(n.ownerGate, undefined);
   assert.deepEqual(n.deltas, {});
@@ -557,4 +559,19 @@ test("the two ties of item 1172 are recorded with the owner's answers (2026-12-1
     assert.ok(t.tiedOptions.length >= 2);
     assert.ok(t.ownerDecidedOption in t.totals);
   }
+});
+
+test("the generic export defect's two decisions are scored without a leave-open option (owner chose miscompile-first, item 1172)", () => {
+  const { decisions } = computeGapToc(ROOT);
+  const ids = ["kotoba-1045-amu-generic-export-fix-or-refuse", "kotoba-1045-amu-generic-trial-stale-words"];
+  const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
+  for (const d of items) {
+    assert.ok(d.linkedNodes.includes("amu-exported-any-fn-param-generic-miscompile"), d.input.decisionId);
+    assert.equal(d.computedBest, d.decidedOption, d.input.decisionId);
+    assert.ok(!d.input.options.some((o) => o.id === "leave-open"), d.input.decisionId);
+  }
+  assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
+    "kotoba-1045-amu-generic-export-fix-or-refuse": { "fix-in-compiler": 106, "compile-time-refusal": 100 },
+    "kotoba-1045-amu-generic-trial-stale-words": { "trial-zeroes-its-window": 106, "reader-clears-all-fields": 103 },
+  });
 });

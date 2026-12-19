@@ -367,7 +367,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   nodes.push({ id: "amu-map-key-enumeration-and-map-keys", stack: "amu", title: "Map key enumeration (typed-map-keys / keys) for every keyable value type, and one-level collection map keys compared word by word ([:map [:map K V] [:set ..]] for clojure.set/index)", deltas: {}, bp: 0, effort: 6, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/30-lower.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1969 merged 3f4ab7b1 (ADR 0420): typed-map-keys and (keys m) on [:map :keyword V] for V :string :i64 :bool :keyword :symbol, in the reference's printed order; one-level collection map keys compared word by word, so [:map [:map :keyword :string] [:set [:map :keyword :string]]] checks and runs; enumerating collection keys stays E2105 / E2104 (was: 4ebbe9a7 E2105 / E2104)", covers: ["kotoba.set join / rename / rename-keys / index"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-map-keys-20261218/receipt.json" });
   // Found while writing kotoba.set's relational half on 3f4ab7b1. Not a lang-s1 prerequisite: kotoba.set keeps
   // its generic select private behind concrete exports (kotoba-1045-kotoba-set-select-export).
-  nodes.push({ id: "amu-exported-any-fn-param-generic-miscompile", stack: "amu", title: "A library that exports a generic with a [:fn [[:any] :bool]] parameter makes an importer's unrelated calls hang or trap", deltas: {}, bp: 0, effort: 4, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/30-lower.kotoba"], prerequisites: [], state: "open", stateRef: "repro on amu 3f4ab7b1 and 4ebbe9a7: lib (ns lib.s (:export [u ui sel])) with a generic union u, ui over [:set :i64] and the generic select sel; an entry calling (s/ui ..) times out (compiled exit 124, run ETIME); fine with sel private (defn-) or not exported", covers: ["exported generic select over [:fn [[:any] :bool]]"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-relations-20261218/receipt.json" });
+  nodes.push({ id: "amu-exported-any-fn-param-generic-miscompile", stack: "amu", title: "A library that exports a generic with a [:fn [[:any] :bool]] parameter makes an importer's unrelated calls hang or trap", deltas: {}, bp: 0, effort: 4, repo: AMU, lockFiles: ["seed/21-check.kotoba", "seed/60-proj.kotoba"], prerequisites: [], state: "done", stateRef: "amu#1974 9ec84d66 (ADR 0425): generic import stubs before clause stubs, and the uncalled-generic trial zeroes what it wrote past its rollback marks; sel-exported prints 2 and five export-order cases print 42. Was: repro on amu 3f4ab7b1 and 4ebbe9a7: lib (ns lib.s (:export [u ui sel])) with a generic union u, ui over [:set :i64] and the generic select sel; an entry calling (s/ui ..) times out (compiled exit 124, run ETIME); fine with sel private (defn-) or not exported", covers: ["exported generic select over [:fn [[:any] :bool]]"], source: "kotoba-lang docs/evidence/kotoba-1045-k987-relations-20261218/receipt.json" });
   nodes.push({ id: "amu-x86-system-insns", stack: "amu", title: "Amu x86_64 system instructions for the kernel entry: lidt, .code32 and CR0 / CR3 writes", deltas: {}, bp: 0, effort: 8, repo: AMU, lockFiles: ["seed/x86_64"], prerequisites: [], state: "done", stateRef: "amu#1962 merged 85fce332 (ADR 0415 slice 1: lidt, lgdt, CR3 and CR0 writes in the aiueos kernel object) and amu#1966 merged f948a99e (ADR 0418, slice 2: closed PVH entry artifact, booted on gad QEMU KVM and TCG with W^X 4 KiB tables); the exception stubs and the COM1 / debug-exit ports stay in m3_entry.S (ports wait on ADR 0400)", covers: ["assembly-free entry: amu support"], source: "coordinator handoff 2026-12-18" });
   // Measured on amu 4ebbe9a7 (root c53235bd; docs/evidence/kotoba-1045-x86-kernel-object-string-f64-20261218):
   // the rest of constraint amu-xg-scalar-and-legacy-provenance is amu work, so os-x86-kernel-codegen
@@ -1668,7 +1668,42 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems];
+  // KOTOBA-1045 (amu ADR 0425): a concrete export beside an uncalled generic export hung or was refused E2105. Leaving the
+  // defect open is not an option here: the owner chose miscompile-first on item 1172 (2026-12-19, see computeOwnerTies).
+  const gmis = itemGain("amu-exported-any-fn-param-generic-miscompile");
+  const ADR0425 = "amu ADR 0425 (a concrete export beside an uncalled generic export), the receipt's sel-exported variant and five export-order cases on the amu candidate over main d2048c13, two mutants killed";
+  const genericExportItems = [
+    decide({
+      id: "kotoba-1045-amu-generic-export-fix-or-refuse",
+      question: "Does amu fix the importer of a library that exports a generic beside a concrete function, or refuse it at compile time?",
+      options: [
+        { id: "fix-in-compiler", title: "Fix both causes: emit generic import stubs before clause stubs, and zero what an uncalled-generic trial wrote past its rollback marks", gate: { features: NO_GATE },
+          metrics: agent(gmis, 2, 0.05, "two local changes (seed/60-proj pj-trailer, seed/21-check ck-gen-trial); the sel-exported repro prints 2 and five export-order cases print 42; each change alone leaves a hang or E2105") },
+        { id: "compile-time-refusal", title: "Refuse an importer of a generic export beside a concrete one at compile time", gate: { features: NO_GATE },
+          metrics: agent(gmis, 2, 0.3, "the hang becomes a refusal, but generic exports stay unusable beside concrete ones and the stale node words stay for other trial paths") },
+      ],
+      decidedOption: "fix-in-compiler",
+      linkedNodes: ["amu-exported-any-fn-param-generic-miscompile"],
+      effect: "an importer links a concrete export beside an uncalled generic export in either export order",
+      evidence: ADR0425,
+    }),
+    decide({
+      id: "kotoba-1045-amu-generic-trial-stale-words",
+      question: "Where are the words an uncalled-generic trial wrote past its rollback marks cleared?",
+      options: [
+        { id: "trial-zeroes-its-window", title: "The trial zeroes the node words, FN records and heap words between the restored marks and its own high-water marks", gate: { features: NO_GATE },
+          metrics: agent(gmis, 1, 0.05, "restores the invariant nm-dp-new states (no node past MM-NODE-N was written); only the trial path changes") },
+        { id: "reader-clears-all-fields", title: "Every reader node (rd-new) clears all eight fields", gate: { features: NO_GATE },
+          metrics: agent(gmis, 1, 0.2, "covers nodes only: FN records and heap words the trial wrote stay dirty, and every parse pays three more stores per node") },
+      ],
+      decidedOption: "trial-zeroes-its-window",
+      linkedNodes: ["amu-exported-any-fn-param-generic-miscompile"],
+      effect: "no later parse or allocation reads a rolled-back trial's words",
+      evidence: ADR0425,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
