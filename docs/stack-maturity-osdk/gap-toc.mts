@@ -73,6 +73,13 @@ export interface OwnerGate {
 }
 
 const GATE = {
+  a64Physical: {
+    gateId: "hardware-power-and-cabling",
+    features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
+    route: "owner-one-step",
+    ownerOneStep: "Power and cable an inventoried AArch64 board for a bare-metal boot of KERNEL_A64_O1.ELF; KOTOBA-296 stays requiresOwner until the receipt is admitted.",
+    ref: "KOTOBA-296; autonomous-org-policy.mts GATE_INVENTORY#hardware-power-and-cabling; decision kotoba-1045-os-a64-evidence-class",
+  },
   p5Physical: {
     gateId: "hardware-power-and-cabling",
     features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false },
@@ -276,12 +283,17 @@ interface OsLeverSpec {
   extraPrereqs?: string[];
   ownerGate?: OwnerGate;
   covers?: string[];
+  /**
+   * Surfaces whose remaining bp is a bare-metal boot part: the remaining bp go to the named owner-gated node
+   * (class b, KOTOBA-296), not to this lever, so a done lever never carries points only a physical device can earn.
+   */
+  physicalParts?: Readonly<Record<string, string>>;
 }
 
 /** AIUEOS levers: groups of compat surfaces that land as one change in one repo. */
 const OS_LEVERS: readonly OsLeverSpec[] = [
   { id: "os-x86-kernel-codegen", title: "Amu x86_64 kernel codegen surface on the AIUEOS route", surfaces: ["l0-amu-x86-64-kernel-codegen"], lockFiles: [OS_LOCK], state: "done", stateRef: "kotoba#1440 merged 1e229ac2: native/o1_kernel_codegen.kotoba (:string literals through private functions with string-length, :f64 arithmetic, the explicit :f64 export o1_tsc_ns) runs in KERNEL_M3_7735HS.ELF as kernel codegen stage bit 10, and the harness calls o1_tsc_ns as an :f64 extern-* (amu ADR 0424) with no m3_entry.S change; gad KVM + QEMU TCG exit 85 checks=163, 11/11 mutants, two negative controls exit 87; needs amu 9d1d20f7 or later. The 122 / 122 tie kotoba-1045-os-kernel-f64-call-site was decided by the owner as B (amu-f64-extern-first, item 1172, 2026-12-19; computeOwnerTies). Prerequisites: amu#1970 c8da87e3 (ADR 0421) and amu#1973 9d1d20f7 (ADR 0424); constraint amu-xg-scalar-and-legacy-provenance no longer blocks this surface", extraPrereqs: ["amu-x86-kernel-object-string-f64-export", "amu-x86-kernel-f64-extern-call"] },
-  { id: "os-aarch64-smp-kernel", title: "AArch64 kernel codegen and SMP / MMIO / sysreg on the Amu route", surfaces: ["l0-amu-aarch64-kernel-codegen", "l0-amu-smp-mmio-sysreg"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint amu-no-aarch64-kernel-et-rel" },
+  { id: "os-aarch64-smp-kernel", title: "AArch64 kernel codegen and SMP / MMIO / sysreg on the Amu route", surfaces: ["l0-amu-aarch64-kernel-codegen", "l0-amu-smp-mmio-sysreg"], lockFiles: [OS_LOCK], state: "done", stateRef: "kotoba#1441 merged 7bc6e262 + kotoba#1442 merged 7c045923: KERNEL_A64_O1.ELF (e18ab2d8, 94.63% Kotoba .text: the O1 modules, M3's O1 stages and native/o1_a64_smp_kernel.kotoba with MMU W^X via the ADR 0416 system registers, SMP atomics / CAS lock and PL011 MMIO) boots with 4 cores and powers off through PSCI; identical serial (6e082d00) on QEMU HVF on jacob-lan (Apple M4, the counted run, the same evidence class as x86 on gad KVM) and on QEMU TCG on gad and locally (foundation only): exit 85, checks=51, counter = plain = 80000, 4/4 mutants on HVF and TCG. Counted by decision kotoba-1045-os-a64-evidence-class (hvf-split-physical): l0-amu-smp-mmio-sysreg 14 -> 25 bp, l0-amu-aarch64-kernel-codegen 23 -> 26 bp; its bare-metal boot (4 bp) is os-aarch64-baremetal-boot, owner-gated under KOTOBA-296", physicalParts: { "l0-amu-aarch64-kernel-codegen": "os-aarch64-baremetal-boot" } },
   { id: "os-uefi-pe32-boot", title: "UEFI PE32+ boot on the Amu route", surfaces: ["l1-uefi-pe32-boot"], lockFiles: [OS_LOCK], state: "open", stateRef: "qemu-only today" },
   { id: "os-cfree-pmm-vmm", title: "C-free PMM / VMM / W^X paging", surfaces: ["l2-pmm-vmm-wx-paging"], lockFiles: [OS_LOCK], state: "open", stateRef: "constraint aiueos-c-tcb-62392-loc" },
   // The handoff's "syscall/VFS/SMP" lever is two nodes: the OaC makes l3-vfs depend on
@@ -413,6 +425,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
   // separate points; it is tracked because m3_entry.S grew past its ceiling.
   nodes.push({ id: "os-asm-free-entry", stack: "aiueos", title: "Assembly-free O1 entry: replace m3_entry.S (277 lines after kotoba#1437, ceiling 220) with Amu-emitted entry code", deltas: {}, bp: 0, effort: 8, repo: KOTOBA, lockFiles: [OS_LOCK, "lib/kotoba.aiueos/os/aiueos/m3-zygote-art-kernel-link/m3_entry.S"], prerequisites: ["amu-adr0400-port-allowlist", "amu-x86-system-insns", "os-cfree-o1-c-path"], state: "open", stateRef: "kotoba#1437 f786d5c7 (C 187 -> 0, asm 202 -> 277)", covers: ["C-free kernel: asm part"], source: "coordinator handoff 2026-12-18; kotoba#1437 diff" });
   const surfaceLever = new Map<string, string>();
+  const physicalNodes: GapNode[] = [];
   for (const L of OS_LEVERS) for (const s of L.surfaces) surfaceLever.set(s, L.id);
   for (const L of OS_LEVERS) {
     const d: Record<string, number> = {};
@@ -423,8 +436,18 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
       const s = surfaceById.get(sid);
       if (!s) throw Error(`compat surface ${sid} missing from lang/aiueos-aosp-compat-ontology.kotoba`);
       const x = deltas.get(sid)!;
-      d[x.dimension] = (d[x.dimension] ?? 0) + x.delta;
-      bp += x.remainingBp;
+      const physical = L.physicalParts?.[sid];
+      if (physical) {
+        physicalNodes.push({
+          id: physical, stack: "aiueos", title: `Bare-metal boot part of ${sid} (${L.id}): the same image on a physical board`, deltas: { [x.dimension]: x.delta }, bp: x.remainingBp,
+          effort: 4, repo: KOTOBA, lockFiles: [], prerequisites: [L.id], state: "blocked", stateRef: "KOTOBA-296 physicalScorePct=0, requiresOwner=true",
+          covers: [`${sid}: bare-metal boot`], source: `lang/aiueos-aosp-compat-ontology.kotoba surface ${sid} (remaining ${x.remainingBp} bp after ${L.id})`, ownerGate: GATE.a64Physical,
+        });
+        d[x.dimension] = d[x.dimension] ?? 0;
+      } else {
+        d[x.dimension] = (d[x.dimension] ?? 0) + x.delta;
+        bp += x.remainingBp;
+      }
       effort += s.effort;
       for (const dep of s.dependsOn) {
         const lever = surfaceLever.get(dep);
@@ -440,6 +463,7 @@ export function deriveGapNodes(repoRoot: string): GapNode[] {
       covers: L.covers ?? L.surfaces, source: `lang/aiueos-aosp-compat-ontology.kotoba surfaces ${L.surfaces.join(", ")}`,
     });
   }
+  nodes.push(...physicalNodes);
   nodes.push({
     ...roadmapNode("aiueos", "os-o2-7735hs-p5-baremetal-boot", { repo: KOTOBA, lockFiles: [], state: "blocked", stateRef: "KOTOBA-296 physicalScorePct=0, strictHardwareVerified=false, devicePassCounted=false", covers: ["hardwareGateScore", "locked green boot and PK/KEK/db", "TEE KeyMint", "ACPI", "Radeon 680M", "real NICs", "hardwareDrivers above 15"], ownerGate: GATE.p5Physical }),
     prerequisites: ["os-cfree-pmm-vmm", "os-cometq-7735hs-inventory"],
@@ -1726,7 +1750,84 @@ export function computeDesignDecisions(nodes: readonly GapNode[]): DesignDecisio
     }),
   ];
 
-  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items];
+  // os-aarch64-smp-kernel: how the AArch64 EL1 kernel image is built, and who turns the MMU on, decided by score
+  // before the kotoba PR (measured on amu 9d1d20f7: every O1 module and O1 stage compiles for aarch64-aiueos-kernel-v1).
+  // Scored before the record, so the gains are the counterfactual of the open node, measured with itemGain on
+  // kotoba-lang main 500794d1 (strict 89 bp, kernelMemoryIsolation 83.38). After the record the node is done and
+  // itemGain no longer shows what the choice was worth. a64Agent14 is the node with 14 of its 18 bp (the 4 bp
+  // bare-metal part held back); a64Agent15 with 15.
+  const a64 = { engPoints: 10.8, fullPoints: 4.57 };
+  const a64Agent14 = { engPoints: 10.61, fullPoints: 4.49 };
+  const a64Agent15 = { engPoints: 10.66, fullPoints: 4.51 };
+  const A64EV = "kotoba#1441 (7bc6e262) + kotoba#1442 (7c045923) (KOTOBA-1045 os-aarch64-smp-kernel): KERNEL_A64_O1.ELF e18ab2d8 on QEMU HVF (jacob-lan, Apple M4) and QEMU TCG (gad, local), 4 cores, checks=51, 4/4 mutants";
+  const a64Items = [
+    decide({
+      id: "kotoba-1045-os-a64-kernel-image",
+      question: "How is the AArch64 EL1 kernel image of the O1 objects built and booted?",
+      options: [
+        { id: "kotoba-el1-image", title: "A new image of Amu aarch64 objects (the O1 modules and M3's O1 stages, a Kotoba kernel module, a generated harness) behind a small entry stub, booted with QEMU -kernel on virt with 4 cores and PSCI", gate: { features: NO_GATE },
+          metrics: agent(a64, 8, 0.2, "a second entry stub beside m3_entry.S; gad is x86_64, so the aarch64 guest runs on TCG, not KVM") },
+        { id: "extend-c-uefi-kernel", title: "Link the Kotoba objects into the existing C UEFI kernel in aarch64/ (kernel.c, boot.c, AAVMF)", gate: { features: NO_GATE },
+          metrics: agent(a64, 6, 0.4, "adds callers in 587 lines of C that os-cfree-pmm-vmm has to remove again, and an AAVMF firmware dependency on gad") },
+        { id: "objects-only-single-core", title: "Link the O1 objects for aarch64 and run them on one core, without the MMU, SMP or system-register work", gate: { features: NO_GATE },
+          metrics: agent({ engPoints: 0, fullPoints: 0 }, 4, 0.2, "leaves l0-amu-smp-mmio-sysreg open, so the node is not done") },
+        open("the AArch64 kernel image"),
+      ],
+      decidedOption: "kotoba-el1-image",
+      linkedNodes: ["os-aarch64-smp-kernel"],
+      effect: "KERNEL_A64_O1.ELF: Kotoba objects behind a 75-line entry stub; the C UEFI kernel in aarch64/ is not used",
+      evidence: A64EV,
+    }),
+    decide({
+      id: "kotoba-1045-os-a64-mmu-owner",
+      question: "Who builds the AArch64 page tables and turns the MMU on?",
+      options: [
+        { id: "kotoba-sysreg", title: "Kotoba: the kernel module writes the tables through a window and MAIR / TCR / TTBR0 / SCTLR through kernel-sysreg-write (amu ADR 0416), with SCTLR.WXN", gate: { features: NO_GATE },
+          metrics: agent(a64, 4, 0.15, "the registers are on ADR 0416's closed list; no TLBI on the object route, which QEMU does not need") },
+        { id: "asm-stub", title: "The entry stub builds a fixed map and turns the MMU on before calling Kotoba", gate: { features: NO_GATE },
+          metrics: agent(a64, 2, 0.3, "the W^X decision would sit in assembly, against os-asm-free-entry") },
+        open("the AArch64 MMU owner"),
+      ],
+      decidedOption: "kotoba-sysreg",
+      linkedNodes: ["os-aarch64-smp-kernel"],
+      effect: "the MMU, W^X and the per-core system registers are Kotoba; the entry keeps the vector base, stacks, PSCI and exit",
+      evidence: A64EV,
+    }),
+    decide({
+      id: "kotoba-1045-os-a64-evidence-class",
+      question: "Which run counts os-aarch64-smp-kernel in strict bp, given that QEMU TCG progress is foundation-qemu-bp only and bare-metal AArch64 boot is KOTOBA-296?",
+      options: [
+        { id: "hvf-split-physical", title: "Count the HVF run (hardware virtualization, 4 vCPUs on real cores, the evidence class of x86 on gad KVM): smp-mmio-sysreg in full, aarch64-kernel-codegen up to its image-link part; its bare-metal boot part becomes an owner-gated class-b node", gate: { features: NO_GATE },
+          metrics: agent(a64Agent14, 10, 0.1, "QEMU still provides the virt machine (PL011, PSCI, memory map); the HVF run needs the PSCI exit (semihosting does not run under HVF) and a RAM guard on the Lab LAN host") },
+        { id: "tcg-split-physical", title: "Count the TCG runs on gad and locally for the same split", gate: { features: NO_GATE },
+          metrics: { ...a64Agent14, uncountedPoints: a64Agent14.engPoints + a64Agent14.fullPoints, cost: 8, risk: 0.2, riskRef: "the ontology puts QEMU TCG progress in foundation-qemu-bp only; counting it in strict changes what counts (JUN-1841, zero inflation)", ownerGateClass: null } },
+        { id: "hold-node", title: "Count nothing in strict: the node stays open behind a physical AArch64 boot", gate: { features: NO_GATE },
+          metrics: { engPoints: 0, fullPoints: 0, uncountedPoints: 0, cost: 0, risk: 0, riskRef: "no change; the kernel lane after this node stops", ownerGateClass: null } },
+      ],
+      decidedOption: "hvf-split-physical",
+      linkedNodes: ["os-aarch64-smp-kernel", "os-aarch64-baremetal-boot"],
+      effect: "os-aarch64-smp-kernel is done on the HVF run; os-aarch64-baremetal-boot holds the bare-metal part, off the agent route and uncounted",
+      evidence: A64EV,
+    }),
+    decide({
+      id: "kotoba-1045-os-a64-physical-share",
+      question: "How many of l0-amu-aarch64-kernel-codegen's 7 remaining bp does the bare-metal boot part hold, when strict bp are whole numbers?",
+      options: [
+        { id: "physical-4-agent-3", title: "The equal split 3.5 / 3.5 rounded against the counted side: 3 bp counted (23 -> 26), 4 bp to os-aarch64-baremetal-boot", gate: { features: NO_GATE },
+          metrics: agent(a64Agent14, 1, 0.05, "compute.mts reads :strict-compat-bp as an integer; rounding down counts nothing the HVF run did not show") },
+        { id: "physical-3-agent-4", title: "Round towards the counted side: 4 bp counted (23 -> 27), 3 bp to the bare-metal part", gate: { features: NO_GATE },
+          metrics: { ...a64Agent15, uncountedPoints: round2(a64Agent15.engPoints - a64Agent14.engPoints + a64Agent15.fullPoints - a64Agent14.fullPoints), cost: 1, risk: 0.05, riskRef: "half a bp of the bare-metal part counted on a QEMU run", ownerGateClass: null } },
+        { id: "fractional-bp", title: "Allow 26.5 strict bp", gate: { features: NO_GATE },
+          metrics: agent(a64Agent14, 8, 0.3, "compute.mts sumCapturedIntegers and the native gap analyzer read whole bp; both need a schema change") },
+      ],
+      decidedOption: "physical-4-agent-3",
+      linkedNodes: ["os-aarch64-smp-kernel", "os-aarch64-baremetal-boot"],
+      effect: "l0-amu-aarch64-kernel-codegen strict 23 -> 26 bp; os-aarch64-baremetal-boot holds 4 bp",
+      evidence: A64EV,
+    }),
+  ];
+
+  return [d1, d2, d3, d4, d5, ...items, d6, d7, d8, d9, d10, ...nestedItems, d11, ...mapKeyItems, ...relItems, ...kernelItems, ...s4Items, ...f64ExternItems, ...genericExportItems, ...s4Lever3Items, ...a64Items];
 }
 
 const ITEM_OPEN_GATE: OwnerGate = {
