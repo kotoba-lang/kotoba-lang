@@ -203,6 +203,8 @@ def observe(build,reference=None,port_reference=None):
    ('ja','ja/research/index.html','research/'),
    ('en','research/disk-format-filesystem-20261201/index.html','research/disk-format-filesystem-20261201/'),
    ('ja','ja/research/disk-format-filesystem-20261201/index.html','research/disk-format-filesystem-20261201/'),
+   ('en','research/ontology-as-code-12-models-20261220/index.html','research/ontology-as-code-12-models-20261220/'),
+   ('ja','ja/research/ontology-as-code-12-models-20261220/index.html','research/ontology-as-code-12-models-20261220/'),
   )
   expected_research=[rel for _,rel,_ in expected_research_routes]
   if receipt.get('researchPages')!=expected_research or receipt.get('researchFiles')!=expected_research:raise ValueError('research route set mismatch')
