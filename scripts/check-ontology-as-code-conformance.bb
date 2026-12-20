@@ -838,6 +838,15 @@
                "conformance: every negative fixture tests a distinct rejection reason"
                {:count (count neg-reasons) :reasons (vec neg-reasons)}))
 
+    ;; Additive Inc/RIPO profile conformance (separate checker module; v1 unchanged).
+    (when-let [inc-checker (:inc-ripo-checker manifest)]
+      (let [proc-res (shell/sh "bb" inc-checker "check")
+            out (str/trim (str (:out proc-res) (:err proc-res)))]
+        (println out)
+        (report! (zero? (:exit proc-res))
+                 "inc-ripo conformance: additive profile suite passes fail-closed checks"
+                 {:exit (:exit proc-res) :checker inc-checker})))
+
     ;; Validate docs/ADR vocabulary + spec SSOT (if declared in manifest)
     (when-let [docs-vocab (:docs-vocabulary manifest)]
       (let [res (load-and-validate-module docs-vocab #{docs-vocab})]
