@@ -20,7 +20,8 @@
            [java.security MessageDigest]))
 
 (def default-specs
-  ["lang/specs/ontology-as-code.kotoba"])
+  ["lang/specs/ontology-as-code.kotoba"
+   "lang/specs/ontology-as-code-inc-ripo.kotoba"])
 
 ;; ============================================================================
 ;; 1. Base32 / CIDv1 / Strict DAG-CBOR (exact lang/pure-form.ipldsch encoding)

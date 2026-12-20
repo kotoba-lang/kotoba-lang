@@ -838,6 +838,17 @@
                "conformance: every negative fixture tests a distinct rejection reason"
                {:count (count neg-reasons) :reasons (vec neg-reasons)}))
 
+    ;; Additive Inc/RIPO profile conformance (separate checker module; v1 unchanged).
+    ;; Keep the v1 manifest untouched because site/native/ontology_page.kotoba
+    ;; seals its bytes into the v1 discovery manifest CID.
+    (let [inc-checker "scripts/check-ontology-as-code-inc-ripo.bb"]
+      (let [proc-res (shell/sh "bb" inc-checker "check")
+            out (str/trim (str (:out proc-res) (:err proc-res)))]
+        (println out)
+        (report! (zero? (:exit proc-res))
+                 "inc-ripo conformance: additive profile suite passes fail-closed checks"
+                 {:exit (:exit proc-res) :checker inc-checker})))
+
     ;; Validate docs/ADR vocabulary + spec SSOT (if declared in manifest)
     (when-let [docs-vocab (:docs-vocabulary manifest)]
       (let [res (load-and-validate-module docs-vocab #{docs-vocab})]
