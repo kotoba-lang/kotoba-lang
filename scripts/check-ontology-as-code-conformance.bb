@@ -839,7 +839,9 @@
                {:count (count neg-reasons) :reasons (vec neg-reasons)}))
 
     ;; Additive Inc/RIPO profile conformance (separate checker module; v1 unchanged).
-    (when-let [inc-checker (:inc-ripo-checker manifest)]
+    ;; Keep the v1 manifest untouched because site/native/ontology_page.kotoba
+    ;; seals its bytes into the v1 discovery manifest CID.
+    (let [inc-checker "scripts/check-ontology-as-code-inc-ripo.bb"]
       (let [proc-res (shell/sh "bb" inc-checker "check")
             out (str/trim (str (:out proc-res) (:err proc-res)))]
         (println out)
