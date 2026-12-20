@@ -70,7 +70,7 @@ def validate_existing_program(program,built):
 def extend(build,compiler,packager,libraries,grammar,linux_inputs=None,jobs=1):
  build=Path(build).resolve(strict=True);base=json.loads((build/'receipt.json').read_text());candidate=build/'candidate'
  actual={str(p.relative_to(candidate)):sha(p) for p in candidate.rglob('*') if p.is_file()}
- if base['files']!=actual or len(actual)!=189 or base['cljkInvoked'] is not False:raise ValueError('expected an intact native base candidate')
+ if base['files']!=actual or len(actual)!=190 or base['cljkInvoked'] is not False:raise ValueError('expected an intact native base candidate')
  inputs=json.loads((build/'inputs.json').read_text())
  if sha(build/'inputs.json')!=base['inputsSha256'] or any(sha(path)!=pin for path,pin in inputs.items()):raise ValueError('base input drift')
  if linux_inputs:

@@ -129,7 +129,7 @@ def observe(build,reference=None,port_reference=None):
   raise ValueError('Phase 3 cutover violation: legacy safety-claims.edn or product-defaults.edn staged in build inputs')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')
  files={str(p.relative_to(root)):sha(p) for p in root.rglob('*') if p.is_file()}
- if files!=receipt['files'] or len(files)!=189+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[])):raise ValueError('candidate file/hash drift')
+ if files!=receipt['files'] or len(files)!=190+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[])):raise ValueError('candidate file/hash drift')
  sitemap=ET.parse(root/'sitemap.xml');canonical_urls=set();json.loads((root/'.well-known/kotoba-libraries.json').read_text())
  report={'status':'PASS_NATIVE_SITE_OBSERVATION','buildReceiptSha256':sha(build/'receipt.json'),'files':files,'reference':{},'differences':{},'generatorStampNormalization':sorted(STAMPS),'published':False,'reviewedPortDifferences':{},'normalizationRules':['URL resolution','explicit native generator stamps','head metadata field order (style/script order retained)','equivalent hreflang aria-current true/page','LTR English source islands','Phase 3 S-form claims.kotoba provenance and /ns/kotoba/# anchor links'],'phase3DirectClaimsCutover':True}
  programs={}
@@ -205,6 +205,8 @@ def observe(build,reference=None,port_reference=None):
    ('ja','ja/research/disk-format-filesystem-20261201/index.html','research/disk-format-filesystem-20261201/'),
    ('en','research/ontology-as-code-12-models-20261220/index.html','research/ontology-as-code-12-models-20261220/'),
    ('ja','ja/research/ontology-as-code-12-models-20261220/index.html','research/ontology-as-code-12-models-20261220/'),
+   ('en','research/git-worktree-disk-oac-20261220/index.html','research/git-worktree-disk-oac-20261220/'),
+   ('ja','ja/research/git-worktree-disk-oac-20261220/index.html','research/git-worktree-disk-oac-20261220/'),
   )
   expected_research=[rel for _,rel,_ in expected_research_routes]
   if receipt.get('researchPages')!=expected_research or receipt.get('researchFiles')!=expected_research:raise ValueError('research route set mismatch')

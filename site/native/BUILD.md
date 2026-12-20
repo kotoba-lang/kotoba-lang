@@ -1,6 +1,6 @@
 # Native static site build
 
-`build_site.py` generates the current 236-file site (167 HTML files, including
+`build_site.py` generates the current 250-file site (174 HTML files, including
 2 authored static anatomy pages) on macOS ARM64. All authority parsing,
 localization, CSS/script extraction, JSON rendering and HTML composition run
 in compiled Kotoba programs. Python stages bytes, computes digests and observes
@@ -159,7 +159,7 @@ python3 site/native/check_release_failures.py --build /new/build
 
 The cloud workflow performs this sequence only after its current-source
 preflight passes, retaining private failures and the candidate. The byte
-comparison covers all 189 files against the already published Mac receipt;
+comparison covers all 190 base files against the already published Mac receipt;
 the same native page/catalog predicates cover 119 pages and 16 catalogs with
 mutation, bad-path, missing-landmark/key and small-source controls. A partial
 native stdout is never admitted as a successful fragment. `publish_site.py`
@@ -204,7 +204,7 @@ Cloudflare Workers Builds enforces a [20-minute build limit](https://developers.
 
 ## Native Amu course Docs
 
-The default build also runs `docs_build.py` after the 189-file base candidate.
+The default build also runs `docs_build.py` after the 190-file base candidate.
 `docs_page.kotoba`, compiled with the same pinned native toolchain and source
 lock, reads one SHA-256-bound Markdown file per invocation. A small
 `docs-index.edn` carries titles and routes. Each language has 14 Amu course
@@ -227,7 +227,7 @@ rewrite HTML, or derive the sitemap. The new native program rewrites only exact
 Docs href attributes in existing pages; the existing native sitemap program
 then derives the complete sitemap from actual page canonicals. Shared example
 files and `docs-course.css` are copied as static assets with input hashes.
-The complete candidate has 236 files and 167 HTML pages. Existing native locale
+The complete candidate has 250 files and 174 HTML pages. Existing native locale
 and page gates cover 119 pages and 16 catalogs. Docs rendering admits up to
 1 MiB of Markdown and 4 MiB of rendered HTML per page, with at most 64 KiB
 per write.

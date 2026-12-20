@@ -10,6 +10,8 @@ RESEARCH_ROUTES = (
     ('research', 'ja', 'ja/research/disk-format-filesystem-20261201/index.html'),
     ('oac12', 'en', 'research/ontology-as-code-12-models-20261220/index.html'),
     ('oac12', 'ja', 'ja/research/ontology-as-code-12-models-20261220/index.html'),
+    ('wt', 'en', 'research/git-worktree-disk-oac-20261220/index.html'),
+    ('wt', 'ja', 'ja/research/git-worktree-disk-oac-20261220/index.html'),
 )
 RESEARCH_PAGES = [dest for _, _, dest in RESEARCH_ROUTES]
 FORBIDDEN = (
