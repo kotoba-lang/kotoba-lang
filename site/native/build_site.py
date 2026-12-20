@@ -155,7 +155,7 @@ def main():
  write_bytes(b.output/'candidate/sitemap.xml',j.run('sitemap'))
  b.finish()
  files={str(f.relative_to(b.output/'candidate')):sha(f) for f in sorted((b.output/'candidate').rglob('*')) if f.is_file()}
- if len(files)!=189 or len(pages)!=133:raise ValueError(('release route count',len(files),len(pages)))
+ if len(files)!=190 or len(pages)!=133:raise ValueError(('release route count',len(files),len(pages)))
  receipt={'status':'BUILT_NATIVE_SITE_CANDIDATE','files':files,'htmlPages':len(pages),'locales':list(TAGS),'compilerSha256':sha(b.compiler),'packagerSha256':sha(b.packager),'inputsSha256':sha(b.output/'inputs.json'),'cljkInvoked':False,'published':False,'profile':getattr(b,'profile','macOS-ARM64'),'elapsedSeconds':round(time.monotonic()-start_time,2)}
  (b.output/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n');print(receipt['status'],len(files),flush=True)
  site_done=time.monotonic()
