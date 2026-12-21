@@ -1,13 +1,23 @@
 # Kotoba
 
-**A modern Lisp machine, built for safety and machine speed.**
+**A modern Lisp machine with a proof you can check.**
 
-Lisp makes programs data: small forms that people can read, compose and reason
-about. We want to bring that enduring joy of building and exploring systems to
-humans and AI agents. Kotoba is the language at the heart of a Lisp machine in
-development; Amu is its native compiler, Kototama defines the execution
-contract, and AIUEOS is the operating-system direction. Integrated debugging,
-live system modification and full machine readiness remain separate work.
+In Kotoba, programs are data. You can compose forms, transform them, and ask
+what must stay the same. When Amu, the native compiler, folds two i64
+constants into their sum, what happens at the integer limit? Check the
+[formal proof in Lean](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) and its overflow example.
+The proof covers this one SIR rewrite within a block. Machine-code
+generation remains outside its scope.
+
+**From Lisp to a native executable in 116.8 ms** for one helper and main on
+Apple M4. That is the median of 24 clean builds with Amu. The equivalent task
+took 62.2 ms with rustc and 38.2 ms with Apple Clang.
+[Compare clean builds, repeats and edits up to 1,024 helpers](docs/benchmarks/native-build-20261221/)
+or [try the compiler](https://kotoba-lang.org/docs/amu/).
+
+Kototama defines the execution contract and AIUEOS is the operating-system
+direction. Integrated debugging, live modification and the full Lisp
+machine are still in development.
 
 **Can you make 42 disappear with one symbol?** [Run the fixed example](https://kotoba-lang.org/#play)
 to see `(double 21)` return `42`. Now read these two forms side by side.

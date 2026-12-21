@@ -18,7 +18,46 @@ MODULES = ['home_hero', 'home_hero_svg', 'home_embench_panel', 'home_section', '
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
+def historical_hero(html):
+    # Match check_home_embench_panel's one dated relative asset URL.
+    old = 'href="./benchmarks/embench-c-parity-20261015.json"'
+    if html.count(old) != 1:
+        raise ValueError('unexpected historical benchmark link')
+    return html.replace(old, 'href="/benchmarks/embench-c-parity-20261015.json"')
+
+
+def expect_build_intro(section, catalog):
+    """Apply the four new messages only to the historical hero reference."""
+    nodes = []
+    def walk(item):
+        for i, child in enumerate(item[2]):
+            if not isinstance(child, list):
+                continue
+            if child[0] == 'p' and dict(child[1]).get('class') == 'kot-eyebrow':
+                nodes.append((item[2], i))
+            walk(child)
+    walk(section)
+    if len(nodes) != 1:
+        raise ValueError('expected a single hero introduction')
+    children, index = nodes[0]
+    eyebrow, title, lead = children[index:index+3]
+    if title[0] != 'h1' or dict(lead[1]).get('class') != 'kot-lead':
+        raise ValueError('unexpected reference hero')
+    eyebrow[2] = ['Kotoba']
+    title[2] = [catalog['536ddb5dd561522fa42a555f273e151e0add5486ceee73b758fa7aa193c1653c']]
+    lead[2] = [catalog['648ced98ef60c90023fd798b38fa065042ea7a9d1cb6bb54b616e0d5fcd6e1c5']]
+    def link(url, key):
+        return ['a', (('class', 'kot-link'), ('href', url), ('rel', 'noreferrer')), [catalog[key]]]
+    proof = link('https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add',
+                 'c532d7a7a78ed35527d97c3cef43d834de1ff65ef9081bf479de6aef7ad8419b')
+    builds = link('https://github.com/kotoba-lang/kotoba-lang/tree/main/docs/benchmarks/native-build-20261221',
+                  '247906700e55ad4496f2c345eeb88c269ca4c747b05799b388d6bb2f5db0a82e')
+    children.insert(index+3, ['p', (), [proof, ' · ', builds]])
+
+
 def nav(html, fragment, which, catalog):
+    if not fragment:
+        html = historical_hero(html)
     tree=Tree();tree.feed(html);tree.close();found=[]
     def walk(node):
         if not isinstance(node,list):return
@@ -26,6 +65,8 @@ def nav(html, fragment, which, catalog):
         for c in node[2]:walk(c)
     walk(tree.root)
     if len(tree.stack)!=1 or len(found)!=1:raise ValueError('missing hero code')
+    if not fragment:
+        expect_build_intro(found[0], catalog)
     return normalize(found[0])
 
 def main():
