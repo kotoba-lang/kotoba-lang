@@ -9,6 +9,18 @@ development; Amu is its native compiler, Kototama defines the execution
 contract, and AIUEOS is the operating-system direction. Integrated debugging,
 live system modification and full machine readiness remain separate work.
 
+**Can you make 42 disappear with one symbol?** [Run the fixed example](https://kotoba-lang.org/#play)
+to see `(double 21)` return `42`. Now read these two forms side by side.
+
+```clojure
+(let [n 21] (double n))    ; 42
+(let [n 21] (double n) n)  ; 21
+```
+
+Both forms call `double`. The last expression in the body gives `let` its
+value. Star this repository to revisit the [evaluation rules](docs/lang/semantics-ssot.md#4-evaluation-order)
+as the language evolves.
+
 ## From Spec to Silicon, Preserve the Meaning.
 
 **Specification and implementation must agree.** Kotoba's goal is to give
@@ -23,8 +35,8 @@ compiler snapshot, including audited algorithm substitutions, and one timed
 sample per workload. It is not a released-toolchain result, an official
 Embench score, or a universal ranking. [Explore the measurements and audit](https://kotoba-lang.org/blog/embench-c-parity-20261015/).
 
-Try the [fixed browser demo](https://kotoba-lang.org/#play), the
-[Apple Silicon native first run](https://github.com/kotoba-lang/amu/blob/main/examples/foundation-starter/MACOS-ARM64.md),
+To run Kotoba locally, try the
+[Apple Silicon native first run](https://github.com/kotoba-lang/amu/blob/main/examples/foundation-starter/MACOS-ARM64.md)
 or the [pinned Linux starter](https://github.com/kotoba-lang/amu/blob/main/examples/foundation-starter/README.md).
 These bounded paths do not establish a complete machine or independent-user
 release qualification.
