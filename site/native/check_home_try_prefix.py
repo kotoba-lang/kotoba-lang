@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 from check_footers import Tree, normalize, TAGS, ARTICLES
+from check_home_code_play import expect_play_spec
 from check_home_start import nav as start_nav
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +48,7 @@ def nav(html, fragment, which, catalog):
         parent, index, caption = matches[0]
         caption[2] = [cmd_value]
         parent[2].insert(index + 1, ['p', caption[1], [note_value]])
+        expect_play_spec(found[0], catalog)
     return normalize(found[0])
 
 def chapter_rules(html):
@@ -96,7 +98,7 @@ def main():
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
     tracked = [ROOT / 'site/src/kotoba/site/locales.cljk', selector, components, grammar, tokenizer, theme, ROOT / 'site/native/highlight-source-dependencies.json', ROOT / 'site/native/css-source-dependencies.json', ROOT / 'site/assets/play/double-21.kotoba', ROOT / 'site/assets/play/double-21.wasm', ROOT / 'site/assets/play/double-21.wasm.provenance.edn', ROOT / 'site/native/dds-dependencies.json', ROOT / 'site/native/header-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
-               *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py', ROOT / 'site/native/check_home_start.py']
+               *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py', ROOT / 'site/native/check_home_code_play.py', ROOT / 'site/native/check_home_start.py']
     pins = {str(p): sha(p) for p in tracked}
     for src, relative in source:
         target = out / relative
