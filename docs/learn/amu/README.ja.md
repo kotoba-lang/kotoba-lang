@@ -2,6 +2,10 @@
 
 [English](README.md) | **日本語**
 
+**定数を足すだけの最適化にも、証明できることがあります。** 64ビット符号付き整数の最大値に 1 を足したらどうなるでしょうか。[Lean の証明](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) で、同じ基本ブロック内の定数加算を結果に置き換えても、桁あふれを含めて値が保たれることを確かめられます。証明の対象はこの SIR の規則一つです。
+
+**ソースから実行ファイルまで 116.8 ミリ秒。** 補助関数1つと main を Apple M4 で24回ずつビルドした中央値は、Amu が 116.8 ミリ秒、Rust が 62.2 ミリ秒、C が 38.2 ミリ秒でした。[最大1,024関数の比較と再現手順](https://github.com/kotoba-lang/kotoba-lang/tree/main/docs/benchmarks/native-build-20261221) では、定数を一つ変更した後のビルド時間も確認できます。
+
 Amu は、Kotoba のプログラムを検査し、選んだ実行先の artifact に変換するコンパイラとプロジェクトリンカである。
 この教材では、`42` を返すプログラムを少しずつ拡張しながら、ソースを読むところから機械語を実行するところまでを追う。
 その途中で Kotoba form、IPLD、Unison に通じる内容アドレスによる定義の識別、Kototama VM、高速化を結び付ける。

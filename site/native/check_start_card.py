@@ -47,7 +47,7 @@ def main():
     d, h = [json.loads(p.read_text()) for p in (deps, html_deps)]
     if (d['dependencies'][0]['sha256'] != sha(sha_source) or
         [x['sha256'] for x in h['dependencies']] != [sha(core), sha(hiccup)] or
-        sha(ROOT/'site/generate.cljk') != '165c2e45c723b6bacf1cb0c6bbd2dd60885042b9e68243f9ce6e693d67f47673' or
+        sha(ROOT/'site/generate.cljk') != 'c75161530f78ba613fa851edb396d6f9d96eed9f35bf4c5d19a43fe61b7c1c3e' or
         sha(ROOT/'site/src/kotoba/site/locales.cljk') != 'ef97ede6b5a4f2bf0d0efc467780b305e1cf54afa5c2800b659f613180bc0aaf'):
         raise ValueError('dependency or source drift')
     component_spec = json.loads((ROOT / 'site/native/dds-dependencies.json').read_text())

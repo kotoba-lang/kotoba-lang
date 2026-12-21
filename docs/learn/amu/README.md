@@ -2,6 +2,10 @@
 
 **English** | [日本語](README.ja.md)
 
+**Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
+
+**From source to executable in 116.8 ms.** For one helper and main on Apple M4, median times over 24 clean builds were 116.8 ms with Amu, 62.2 ms with rustc and 38.2 ms with Apple Clang. [Compare up to 1,024 helpers and reproduce the experiment](https://github.com/kotoba-lang/kotoba-lang/tree/main/docs/benchmarks/native-build-20261221), including a rebuild after editing one constant.
+
 Amu checks Kotoba programs and turns them into artifacts for a selected execution target. This course starts with a program that returns `42`, then gradually adds features while following the path from source to native execution. Along the way, it connects Kotoba forms, IPLD, Unison-inspired content-addressed definitions, the Kototama VM, and performance engineering.
 
 You need to know functions, variables, and conditionals. Each chapter introduces the compiler, Lisp, and IPLD concepts it uses, with an example, an explanation, source references, and an exercise with an answer. Like Simple, the course follows a gradual learning path; it reads the real Amu implementation rather than copying a separate compiler into each chapter.

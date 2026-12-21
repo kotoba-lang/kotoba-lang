@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 from check_footers import Tree, normalize, TAGS, ARTICLES
+from check_home_hero import expect_build_intro, historical_hero
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULES = ['home_command', 'home_hero_page', 'home_hero', 'home_hero_svg', 'home_embench_panel', 'home_section', 'locale_links', 'locale_rebase', 'home_hero_code', 'home_morph_highlight', 'home_highlight', 'home_play', 'source_concat', 'locale_tree', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders']
@@ -19,6 +20,8 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 def nav(html, fragment, which, catalog):
+    if not fragment:
+        html = historical_hero(html)
     tree=Tree();tree.feed(html);tree.close();found=[]
     def walk(node):
         if not isinstance(node,list):return
@@ -26,6 +29,8 @@ def nav(html, fragment, which, catalog):
         for c in node[2]:walk(c)
     walk(tree.root)
     if len(tree.stack)!=1 or len(found)!=1:raise ValueError('missing hero code')
+    if not fragment:
+        expect_build_intro(found[0], catalog)
     return normalize(found[0])
 
 def main():
@@ -68,7 +73,7 @@ def main():
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
     tracked = [json_spec, json_core, ROOT / 'site/src/kotoba/site/hero.cljk', ROOT / 'site/src/kotoba/site/chart.cljk', ROOT / 'site/benchmarks/embench-c-parity-20261015.json', cid_spec, cid_source, components, grammar, tokenizer, theme, ROOT / 'site/native/highlight-source-dependencies.json', ROOT / 'site/native/css-source-dependencies.json', ROOT / 'site/assets/play/double-21.kotoba', ROOT / 'site/assets/play/double-21.wasm', ROOT / 'site/assets/play/double-21.wasm.provenance.edn', ROOT / 'site/native/dds-dependencies.json', ROOT / 'site/native/header-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
-               *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
+               *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py', ROOT / 'site/native/check_home_hero.py']
     pins = {str(p): sha(p) for p in tracked}
     for src, relative in source:
         target = out / relative
