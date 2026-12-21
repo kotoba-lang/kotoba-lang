@@ -18,6 +18,29 @@ MODULES = ['home_code_play', 'home_highlight', 'home_play', 'home_section', 'sou
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
+
+def expect_play_spec(section, catalog):
+    """Add the expected reading link to the historical reference only."""
+    matches = []
+    def visit(parent):
+        for index, child in enumerate(parent[2]):
+            if not isinstance(child, list):
+                continue
+            if child[0] == 'p' and dict(child[1]).get('id') == 'kot-play-status':
+                matches.append((parent, index))
+            visit(child)
+    visit(section)
+    if len(matches) != 1:
+        raise ValueError('expected a unique Play result')
+    parent, index = matches[0]
+    label = catalog[hashlib.sha256(b'Read the specification').hexdigest()]
+    target = 'https://github.com/kotoba-lang/kotoba-lang/blob/main/docs/lang/semantics-ssot.md#specification-and-implementation-agreement'
+    parent[2].insert(index + 1, ['p', (), [
+        ['code', (('class', 'kot-code'),), ['(double 21) → (+ 21 21) → 42']],
+        ' · ',
+        ['a', (('class', 'kot-link'), ('href', target), ('rel', 'noreferrer')),
+         ['Kotoba · ' + label + ' · GitHub']]]])
+
 def nav(html, fragment, which, catalog):
     tree = Tree(); tree.feed(html); tree.close(); found = []
     def walk(node):
@@ -46,6 +69,7 @@ def nav(html, fragment, which, catalog):
         parent, index, caption = matches[0]
         caption[2] = [cmd_value]
         parent[2].insert(index + 1, ['p', caption[1], [note_value]])
+        expect_play_spec(found[0], catalog)
     return normalize(found[0])
 
 def main():

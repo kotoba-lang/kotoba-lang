@@ -36,6 +36,13 @@ Use the native CLI on an Apple Silicon Mac. Read the Amu checkout's [public entr
 
 The commands print `ok` and `42`, respectively. Linux uses its own entry, target, and format; this Mac observation does not qualify Linux or browser execution. See the [instructions and observations for all examples](examples/README.md).
 
+**Why 42?** The first program returns a literal. In a [separate Amu example at 0061f0c](https://github.com/kotoba-lang/amu/tree/0061f0c95b4cab1474e86050056188926647f60d/proofs/sir-i64-add), the program returns `42` only if both additions behave as expected. Try predicting the second result before opening `witness.kotoba`.
+
+- `(+ -1 1)` gives `0`.
+- `(+ 9223372036854775807 1)` wraps to `-9223372036854775808` in signed 64-bit arithmetic.
+
+The Lean proof covers one modeled rule for folding constant additions. It leaves machine-code generation outside its scope. This example uses a later revision than the course.
+
 ## Four states to distinguish
 
 A **language or VM contract** defines the behavior an implementation must preserve. **Adopted source** identifies the composition of a particular compiler. An **experiment or candidate** is an implementation being investigated. An **execution result or measurement** is an observation for the recorded artifact, input, and host.
