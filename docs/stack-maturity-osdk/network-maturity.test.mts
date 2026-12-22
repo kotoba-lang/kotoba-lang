@@ -65,12 +65,13 @@ describe("Network Maturity OSDK proposal — canonical dimensions and locations"
     assert.equal(byId.get("kotobase-control-plane")!.repo, "network-awai/kotobase-control-plane");
   });
 
-  it("keeps murakumo-model-readiness degraded and owner gates at zero", () => {
+  it("keeps murakumo-model-readiness default-ready with mishima fail-closed and owner gates at zero", () => {
     const byId = new Map(NETWORK_DIMENSIONS.map((d) => [d.dimensionId, d]));
     const readiness = byId.get("murakumo-model-readiness")!;
-    assert.ok(readiness.receipt.ref.includes("/ready 503"));
-    assert.ok(readiness.receipt.ref.includes("requested-model=mishima"));
-    assert.ok(readiness.receipt.ref.includes("qwen4-35b-a3b ready=8"));
+    assert.ok(readiness.receipt.ref.includes("GET /ready 200"));
+    assert.ok(readiness.receipt.ref.includes("requested-model=qwen4-35b-a3b"));
+    assert.ok(readiness.receipt.ref.includes("?model=mishima 503"));
+    assert.ok(readiness.receipt.ref.includes("configured=8 available=8"));
     for (const id of ["independent-multi-operator", "network-physical-and-slo"]) {
       const dim = byId.get(id)!;
       assert.equal(dim.requiresOwner, true, id);
@@ -102,10 +103,10 @@ describe("Network Maturity OSDK proposal — deterministic compute", () => {
     assert.equal(report.dataIsNotAuthority, true);
     assert.equal(report.grantsAuthority, false);
     assert.equal(report.asOf, NETWORK_MATURITY_AS_OF);
-    // (48+22+38+28+28+30+18+22+0+0)/10 = 23.4 exactly.
-    assert.equal(report.arithmeticMean, 23.4);
+    // (55+50+38+28+28+30+28+22+0+0)/10 = 27.9 exactly.
+    assert.equal(report.arithmeticMean, 27.9);
     assert.equal(report.geometricMeanStrict, 0);
-    assert.equal(report.geometricMeanFloored, 14.36);
+    assert.equal(report.geometricMeanFloored, 16.52);
     assert.ok(report.geometricMeanStrict <= report.geometricMeanFloored);
     assert.ok(report.geometricMeanFloored <= report.arithmeticMean);
     assert.equal(report.ownerGateCount, 2);
