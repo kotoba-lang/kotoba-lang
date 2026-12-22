@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const NETWORK_MATURITY_SCHEMA = "kotoba.network-maturity-osdk/proposal-v1" as const;
-export const NETWORK_MATURITY_AS_OF = "2026-12-22T06:17:53.859Z" as const;
+export const NETWORK_MATURITY_AS_OF = "2026-12-22T06:33:51.776Z" as const;
 export const NETWORK_MATURITY_SCOPE = "codex:KOTOBA-1045" as const;
 export const NETWORK_PROPOSAL_ONLY = true as const;
 export const NETWORK_DATA_IS_NOT_AUTHORITY = true as const;
@@ -105,12 +105,12 @@ export const NETWORK_COMPONENT_LOCATIONS: readonly NetworkComponentLocation[] = 
   { componentId: "dango", repo: "kotoba-lang/kotoba", path: "lib/kotoba.dango", note: "Launch-delegation profile and durable revocation log (kotoba#1443) under kotoba lib/kotoba.dango." },
   { componentId: "kotobaProtocol", repo: "kotoba-lang/kotoba", path: "lib/kotoba.kotobaProtocol", note: "Kotoba protocol definitions under kotoba lib/kotoba.kotobaProtocol." },
   { componentId: "kusanagi", repo: "kotoba-lang/kusanagi", path: "", note: "Inference engine alone, split out of Murakumo on 2026-12-16; main 9b9b91d1c8bf (2026-12-18)." },
-  { componentId: "murakumo", repo: "kotoba-lang/murakumo", path: "", note: "Network layer of the 2026-12-16 three-way split; main 2f43d3217cba (2026-12-22)." },
-  { componentId: "cloud-murakumo", repo: "network-awai/cloud-murakumo", path: "", note: "api.murakumo.cloud / x402 D1 deployment surface; main 2dec42b37e72 (2026-12-21)." },
+  { componentId: "murakumo", repo: "kotoba-lang/murakumo", path: "", note: "Network layer of the 2026-12-16 three-way split; main 2f43d3217cba (kotoba-lang/murakumo#725 ws 8.21.0->8.23.1, 2026-12-22)." },
+  { componentId: "cloud-murakumo", repo: "network-awai/cloud-murakumo", path: "", note: "api.murakumo.cloud / x402 D1 deployment surface; main bfa99529defe (network-awai/cloud-murakumo#414, 2026-12-22), production deploy rollback 49ed2789-7aee-4407-8312-06ecbcbcb540." },
   { componentId: "cloud-murakumo-api", repo: "network-awai/cloud-murakumo-api", path: "", note: "Cloudflare Worker (cljs) API for the kotoba WASM lattice fleet, backed by kotobase.net; main e1aeab869d28 (2026-12-18)." },
   { componentId: "app-murakumo", repo: "network-awai/app-murakumo", path: "", note: "Murakumo application surface in the canonical repo list." },
   { componentId: "yamata", repo: "network-awai/app-itonami-yamata", path: "", note: "Fleet router of the 2026-12-16 split; main 99fb809495ad (2026-12-16)." },
-  { componentId: "torihiki", repo: "kotoba-lang/torihiki", path: "", note: "Exchange state machine; main 54c3e47bfefe (torihiki#120, 2026-12-17)." },
+  { componentId: "torihiki", repo: "kotoba-lang/torihiki", path: "", note: "Exchange state machine; main 15def5216747 (torihiki#121, 2026-12-22); node guard in cloud-itonami/app-itonami-torihiki-node#58." },
   { componentId: "kotobase-control-plane", repo: "network-awai/kotobase-control-plane", path: "", note: "Single Cloudflare Worker control plane; main 600d49b52c07 (2026-12-21)." },
 ];
 
@@ -149,30 +149,30 @@ export const NETWORK_DIMENSIONS: readonly NetworkMaturityDimension[] = [
   {
     dimensionId: "murakumo-fleet-live",
     displayName: "Murakumo fleet live",
-    score: 48,
+    score: 55,
     evidenceKind: "observed",
     requiresOwner: false,
     receipt: receipt(
-      "api.murakumo.cloud/health 200 ok=true storage=merkle-lsm; /ready peers qwen4-35b-a3b ready=8 free=8 checked 2026-12-22T06:17:53.859Z",
-      "2026-12-22T06:17:53.859Z",
+      "api.murakumo.cloud/health 200; GET /ready 200 requested-model=qwen4-35b-a3b configured=8 available=8 gateways-ready=1 checked 2026-12-22T06:33:51.776Z; GET /v1/models 200 in 5.06s (was ~10.1s) after network-awai/cloud-murakumo#414 bfa99529",
+      "2026-12-22T06:33:51.776Z",
       "https://api.murakumo.cloud/health and https://api.murakumo.cloud/ready (live probe 2026-12-22)",
     ),
     canonicalLocation: "kotoba-lang/murakumo; network-awai/cloud-murakumo",
-    boundaryNote: "Observed health and peer readiness only. Fleet liveness does not prove the requested default model is ready (see murakumo-model-readiness).",
+    boundaryNote: "Observed health, default-model readiness and /v1/models latency only. Fleet liveness does not prove an independent multi-operator fleet or a physical/SLO claim (see owner-gated dimensions).",
   },
   {
     dimensionId: "murakumo-model-readiness",
     displayName: "Murakumo model readiness",
-    score: 22,
+    score: 50,
     evidenceKind: "observed",
     requiresOwner: false,
     receipt: receipt(
-      "/ready 503 requested-model=mishima unavailable degraded=fleet-model-unavailable gateways-ready=1; qwen4-35b-a3b ready=8 checked 2026-12-22T06:17:53.859Z",
-      "2026-12-22T06:17:53.859Z",
+      "network-awai/cloud-murakumo#413 9396448bf9e9 default /ready -> qwen4-35b-a3b; live GET /ready 200 requested-model=qwen4-35b-a3b configured=8 available=8 checked 2026-12-22T06:33:51.776Z; GET /ready?model=mishima 503 fail-closed retained",
+      "2026-12-22T06:33:51.776Z",
       "https://api.murakumo.cloud/ready (live probe 2026-12-22)",
     ),
     canonicalLocation: "kotoba-lang/murakumo; kotoba-lang/kusanagi",
-    boundaryNote: "Degraded as observed. qwen4-35b-a3b peers are ready, but the requested mishima model is unavailable, so the default readiness path is not scored as ready.",
+    boundaryNote: "Default readiness is observed ready after #413. An explicit ?model=mishima request still fails closed with 503, so non-default model readiness is not scored as ready.",
   },
   {
     dimensionId: "kusanagi-single-node-engine",
@@ -233,16 +233,16 @@ export const NETWORK_DIMENSIONS: readonly NetworkMaturityDimension[] = [
   {
     dimensionId: "torihiki-exchange-state",
     displayName: "Torihiki exchange state",
-    score: 18,
+    score: 28,
     evidenceKind: "hypothesis",
     requiresOwner: false,
     receipt: receipt(
-      "torihiki#120 merged 54c3e47bfefe1690ffd5bbdfcdf3e369fa908400 2026-12-17T04:22:53Z; independent-operator design and ctr-x402-v1 refund/dispute state machine",
-      "2026-12-17T04:22:53Z",
-      "kotoba-lang/torihiki#120",
+      "kotoba-lang/torihiki#121 merged 15def5216747e0e7e5c334e2b41c7a6f3790a106 2026-12-22T06:31:04Z; ctr-x402-v1 escrow 13 kinds wired into validate/store-tx-shape, apply-tx*, canonical-bytes section 10 and snapshot round-trip (JVM/nbb 719 tests / 5810 assertions PASS); cloud-itonami/app-itonami-torihiki-node#58 fa85151c SEED_PATH 0600/64hex single-seed guard, operators-independent=false retained",
+      "2026-12-22T06:31:04Z",
+      "kotoba-lang/torihiki#121; cloud-itonami/app-itonami-torihiki-node#58",
     ),
-    canonicalLocation: "kotoba-lang/torihiki",
-    boundaryNote: "Single-operator devnet state machine is observed. It is not decentralized and escrow is not wired into apply-tx, so production exchange stays a hypothesis and is capped.",
+    canonicalLocation: "kotoba-lang/torihiki; cloud-itonami/app-itonami-torihiki-node",
+    boundaryNote: "Agent-resolvable escrow wiring is observed. Real external operators, production genesis signing, production W*_KEY removal and payout bridge / real money remain requiresOwner: true, so decentralized production exchange stays a hypothesis and is capped; decentralization is not claimed.",
   },
   {
     dimensionId: "kotobase-control-plane",
@@ -266,7 +266,7 @@ export const NETWORK_DIMENSIONS: readonly NetworkMaturityDimension[] = [
     requiresOwner: true,
     receipt: receipt(
       "zero independent-operator BFT receipt as of the 2026-12-22 audit; independent operators are an owner/external gate",
-      "2026-12-22T06:17:53.859Z",
+      "2026-12-22T06:33:51.776Z",
       "2026-12-22 maturity audit (this module)",
     ),
     canonicalLocation: "kotoba-lang/kotoba lib/kotoba.ingaCore (target surface)",
@@ -280,7 +280,7 @@ export const NETWORK_DIMENSIONS: readonly NetworkMaturityDimension[] = [
     requiresOwner: true,
     receipt: receipt(
       "KOTOBA-296 physical score 0; D6 unmet; 90-day external SLO unsealed as of the 2026-12-22 audit",
-      "2026-12-22T06:17:53.859Z",
+      "2026-12-22T06:33:51.776Z",
       "KOTOBA-296; 2026-12-22 maturity audit (this module)",
     ),
     canonicalLocation: "network-wide (physical fleet and external SLO)",
