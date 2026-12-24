@@ -357,6 +357,8 @@ since KOTOBA-174 (2026-10-31). Dual-backend execution runner is T1.3; no runner 
 2. Surface admission changes update `lang/surface-status.edn` / pure-product profile.  
 3. Do not “fix” semantics only in product host bridges — host bridges project ABI;
    guest meaning stays here.
+4. Behaviour that is relied on but not written down follows
+   [From implicit to written specification](./spec-promotion.md).
 
 ---
 
