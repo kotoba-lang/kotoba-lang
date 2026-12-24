@@ -48,6 +48,7 @@ CASES = [
     ("syntax-err-extra-paren", "compile-err", "(ns play.ex (:export [main]))\n(defn main [] :i64 (+ 1 2)))\n", "E1101"),
     ("unbound-sym", "compile-err", "(ns play.ex (:export [main]))\n(defn main [] :i64 nope)\n", "E2102"),
     ("div-zero-trap", "trap", "(ns play.ex (:export [main]))\n(defn- z [] :i64 0)\n(defn main [] :i64 (quot 7 (z)))\n", ":SIG"),
+    ("sieve-1m", "ok", "(ns primes (:export [main]))\n(defn- ones [n :i64] :vector-i64\n  (loop [i 0 v (vector-alloc n)] (if (= i n) v (recur (+ i 1) (vector-assoc! v i 1)))))\n(defn- cross-out [marks :vector-i64 step :i64] :vector-i64\n  (loop [i (* step step) v marks] (if (>= i (count v)) v (recur (+ i step) (vector-assoc! v i 0)))))\n(defn main [] :i64\n  (loop [step 2 marks (ones 1000000)]\n    (if (> (* step step) 1000000) (- (reduce + 0 marks) 2)\n      (recur (+ step 1) (cross-out marks step)))))\n", "78498"),
     ("inf-loop-fuel", "fuel-trap", "(ns play.ex (:export [main]))\n(defn main [] :i64 (loop [x 0] (recur (+ x 1))))\n", ":budget/fuel"),
 ]
 
@@ -122,7 +123,7 @@ function runCompiler(mod, source) {
   return { exitCode, out: dec.decode(outChunks.reduce(cat, new Uint8Array(0))), err: dec.decode(errChunks.reduce(cat, new Uint8Array(0))) };
 }
 
-function runGuest(wasmBytes, fuel = 500000n) {
+function runGuest(wasmBytes, fuel = 100000000n) {
   let memory, exitCode = null;
   const outChunks = [], errChunks = [];
   const mod = new WebAssembly.Module(wasmBytes);

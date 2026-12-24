@@ -47,7 +47,7 @@ self.onmessage = async (event) => {
     };
     const inst = await WebAssembly.instantiate(new Uint8Array(guestBytes), imports);
     memory = inst.instance.exports.memory;
-    const budget = typeof fuel === "number" ? BigInt(fuel) : 500000n;
+    const budget = typeof fuel === "number" ? BigInt(fuel) : 100000000n;
     try {
       inst.instance.exports.start(budget);
     } catch (e) {

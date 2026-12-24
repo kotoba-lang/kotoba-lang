@@ -81,7 +81,7 @@ function runCompiler(mod, source) {
   return { exitCode, out: dec.decode(outChunks.reduce(cat, new Uint8Array(0))), err: dec.decode(errChunks.reduce(cat, new Uint8Array(0))) };
 }
 
-function runGuest(wasmBytes, fuel = 500000n) {
+function runGuest(wasmBytes, fuel = 100000000n) {
   let memory, exitCode = null;
   const outChunks = [], errChunks = [];
   const mod = new WebAssembly.Module(wasmBytes);

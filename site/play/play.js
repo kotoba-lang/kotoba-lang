@@ -50,7 +50,12 @@
         {
           id: "infinite-loop",
           label: "7. Infinite loop (fuel stop)",
-          code: `(ns play.ex (:export [main]))\n;; Stopped by fuel limit (500,000) or 5 s Worker timeout\n(defn main [] :i64\n  (loop [x 0]\n    (recur (+ x 1))))\n`,
+          code: `(ns play.ex (:export [main]))\n;; Stopped by fuel limit (100,000,000) or 5 s Worker timeout\n(defn main [] :i64\n  (loop [x 0]\n    (recur (+ x 1))))\n`,
+        },
+        {
+          id: "sieve-1m",
+          label: "8. Sieve to 1,000,000 (78498)",
+          code: `(ns primes (:export [main]))\n;; vector-assoc! changes the vector in place; pass the result on and do not reuse the old name.\n(defn- ones [n :i64] :vector-i64\n  (loop [i 0 v (vector-alloc n)] (if (= i n) v (recur (+ i 1) (vector-assoc! v i 1)))))\n(defn- cross-out [marks :vector-i64 step :i64] :vector-i64\n  (loop [i (* step step) v marks] (if (>= i (count v)) v (recur (+ i step) (vector-assoc! v i 0)))))\n(defn main [] :i64\n  (loop [step 2 marks (ones 1000000)]\n    (if (> (* step step) 1000000) (- (reduce + 0 marks) 2)\n      (recur (+ step 1) (cross-out marks step)))))\n`,
         },
       ],
     },
@@ -92,7 +97,12 @@
         {
           id: "infinite-loop",
           label: "7. 無限ループ（fuel で停止）",
-          code: `(ns play.ex (:export [main]))\n;; fuel（500,000）または 5 秒で停止\n(defn main [] :i64\n  (loop [x 0]\n    (recur (+ x 1))))\n`,
+          code: `(ns play.ex (:export [main]))\n;; fuel（100,000,000）または 5 秒で停止\n(defn main [] :i64\n  (loop [x 0]\n    (recur (+ x 1))))\n`,
+        },
+        {
+          id: "sieve-1m",
+          label: "8. 1,000,000 までの素数（78498）",
+          code: `(ns primes (:export [main]))\n;; vector-assoc! はベクタをその場で書き換えます。結果を渡し続け、古い名前は再利用しないでください。\n(defn- ones [n :i64] :vector-i64\n  (loop [i 0 v (vector-alloc n)] (if (= i n) v (recur (+ i 1) (vector-assoc! v i 1)))))\n(defn- cross-out [marks :vector-i64 step :i64] :vector-i64\n  (loop [i (* step step) v marks] (if (>= i (count v)) v (recur (+ i step) (vector-assoc! v i 0)))))\n(defn main [] :i64\n  (loop [step 2 marks (ones 1000000)]\n    (if (> (* step step) 1000000) (- (reduce + 0 marks) 2)\n      (recur (+ step 1) (cross-out marks step)))))\n`,
         },
       ],
     },
