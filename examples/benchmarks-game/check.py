@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import platform
 import resource
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,29 +26,12 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-# The macOS and Linux previews of Amu have different command lines. On Linux the
-# compiler and the program get their capabilities (35 files below one directory,
-# 37 to 39 standard streams and arguments) from the environment.
-LINUX = sys.platform == 'linux'
-COMMAND = ('KEXE_ALLOW=35,37,38,39 KEXE_CAP_RESOURCES_35=DIR KEXE_STACK_BYTES=8388608 amu compile ENTRY --output OUTPUT --format static'
-           if LINUX else 'amu compile ENTRY --source-path DIR --runtime-profile amu-command -o OUTPUT')
-PROGRAM_ENV = {'KEXE_COMMAND': '1', 'KEXE_ALLOW': '37,38,39', 'KEXE_FUEL': 'off'} if LINUX else {}
+COMMAND = 'amu compile ENTRY --runtime-profile amu-command -o OUTPUT'
 
 
 def build(amu, source_dir, entry, out):
-    if LINUX:
-        folder = Path(tempfile.mkdtemp(dir=out.parent)).resolve()
-        shutil.copy(source_dir / entry, folder / entry)
-        cmd = [str(amu), 'compile', str(folder / entry), '--output', str(folder / 'program'), '--format', 'static']
-        env = {'KEXE_ALLOW': '35,37,38,39', 'KEXE_CAP_RESOURCES_35': str(folder), 'KEXE_STACK_BYTES': '8388608'}
-    else:
-        cmd = [str(amu), 'compile', str(source_dir / entry), '--source-path', str(source_dir),
-               '--runtime-profile', 'amu-command', '-o', str(out)]
-        env = {'PATH': '/usr/bin:/bin'}
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
-    if LINUX and not done.returncode:
-        (folder / 'program').rename(out)
-        out.chmod(0o755)
+    cmd = [str(amu), 'compile', str(source_dir / entry), '--runtime-profile', 'amu-command', '-o', str(out)]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env={'PATH': '/usr/bin:/bin'})
     if done.returncode:
         raise SystemExit(f'{entry}: compile failed: {done.stderr or done.stdout}')
 
@@ -59,7 +41,7 @@ def run(program, size, folder):
     out = Path(folder) / 'stdout'
     with open(out, 'wb') as stream:
         start = time.perf_counter()
-        child = subprocess.Popen([str(program), str(size)], stdout=stream, stderr=subprocess.PIPE, env=PROGRAM_ENV)
+        child = subprocess.Popen([str(program), str(size)], stdout=stream, stderr=subprocess.PIPE, env={})
         _, status, usage = os.wait4(child.pid, 0)
         elapsed = time.perf_counter() - start
     child.returncode = os.waitstatus_to_exitcode(status)
@@ -80,7 +62,7 @@ def main():
     amu = args.amu.resolve(strict=True)
     plan = json.loads((HERE / 'programs.json').read_text())
     report = {'schema': 'kotoba.benchmarks-game.v1', 'authorRun': True, 'amuSha256': sha256(amu),
-              'compile': COMMAND, 'programEnvironment': PROGRAM_ENV,
+              'compile': COMMAND,
               'host': {'system': platform.system(), 'machine': platform.machine(), 'cpus': os.cpu_count(),
                        'release': platform.release()}, 'stackLimit': resource.getrlimit(resource.RLIMIT_STACK)[0],
               'programs': []}
