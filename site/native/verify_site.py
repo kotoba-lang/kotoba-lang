@@ -129,7 +129,7 @@ def observe(build,reference=None,port_reference=None):
   raise ValueError('Phase 3 cutover violation: legacy safety-claims.edn or product-defaults.edn staged in build inputs')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')
  files={str(p.relative_to(root)):sha(p) for p in root.rglob('*') if p.is_file()}
- if files!=receipt['files'] or len(files)!=190+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[])):raise ValueError('candidate file/hash drift')
+ if files!=receipt['files'] or len(files)!=190+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[]))+len(receipt.get('playFiles',[])):raise ValueError('candidate file/hash drift')
  sitemap=ET.parse(root/'sitemap.xml');canonical_urls=set();json.loads((root/'.well-known/kotoba-libraries.json').read_text())
  report={'status':'PASS_NATIVE_SITE_OBSERVATION','buildReceiptSha256':sha(build/'receipt.json'),'files':files,'reference':{},'differences':{},'generatorStampNormalization':sorted(STAMPS),'published':False,'reviewedPortDifferences':{},'normalizationRules':['URL resolution','explicit native generator stamps','head metadata field order (style/script order retained)','equivalent hreflang aria-current true/page','LTR English source islands','Phase 3 S-form claims.kotoba provenance and /ns/kotoba/# anchor links'],'phase3DirectClaimsCutover':True}
  programs={}
@@ -160,7 +160,7 @@ def observe(build,reference=None,port_reference=None):
    if len(matches)!=1 or ('href="'+canonical+'"').encode() not in matches[0]:raise ValueError('canonical '+name)
    canonical_urls.add(canonical)
    actual=dom(data,canonical,True)
-   if name=='index.html' or (name.endswith('/index.html') and name.count('/')==1 and name.split('/')[0] not in ('blog','legal','libraries','sponsor','start','aiueos','ta','uk','docs','research','ns')):
+   if name=='index.html' or (name.endswith('/index.html') and name.count('/')==1 and name.split('/')[0] not in ('blog','legal','libraries','sponsor','start','aiueos','ta','uk','docs','research','ns','play')):
     anchors=[dict(a[1]).get('href','') for a in find(actual,'a')]
     if anchors.count('https://kotoba-lang.org/ns/kotoba/claims.kotoba')!=2:raise ValueError(('missing Phase 3 /ns/kotoba/claims.kotoba provenance links',name))
     if not any(h.startswith('https://kotoba-lang.org/ns/kotoba/#claim/') for h in anchors):raise ValueError(('missing Phase 3 /ns/kotoba/#claim/ anchor links',name))
@@ -233,6 +233,10 @@ def observe(build,reference=None,port_reference=None):
  if receipt.get('ontologyFiles'):
   from check_ontology import observe_ontology
   report['ontology']=observe_ontology(build)
+ if receipt.get('playFiles'):
+  from check_play import check_build as observe_play
+  observe_play(build)
+  report['play']={'files':len(receipt['playFiles']),'pages':len(receipt['playPages']),'wasmSha256':receipt.get('playWasmSha256')}
  if report['differences']:report['status']='NATIVE_SITE_DIFFERENCES_REVIEW_REQUIRED'
  (build/'observation.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
  return report
