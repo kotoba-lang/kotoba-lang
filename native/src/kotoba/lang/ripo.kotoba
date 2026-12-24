@@ -1,0 +1,359 @@
+;; RIPO relations and the views over the Inc base, native typed port
+;; (KOTOBA-1017). The reference is oracle/src/kotoba/lang/ripo.cljc; the
+;; normative shape is lang/ripo.edn.
+;;
+;; Differences from the reference, all in the calling form: option maps are
+;; separate arguments, blocks are a vector, and an unknown canonical rule is a
+;; refusal value {:problem :ripo/canonical-rule} instead of a thrown error.
+;; Nothing here admits or enacts anything.
+(ns kotoba.lang.ripo
+  (:export [version kinds canonical-rules the relation relation-error world-errors
+            individual-view link-view frontier canonical-view write-back])
+  (:require [kotoba.lang.document-canonical :as c] [kotoba.lang.document-kit :as d]
+            [kotoba.lang.inc :as inc] [kotoba.lang.incidence :as incidence]))
+
+(defn version [] :i64 1)
+
+(defn kinds [] :document
+  (c/canonical
+   (document-edn-read
+    "{:ripo/about {:roles #{:description :referent} :facts #{}} :ripo/valid-at {:roles #{:description} :facts #{:ripo/t}} :ripo/transition {:roles #{:from :to} :facts #{:ripo/t0 :ripo/t1}} :ripo/observes {:roles #{:observation :claim} :facts #{}} :ripo/supports {:roles #{:evidence :claim} :facts #{}} :ripo/continues {:roles #{:from :to} :facts #{:ripo/t0 :ripo/t1} :policies :non-empty} :ripo/proposal {:roles #{:target} :facts #{:ripo/change}}}")))
+
+(defn canonical-rules [] :document (document-set (d/kw :unique) (d/kw :writer)))
+
+;; ── typed relations ────────────────────────────────────────────────────────
+
+;; The first participant of ROLE in BLOCK, or null.
+(defn the [block :document role :keyword] :document
+  (let [refs (d/field block :incidence/roles role)] (d/singleton-of refs)))
+
+(defn- single-roles [roles :document n :i64 acc :document] :document
+  (if (>= n (d/size roles))
+    acc
+    (let [r (d/entry-key roles n) x (d/entry-val roles n)]
+      (single-roles roles (+ n 1) (document-assoc acc r (document-set x))))))
+
+;; ROLES maps role -> one typed-ref.
+(defn relation [kind :keyword roles :document facts :document policies :document] :document
+  (let [rs (single-roles roles 0 (document-map))]
+    (incidence/incidence kind rs facts (document-set) (document-set) policies)))
+
+(defn- all-singletons? [roles :document n :i64] :bool
+  (if (>= n (d/size roles))
+    true
+    (if (= 1 (d/size (d/entry-val roles n))) (all-singletons? roles (+ n 1)) false)))
+
+(defn- time-increases? [facts :document] :bool
+  (let [a (d/at facts :ripo/t0) b (d/at facts :ripo/t1)]
+    (and (d/is? a :i64) (d/is? b :i64) (< (d/int-of a) (d/int-of b)))))
+
+(defn- of-kind-problem [p :keyword kind :document] :document
+  (document-map (d/kw :problem) (d/kw p) (d/kw :kind) kind))
+
+(defn- expected-problem [p :keyword kind :document expected :document] :document
+  (document-assoc (of-kind-problem p kind) (d/kw :expected) expected))
+
+(defn- shape-problem [block :document kind :document spec :document] :document
+  (let [roles (d/at block :incidence/roles)
+        facts (d/at block :incidence/facts)
+        names (d/keys-of roles)
+        actual (d/set-of names)
+        wanted-roles (d/at spec :roles)
+        wanted-facts (d/at spec :facts)]
+    (cond (d/null? spec) (of-kind-problem :ripo/unknown-kind kind)
+          (not (document-equal? wanted-roles actual)) (expected-problem :ripo/roles kind wanted-roles)
+          (not (all-singletons? roles 0)) (of-kind-problem :ripo/role-not-singleton kind)
+          (not (d/all-in? wanted-facts facts)) (expected-problem :ripo/facts kind wanted-facts)
+          (and (d/has? spec (d/kw :policies)) (= 0 (d/size (d/at block :incidence/policies))))
+          (d/refusal :ripo/continues-without-policy)
+          (and (d/has? wanted-facts (d/kw :ripo/t0)) (not (time-increases? facts)))
+          (of-kind-problem :ripo/time-does-not-increase kind)
+          :else (document-null))))
+
+;; A fail-closed diagnostic, or null: the closed incidence shape first.
+(defn relation-error [block :document] :document
+  (let [e (incidence/incidence-error block)]
+    (if (d/null? e)
+      (let [kind (d/at block :incidence/kind) spec (d/look (kinds) kind)]
+        (shape-problem block kind spec))
+      e)))
+
+(defn- kind? [block :document k :keyword] :bool (= k (d/keyword-of (d/at block :incidence/kind))))
+
+;; Two descriptions share a referent when some :ripo/about of each names it.
+(defn- described-as? [blocks :document description :document referent :document n :i64] :bool
+  (if (>= n (d/size blocks))
+    false
+    (let [b (d/nth-of blocks n)]
+      (if (and (kind? b :ripo/about)
+               (document-equal? description (the b :description))
+               (document-equal? referent (the b :referent)))
+        true
+        (described-as? blocks description referent (+ n 1))))))
+
+(defn- shared-referent? [blocks :document d0 :document d1 :document n :i64] :bool
+  (if (>= n (d/size blocks))
+    false
+    (let [b (d/nth-of blocks n)]
+      (if (and (kind? b :ripo/about)
+               (document-equal? d0 (the b :description))
+               (described-as? blocks d1 (the b :referent) 0))
+        true
+        (shared-referent? blocks d0 d1 (+ n 1))))))
+
+(defn- valid-at? [blocks :document description :document t :document n :i64] :bool
+  (if (>= n (d/size blocks))
+    false
+    (let [b (d/nth-of blocks n)]
+      (if (and (kind? b :ripo/valid-at)
+               (document-equal? description (the b :description))
+               (document-equal? t (d/field b :incidence/facts :ripo/t)))
+        true
+        (valid-at? blocks description t (+ n 1))))))
+
+(defn- shape-errors [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [b (d/nth-of blocks n) e (relation-error b)]
+      (shape-errors blocks (+ n 1)
+                    (if (d/null? e) acc (d/push acc (document-assoc e (d/kw :block) b)))))))
+
+(defn- block-problem [p :keyword b :document] :document
+  (document-map (d/kw :problem) (d/kw p) (d/kw :block) b))
+
+(defn- transition-problems [blocks :document b :document acc :document] :document
+  (let [d0 (the b :from) d1 (the b :to)
+        t0 (d/field b :incidence/facts :ripo/t0) t1 (d/field b :incidence/facts :ripo/t1)
+        shared (if (shared-referent? blocks d0 d1 0)
+                 acc
+                 (d/push acc (block-problem :ripo/transition-without-shared-referent b)))]
+    (if (and (valid-at? blocks d0 t0 0) (valid-at? blocks d1 t1 0))
+      shared
+      (d/push shared (block-problem :ripo/transition-not-valid-at-its-times b)))))
+
+(defn- transition-errors [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [b (d/nth-of blocks n)
+          found (if (kind? b :ripo/transition) (transition-problems blocks b acc) acc)]
+      (transition-errors blocks (+ n 1) found))))
+
+(defn world-errors [blocks :document] :document
+  (let [shapes (shape-errors blocks 0 (document-vector))]
+    (transition-errors blocks 0 shapes)))
+
+;; ── individual view ────────────────────────────────────────────────────────
+
+;; Class pairs [from to] joined by the :ripo/continues blocks that name POLICY.
+(defn- edges-from [cls :document continues :document policy :document n :i64 acc :document] :document
+  (if (>= n (d/size continues))
+    acc
+    (let [b (d/nth-of continues n)
+          from (d/look cls (the b :from)) to (d/look cls (the b :to))
+          named (d/has? (d/at b :incidence/policies) policy)]
+      (edges-from cls continues policy (+ n 1)
+                  (if (or (not named) (d/null? from) (d/null? to) (document-equal? from to))
+                    acc
+                    (d/push acc (document-vector from to)))))))
+
+;; The other ends of the edges whose end SIDE (0 from, 1 to) is the class X.
+(defn- across [edges :document x :document side :i64 n :i64 acc :document] :document
+  (if (>= n (d/size edges))
+    acc
+    (let [e (d/nth-of edges n) here (d/nth-of e side) there (d/nth-of e (- 1 side))]
+      (across edges x side (+ n 1) (if (document-equal? x here) (d/push acc there) acc)))))
+
+(defn- successors [edges :document x :document] :document (across edges x 0 0 (document-vector)))
+(defn- predecessors [edges :document x :document] :document (across edges x 1 0 (document-vector)))
+
+(defn- branching? [edges :document x :document] :bool
+  (or (< 1 (d/size (successors edges x))) (< 1 (d/size (predecessors edges x)))))
+
+(defn- unresolved-from [edges :document nodes :document n :i64 acc :document] :document
+  (if (>= n (d/size nodes))
+    acc
+    (let [x (d/nth-of nodes n) s (successors edges x) p (predecessors edges x)
+          ss (d/set-of s) ps (d/set-of p)
+          split (< 1 (d/size s))]
+      (unresolved-from edges nodes (+ n 1)
+                       (if (or split (< 1 (d/size p)))
+                         (d/push acc (document-map (d/kw :class) x
+                                                   (d/kw :kind) (if split (d/kw :split) (d/kw :merge))
+                                                   (d/kw :successors) ss (d/kw :predecessors) ps))
+                         acc)))))
+
+(defn- tainted-from [unresolved :document n :i64 acc :document] :document
+  (if (>= n (d/size unresolved))
+    acc
+    (let [u (d/nth-of unresolved n)
+          s (d/members (d/at u :successors)) p (d/members (d/at u :predecessors))
+          here (d/push acc (d/at u :class))
+          after (d/concat-of here s)
+          all (d/concat-of after p)]
+      (tainted-from unresolved (+ n 1) all))))
+
+(defn- chain [edges :document tainted :document x :document acc :document] :document
+  (let [s (successors edges x) nxt (d/nth-of s 0)]
+    (if (or (d/null? nxt) (d/has? tainted nxt) (branching? edges x))
+      acc
+      (chain edges tainted nxt (d/push acc nxt)))))
+
+(defn- individuals-from [edges :document tainted :document nodes :document n :i64 acc :document] :document
+  (if (>= n (d/size nodes))
+    acc
+    (let [x (d/nth-of nodes n) p (predecessors edges x)
+          root (and (= 0 (d/size p)) (not (d/has? tainted x)))
+          line (if root (chain edges tainted x (document-vector x)) (document-null))]
+      (individuals-from edges tainted nodes (+ n 1) (if root (document-assoc acc x line) acc)))))
+
+;; Individuals as a view: objects identified by OBSERVATION (a relation as in
+;; kotoba.lang.inc) and joined across time by the CONTINUES blocks that name POLICY (a CID string).
+(defn individual-view [model :document observation :document continues :document policy :document] :document
+  (let [cls (inc/classes model observation)
+        witnesses (inc/congruence-witnesses model observation)
+        raw (edges-from cls continues policy 0 (document-vector))
+        edge-set (d/set-of raw)
+        edges (d/members edge-set)
+        values (d/vals-of cls)
+        node-set (d/set-of values)
+        nodes (d/members node-set)
+        unresolved (unresolved-from edges nodes 0 (document-vector))
+        marked (tainted-from unresolved 0 (document-vector))
+        tainted (d/set-of marked)
+        individuals (individuals-from edges tainted nodes 0 (document-map))]
+    (document-map (d/kw :view/kind) (d/kw :individual)
+                  (d/kw :view/policy) policy
+                  (d/kw :view/exact) (document-bool (= 0 (d/size witnesses)))
+                  (d/kw :view/lost) witnesses
+                  (d/kw :view/individuals) individuals
+                  (d/kw :view/unresolved) unresolved)))
+
+;; ── binary link view ───────────────────────────────────────────────────────
+
+;; Every endpoint has the value WANTED under KEY.
+(defn- uniform? [es :document key :keyword wanted :i64 n :i64] :bool
+  (if (>= n (d/size es))
+    true
+    (if (document-equal? (document-i64 wanted) (d/at (d/nth-of es n) key))
+      (uniform? es key wanted (+ n 1))
+      false)))
+
+(defn- hub-edges [cid :document es :document n :i64 acc :document] :document
+  (if (>= n (d/size es))
+    acc
+    (let [e (d/nth-of es n)]
+      (hub-edges cid es (+ n 1)
+                 (d/push acc (document-vector cid (d/at e :inc/role) (d/at e :inc/i)))))))
+
+(defn- lost-in-link [binary :bool unsigned :bool single :bool] :document
+  (let [a (if binary (document-vector) (document-vector (d/kw :role-symmetry)))
+        b (if unsigned a (d/push a (d/kw :sign)))
+        all (if single b (d/push b (d/kw :multiplicity)))]
+    (d/set-of all)))
+
+(defn link-view [block :document] :document
+  (let [cid (document-string (incidence/incidence-cid block))
+        es (inc/incidence-endpoints block)
+        roles (d/at block :incidence/roles)
+        binary (and (= 2 (d/size roles)) (all-singletons? roles 0))
+        unsigned (uniform? es :inc/sign 0 0)
+        single (uniform? es :inc/mult 1 0)
+        names (d/keys-of roles)
+        sorted (document-vector-sort names)
+        r0 (d/nth-of sorted 0) r1 (d/nth-of sorted 1)]
+    (if (and binary unsigned single)
+      (document-map (d/kw :view/kind) (d/kw :binary-link)
+                    (d/kw :view/exact) (document-bool true)
+                    (d/kw :link/type) (d/at block :incidence/kind)
+                    (d/kw :link/from) (the block (d/keyword-of r0)) (d/kw :link/from-role) r0
+                    (d/kw :link/to) (the block (d/keyword-of r1)) (d/kw :link/to-role) r1
+                    (d/kw :link/source) cid)
+      (document-map (d/kw :view/kind) (d/kw :binary-link)
+                    (d/kw :view/exact) (document-bool false)
+                    (d/kw :view/lost) (lost-in-link binary unsigned single)
+                    (d/kw :link/hub) cid
+                    (d/kw :link/edges) (hub-edges cid es 0 (document-vector))))))
+
+;; ── canonical view ─────────────────────────────────────────────────────────
+
+(defn- by-cid [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [b (d/nth-of blocks n) cid (document-string (incidence/incidence-cid b))]
+      (by-cid blocks (+ n 1) (document-assoc acc cid b)))))
+
+;; Every CID a block of the vector BLOCKS names as a parent, as map keys.
+(defn- named-parents [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [ps (d/members (d/at (d/nth-of blocks n) :incidence/parents))]
+      (named-parents blocks (+ n 1) (d/concat-of acc ps)))))
+
+(defn- outside [cids :document named :document n :i64 acc :document] :document
+  (if (>= n (d/size cids))
+    acc
+    (let [x (d/nth-of cids n)]
+      (outside cids named (+ n 1) (if (d/has? named x) acc (d/push acc x))))))
+
+;; The CIDs no block names as a parent, as a set.
+(defn frontier [blocks :document] :document
+  (let [index (by-cid blocks 0 (document-map))
+        cids (d/keys-of index)
+        parents (named-parents blocks 0 (document-vector))
+        named (d/set-of parents)
+        heads (outside cids named 0 (document-vector))]
+    (d/set-of heads)))
+
+(defn- written-by [index :document heads :document writer :document role :keyword n :i64 acc :document] :document
+  (if (>= n (d/size heads))
+    acc
+    (let [x (d/nth-of heads n) block (d/look index x)
+          writers (d/field block :incidence/roles role)]
+      (written-by index heads writer role (+ n 1) (if (d/has? writers writer) (d/push acc x) acc)))))
+
+(defn- rule-map [rule :keyword writer :document role :keyword] :document
+  (if (= rule :writer)
+    (document-map (d/kw :rule) (d/kw rule) (d/kw :writer) writer (d/kw :role) (d/kw role))
+    (document-map (d/kw :rule) (d/kw rule))))
+
+;; RULE :unique needs one head (WRITER null, ROLE :none); RULE :writer takes the
+;; heads whose ROLE holds WRITER. Remaining ties are a conflict; no clock picks.
+(defn canonical-view [blocks :document rule :keyword writer :document role :keyword] :document
+  (if (not (d/has? (canonical-rules) (d/kw rule)))
+    (document-map (d/kw :problem) (d/kw :ripo/canonical-rule) (d/kw :rule) (d/kw rule))
+    (let [heads (frontier blocks)
+          index (by-cid blocks 0 (document-map))
+          head-list (d/members heads)
+          chosen (if (= rule :unique)
+                   head-list
+                   (written-by index head-list writer role 0 (document-vector)))
+          base (document-map (d/kw :view/kind) (d/kw :canonical)
+                             (d/kw :view/exact) (document-bool (= 1 (d/size chosen)))
+                             (d/kw :view/rule) (rule-map rule writer role)
+                             (d/kw :canonical/frontier) heads)]
+      (if (= 1 (d/size chosen))
+        (document-assoc base (d/kw :canonical/head) (d/nth-of chosen 0))
+        (let [conflict (d/set-of chosen)
+              marked (document-assoc base (d/kw :canonical/conflict) conflict)]
+          (document-assoc marked (d/kw :view/lost) (document-set (d/kw :branches))))))))
+
+;; ── write-back ─────────────────────────────────────────────────────────────
+
+(defn- propose-change [target :document change :document] :document
+  (let [roles (document-map (d/kw :target) target)
+        facts (document-map (d/kw :ripo/change) change)
+        policies (document-set)]
+    (relation :ripo/proposal roles facts policies)))
+
+;; A write through an individual view becomes a :ripo/proposal, only when the
+;; view is exact and KEY's current class holds one object.
+(defn write-back [view :document key :document change :document] :document
+  (let [lineage (d/look (d/at view :view/individuals) key)
+        current (d/nth-of lineage (- (d/size lineage) 1))]
+    (cond (not (document-equal? (document-bool true) (d/at view :view/exact)))
+          (document-map (d/kw :problem) (d/kw :ripo/coarse-view) (d/kw :lost) (d/at view :view/lost))
+          (d/null? lineage)
+          (document-map (d/kw :problem) (d/kw :ripo/unknown-key) (d/kw :key) key)
+          (not (= 1 (d/size current)))
+          (document-map (d/kw :problem) (d/kw :ripo/non-injective-view) (d/kw :class) current)
+          :else (propose-change (d/singleton-of current) change))))

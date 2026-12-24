@@ -1,0 +1,238 @@
+;; Kinetic and dynamic layers over the Inc / RIPO base, native typed port
+;; (KOTOBA-1017). The reference is oracle/src/kotoba/lang/ripo_kinetic.cljc; the
+;; normative shape is lang/ripo-kinetic.edn.
+;;
+;; Differences from the reference, all in the calling form:
+;;   * the injected authority predicate is data: OPTS :authorized is the set of
+;;     proposal CIDs the host's capability check allowed. Without it nothing is
+;;     admitted, as in the reference;
+;;   * an unknown parent and an unknown handler are refusal values, not thrown.
+;; A world is a map CID -> incidence. No function changes a world value.
+(ns kotoba.lang.ripo-kinetic
+  (:export [version kinds selection-rules handlers scenario-key world heads append propose
+            admission-error admit enact run scenario-blocks commit-world replay])
+  (:require [kotoba.lang.document-canonical :as c] [kotoba.lang.document-kit :as d]
+            [kotoba.lang.inc :as inc] [kotoba.lang.incidence :as incidence]))
+
+(defn version [] :i64 1)
+
+(defn kinds [] :document
+  (c/canonical
+   (document-edn-read
+    "{:kinetic/proposal {:roles #{:input :with :mode :proposer} :facts #{:kinetic/action}} :kinetic/admission {:roles #{:proposal :admitter} :facts #{}} :kinetic/enacted {:roles #{:proposal :mode} :facts #{}}}")))
+
+(defn selection-rules [] :document
+  (document-set (d/kw :any-resonant-mode) (d/kw :selected-mode-only)))
+
+(defn handlers [] :document
+  (document-set (d/kw :commit) (d/kw :validate-only) (d/kw :return-edits)
+                (d/kw :scenario) (d/kw :replay)))
+
+(defn scenario-key [] :keyword :kinetic/scenario)
+
+(defn- the [block :document role :keyword] :document
+  (let [refs (d/field block :incidence/roles role)] (d/singleton-of refs)))
+
+(defn- cid-of [block :document] :document (document-string (incidence/incidence-cid block)))
+
+(defn- cid-ref [block :document] :document
+  (incidence/typed-ref :cid (incidence/incidence-cid block)))
+
+(defn- refused? [x :document] :bool (not (= :none (d/problem x))))
+
+;; ── world ──────────────────────────────────────────────────────────────────
+
+(defn- by-cid [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [b (d/nth-of blocks n) cid (cid-of b)]
+      (by-cid blocks (+ n 1) (document-assoc acc cid b)))))
+
+(defn- orphan [w :document blocks :document n :i64] :document
+  (if (>= n (d/size blocks))
+    (document-null)
+    (let [b (d/nth-of blocks n)]
+      (if (d/all-in? (d/at b :incidence/parents) w) (orphan w blocks (+ n 1)) b))))
+
+;; A world from a vector of blocks, or {:problem :kinetic/unknown-parent}.
+(defn world [blocks :document] :document
+  (let [w (by-cid blocks 0 (document-map)) o (orphan w blocks 0)]
+    (if (d/null? o)
+      w
+      (document-map (d/kw :problem) (d/kw :kinetic/unknown-parent) (d/kw :block) o))))
+
+(defn- named-parents [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [ps (d/members (d/at (d/nth-of blocks n) :incidence/parents))]
+      (named-parents blocks (+ n 1) (d/concat-of acc ps)))))
+
+(defn- outside [cids :document named :document n :i64 acc :document] :document
+  (if (>= n (d/size cids))
+    acc
+    (let [x (d/nth-of cids n)]
+      (outside cids named (+ n 1) (if (d/has? named x) acc (d/push acc x))))))
+
+;; The CIDs no block names as a parent, as a set.
+(defn heads [w :document] :document
+  (let [blocks (d/vals-of w) cids (d/keys-of w)
+        parents (named-parents blocks 0 (document-vector))
+        named (d/set-of parents)
+        free (outside cids named 0 (document-vector))]
+    (d/set-of free)))
+
+(defn append [w :document blocks :document] :document
+  (let [old (d/vals-of w) all (d/concat-of old blocks)] (world all)))
+
+;; ── kinetic ────────────────────────────────────────────────────────────────
+
+(defn propose [action :document input :document with :document mode :document
+               proposer :document parents :document] :document
+  (incidence/incidence :kinetic/proposal
+                       (document-map (d/kw :input) (document-set input) (d/kw :with) (document-set with)
+                                     (d/kw :mode) (document-set mode)
+                                     (d/kw :proposer) (document-set proposer))
+                       (document-map (d/kw :kinetic/action) action)
+                       parents (document-set) (document-set)))
+
+(defn- all-singletons? [roles :document n :i64] :bool
+  (if (>= n (d/size roles))
+    true
+    (if (= 1 (d/size (d/entry-val roles n))) (all-singletons? roles (+ n 1)) false)))
+
+(defn- proposal-shape? [block :document] :bool
+  (let [spec (d/look (kinds) (d/at block :incidence/kind))
+        roles (d/at block :incidence/roles)
+        names (d/keys-of roles)
+        actual (d/set-of names)]
+    (and (= :kinetic/proposal (d/keyword-of (d/at block :incidence/kind)))
+         (document-equal? actual (d/at spec :roles))
+         (all-singletons? roles 0)
+         (d/all-in? (d/at spec :facts) (d/at block :incidence/facts)))))
+
+(defn- resonance-problem [model :document w :document proposal :document opts :document] :document
+  (let [i (the proposal :input) j (the proposal :with) k (the proposal :mode)
+        chosen (inc/selected-mode model i j)
+        admissible (inc/modes model i j)
+        only-selected (= :selected-mode-only (d/keyword-of (d/at opts :selection)))
+        cid (cid-of proposal)]
+    (cond (not (d/all-in? (d/at proposal :incidence/parents) w)) (d/refusal :kinetic/unknown-parent)
+          (not (inc/resonates? model i j k))
+          (document-map (d/kw :problem) (d/kw :kinetic/mode-not-admissible) (d/kw :admissible) admissible)
+          (and only-selected (not (document-equal? k chosen)))
+          (document-map (d/kw :problem) (d/kw :kinetic/not-the-selected-mode) (d/kw :selected) chosen)
+          (not (d/has? (d/at opts :authorized) cid)) (d/refusal :kinetic/unauthorized)
+          :else (document-null))))
+
+;; Why PROPOSAL may not be admitted into W under MODEL, or null. OPTS is a map:
+;; :selection (default :any-resonant-mode), :authorized (a set of proposal CIDs).
+(defn admission-error [model :document w :document proposal :document opts :document] :document
+  (let [e (incidence/incidence-error proposal)]
+    (cond (not (d/null? e)) e
+          (not (proposal-shape? proposal)) (d/refusal :kinetic/proposal-shape)
+          :else (resonance-problem model w proposal opts))))
+
+;; The admission incidence, or the refusal.
+(defn admit [model :document w :document proposal :document admitter :document opts :document] :document
+  (let [e (admission-error model w proposal opts)]
+    (if (d/null? e)
+      (let [r (cid-ref proposal) cid (cid-of proposal)]
+        (incidence/incidence :kinetic/admission
+                             (document-map (d/kw :proposal) (document-set r)
+                                           (d/kw :admitter) (document-set admitter))
+                             (document-map) (document-set cid) (document-set) (document-set)))
+      e)))
+
+(defn enact [proposal :document admission :document facts :document] :document
+  (let [r (cid-ref proposal) mode (the proposal :mode) cid (cid-of admission)]
+    (incidence/incidence :kinetic/enacted
+                         (document-map (d/kw :proposal) (document-set r) (d/kw :mode) (document-set mode))
+                         facts (document-set cid) (document-set) (document-set))))
+
+;; ── dynamic: handlers ──────────────────────────────────────────────────────
+
+(defn- refused-step [refused :document proposal :document verdicts :document] :document
+  (document-map (d/kw :refused) refused (d/kw :proposal) proposal (d/kw :verdicts) verdicts))
+
+;; Admit and enact each proposal in order against a growing world.
+(defn- step [model :document w :document proposals :document opts :document facts :document
+             n :i64 edits :document verdicts :document] :document
+  (if (>= n (d/size proposals))
+    (document-map (d/kw :world) w (d/kw :edits) edits (d/kw :verdicts) verdicts)
+    (let [p (d/nth-of proposals n)
+          w1 (append w (document-vector p))
+          admission (if (refused? w1) w1 (admit model w1 p (d/at opts :admitter) opts))]
+      (if (refused? admission)
+        (refused-step admission p verdicts)
+        (let [enacted (enact p admission facts)
+              added (document-vector p admission enacted)
+              w2 (append w added)
+              edits2 (d/concat-of edits added)
+              verdicts2 (d/push verdicts (d/kw :admitted))]
+          (step model w2 proposals opts facts (+ n 1) edits2 verdicts2))))))
+
+(defn- verdicts-from [model :document w :document proposals :document opts :document
+                      n :i64 acc :document] :document
+  (if (>= n (d/size proposals))
+    acc
+    (let [p (d/nth-of proposals n)
+          w1 (append w (document-vector p))
+          e (if (refused? w1) w1 (admission-error model w1 p opts))]
+      (verdicts-from model w proposals opts (+ n 1)
+                     (d/push acc (if (d/null? e) (d/kw :admissible) e))))))
+
+(defn- answer [handler :keyword k :keyword x :document] :document
+  (document-map (d/kw :handler) (d/kw handler) (d/kw k) x))
+
+(defn- finish [handler :keyword w :document r :document opts :document] :document
+  (cond (d/has? r (d/kw :refused)) (document-assoc r (d/kw :handler) (d/kw handler))
+        (= handler :commit) (answer handler :world (d/at r :world))
+        (= handler :return-edits) (answer handler :edits (d/at r :edits))
+        :else (document-map (d/kw :handler) (d/kw handler)
+                            (d/kw :scenario/id) (d/at opts :scenario-id)
+                            (d/kw :scenario/base) (heads w)
+                            (d/kw :world) (d/at r :world))))
+
+;; HANDLER is :commit, :validate-only, :return-edits or :scenario. OPTS adds
+;; :admitter and, for :scenario, :scenario-id to the admission options.
+(defn run [handler :keyword model :document w :document proposals :document opts :document] :document
+  (cond (or (= handler :replay) (not (d/has? (handlers) (d/kw handler))))
+        (answer handler :problem (d/kw :kinetic/handler))
+        (= handler :validate-only)
+        (let [vs (verdicts-from model w proposals opts 0 (document-vector))]
+          (answer handler :verdicts vs))
+        :else
+        (let [facts (if (= handler :scenario)
+                      (document-map (d/kw (scenario-key)) (d/at opts :scenario-id))
+                      (document-map))
+              r (step model w proposals opts facts 0 (document-vector) (document-vector))]
+          (finish handler w r opts))))
+
+(defn- scenario-from [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [b (d/nth-of blocks n)]
+      (scenario-from blocks (+ n 1)
+                     (if (d/has? (d/at b :incidence/facts) (d/kw (scenario-key))) (d/push acc b) acc)))))
+
+(defn scenario-blocks [w :document] :document
+  (let [blocks (d/vals-of w)] (scenario-from blocks 0 (document-vector))))
+
+(defn- cids-from [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [cid (cid-of (d/nth-of blocks n))] (cids-from blocks (+ n 1) (d/push acc cid)))))
+
+;; Accept CANDIDATE after BASE, unless it carries scenario enactments or drops a
+;; block of BASE.
+(defn commit-world [base :document candidate :document] :document
+  (let [marked (scenario-blocks candidate) cids (cids-from marked 0 (document-vector))
+        old (d/keys-of base)]
+    (cond (> (d/size marked) 0)
+          (document-map (d/kw :problem) (d/kw :kinetic/scenario-not-committable) (d/kw :blocks) cids)
+          (not (d/all-in? old candidate)) (d/refusal :kinetic/history-dropped)
+          :else (document-map (d/kw :world) candidate))))
+
+;; Rebuild a world from recorded blocks in any order, or the refusal.
+(defn replay [records :document] :document
+  (let [w (world records)] (if (refused? w) w (document-map (d/kw :world) w))))

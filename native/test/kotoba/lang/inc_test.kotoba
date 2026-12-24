@@ -1,0 +1,187 @@
+;; Native checks for kotoba.lang.inc (KOTOBA-1017), the cases of
+;; oracle/test/kotoba/lang/inc_test.cljc. `main` returns the number of failed
+;; checks; every judgment has a control that differs from it in one place.
+(ns kotoba.lang.inc-test
+  (:require [kotoba.lang.document-canonical :as c] [kotoba.lang.document-kit :as d] [kotoba.lang.inc :as inc]
+            [kotoba.lang.incidence :as i]))
+
+(defn- check [ok :bool] :i64 (if ok 0 1))
+(defn- same [a :document b :document] :i64 (check (document-equal? a b)))
+(defn- edn [t :string] :document (c/canonical (document-edn-read t)))
+(defn- yes? [m :document k :keyword] :bool (document-equal? (document-bool true) (d/at m k)))
+(defn- refused [m :document p :keyword] :i64 (check (= p (d/problem (inc/model-error m)))))
+(defn- with [m :document k :keyword v :document] :document (document-assoc m (d/kw k) v))
+(defn- one [x :document] :document (document-vector x))
+
+(defn- member [i :keyword role :keyword] :document (one (inc/point (d/kw i) role)))
+
+;; a and a2 look the same from their boundaries; b is a resource, c an outcome.
+(defn- base-with [boundary :document resonance :document] :document
+  (inc/model (edn "#{:a :a2 :b :c :x}")
+             (edn "{:a :agent :a2 :agent :b :resource :c :outcome :x :group}")
+             boundary resonance (document-map)))
+
+(defn- boundary [a2 :document] :document
+  (document-map (d/kw :a) (member :x :member) (d/kw :a2) a2))
+
+(defn- base [] :document (base-with (boundary (member :x :member)) (document-set)))
+
+(defn- bound [k :keyword es :document] :document
+  (base-with (document-assoc (boundary (member :x :member)) (d/kw k) es) (document-set)))
+
+(defn- shape-checks [] :i64
+  (+ (check (= 1 (inc/version)))
+     (check (d/null? (inc/model-error (base))))
+     (check (d/null? (inc/model-error (inc/empty-model))))
+     (refused (bound :x (member :x :member)) :inc/direct-self-reference)
+     (refused (bound :b (member :nowhere :r)) :inc/endpoint-outside-carrier)
+     (refused (bound :b (one (inc/endpoint (d/kw :x) :r 2 1))) :inc/endpoint-sign)
+     (refused (bound :b (one (inc/endpoint (d/kw :x) :r 0 0))) :inc/endpoint-mult)
+     (refused (bound :b (one (edn "{:inc/i :x :inc/role :r :inc/sign 0}"))) :inc/endpoint-fields)
+     (refused (bound :b (one (edn "{:inc/i :x :inc/role \"r\" :inc/sign 0 :inc/mult 1}")))
+              :inc/endpoint-role)
+     (refused (bound :b (document-set)) :inc/boundary-not-sequential)
+     (refused (bound :z (document-vector)) :inc/boundary-outside-carrier)
+     (refused (with (base) :inc/type (edn "{:a :agent :a2 :agent :b :resource :x :group}"))
+              :inc/untyped-object)
+     (refused (with (base) :inc/resonance (edn "#{[:a :b :nowhere]}")) :inc/resonance-triple)
+     (refused (with (base) :inc/resonance (edn "#{[:a :b]}")) :inc/resonance-triple)
+     (refused (with (base) :inc/carrier (document-vector)) :inc/carrier)
+     (refused (with (base) :inc/more (document-null)) :inc/model-fields)
+     (refused (document-dissoc (base) (d/kw :inc/type)) :inc/model-fields)))
+
+(defn- bisimilar? [m :document a :keyword b :keyword] :bool (inc/bisimilar? m (d/kw a) (d/kw b)))
+(defn- approx? [m :document a :keyword b :keyword] :bool (inc/approx-eq? m (d/kw a) (d/kw b)))
+
+(defn- two [p :document q :document] :document
+  (inc/model (edn "#{:p :q :x :y}") (edn "{:p :t :q :t :x :g :y :g}")
+             (document-map (d/kw :p) p (d/kw :q) q) (document-set) (document-map)))
+
+(defn- bisimulation-checks [] :i64
+  (+ (check (approx? (base) :a :a2))
+     (check (bisimilar? (base) :a :a2))
+     (check (not (bisimilar? (base) :a :b)))
+     ;; another role or multiplicity separates them
+     (check (not (bisimilar? (bound :a2 (member :x :leader)) :a :a2)))
+     (check (not (bisimilar? (bound :a2 (one (inc/endpoint (d/kw :x) :member 0 2))) :a :a2)))
+     ;; the relation is followed, not names
+     (let [m (two (member :x :r) (member :y :r))]
+       (+ (check (bisimilar? m :x :y)) (check (bisimilar? m :p :q)) (check (not (approx? m :p :q)))))
+     ;; and removed again when the targets differ
+     (let [m (with (two (member :x :r) (member :y :r)) :inc/type (edn "{:p :t :q :t :x :g :y :h}"))]
+       (check (not (bisimilar? m :p :q))))
+     ;; matching is both ways, not a bijection
+     (check (bisimilar? (two (member :x :r) (document-vector (inc/point (d/kw :x) :r)
+                                                             (inc/point (d/kw :x) :r))) :p :q))
+     ;; endpoint order carries no meaning
+     (check (approx? (two (document-vector (inc/point (d/kw :x) :r) (inc/point (d/kw :y) :s))
+                          (document-vector (inc/point (d/kw :y) :s) (inc/point (d/kw :x) :r))) :p :q))))
+
+(defn- resonant [t :string] :document (base-with (boundary (member :x :member)) (edn t)))
+
+(defn- descent-checks [] :i64
+  (+ (let [m (resonant "#{[:a :b :c]}") rel (inc/bisimulation m) r (inc/descend m rel)]
+       (+ (check (not (inc/congruent? m rel)))
+          (check (not (yes? r :inc/exact)))
+          (same (edn "[{:classes [#{:a :a2} #{:b} #{:c}] :resonant [:a :b :c] :not-resonant [:a2 :b :c]}]")
+                (d/at r :inc/witnesses))
+          ;; the identity relation is always congruent
+          (check (inc/congruent? m (inc/identity-relation m)))))
+     (let [m (resonant "#{[:a :b :c] [:a2 :b :c]}") rel (inc/bisimulation m) r (inc/descend m rel)]
+       (+ (check (inc/congruent? m rel))
+          (check (yes? r :inc/exact))
+          (check (= 4 (d/size (d/at r :inc/classes))))
+          (same (d/set-of (edn "[[#{:a :a2} #{:b} #{:c}]]")) (d/at r :inc/resonance))))))
+
+;; Natural-number addition below 4 as resonance: m + n = k.
+(defn- nat-with [resonance :document selected :document] :document
+  (inc/model (edn "#{0 1 2 3}") (edn "{0 :nat 1 :nat 2 :nat 3 :nat}") (document-map) resonance selected))
+(defn- sums [] :document
+  (edn "[[0 0 0] [0 1 1] [0 2 2] [0 3 3] [1 0 1] [1 1 2] [1 2 3] [2 0 2] [2 1 3] [3 0 3]]"))
+(defn- nat [] :document (nat-with (sums) (document-map)))
+(defn- int [n :i64] :document (document-i64 n))
+
+(defn- selection-checks [] :i64
+  (+ (check (inc/functional? (nat)))
+     (check (inc/associative? (nat)))
+     (let [m (nat-with (d/push (sums) (edn "[1 1 3]")) (document-map))]
+       (+ (check (not (inc/functional? m)))
+          (same (edn "#{2 3}") (inc/modes m (int 1) (int 1)))
+          (same (edn "#{3}") (inc/modes m (int 1) (int 2)))))
+     (let [m (inc/model (edn "#{:a :b :c}") (edn "{:a :t :b :t :c :t}") (document-map)
+                        (edn "#{[:a :a :b] [:b :a :c]}") (document-map))]
+       (+ (check (not (inc/associative? m)))
+          (same (edn "[{:inputs [:a :a :a] :outcome :c :left true :right false}]")
+                (inc/non-associative-witnesses m))))
+     (let [ok (nat-with (sums) (edn "{[1 1] 2}")) bad (nat-with (sums) (edn "{[1 1] 3}"))]
+       (+ (check (= 0 (d/size (inc/unsound-selections ok))))
+          (check (d/null? (inc/model-error ok)))
+          (same (int 2) (inc/selected-mode ok (int 1) (int 1)))
+          (check (d/null? (inc/selected-mode ok (int 1) (int 2))))
+          (same (edn "[{:pair [1 1] :mode 3}]") (inc/unsound-selections bad))
+          (refused bad :inc/selected-mode-not-resonant)))))
+
+(defn- translation-checks [] :i64
+  (let [identity (edn "{0 0 1 1 2 2 3 3}")
+        parity (inc/model (edn "#{:even :odd}") (edn "{:even :nat :odd :nat}") (document-map)
+                          (edn "#{[:even :even :even] [:even :odd :odd] [:odd :even :odd] [:odd :odd :even]}")
+                          (document-map))
+        r (inc/translation-report (nat) (nat) identity)
+        p (inc/translation-report (nat) parity (edn "{0 :even 1 :odd 2 :even 3 :odd}"))
+        fewer (nat-with (edn "[[0 0 0] [0 1 1] [0 2 2] [0 3 3] [1 0 1] [1 2 3] [2 0 2] [2 1 3] [3 0 3]]")
+                        (document-map))
+        q (inc/translation-report (nat) fewer identity)
+        more (inc/translation-report fewer (nat) identity)]
+    (+ (check (yes? r :inc/preserves)) (check (yes? r :inc/reflects))
+       (check (= 0 (d/size (d/at r :inc/added))))
+       (check (yes? p :inc/preserves)) (check (not (yes? p :inc/reflects)))
+       ;; 0 + 0 = 2 holds in parity but not in nat; 32 even sums less 10 true ones
+       (check (d/has? (d/set-of (d/at p :inc/reflection-failures)) (edn "[0 0 2]")))
+       (check (= 22 (d/size (d/at p :inc/reflection-failures))))
+       (check (not (yes? q :inc/preserves)))
+       (same (edn "[[1 1 2]]") (d/at q :inc/preservation-failures))
+       (same (edn "[[1 1 2]]") (d/at more :inc/added)))))
+
+(defn- alice [] :document (i/typed-ref :did "did:key:z6Mkalice"))
+(defn- room [] :document (i/typed-ref :uri "https://example.test/rooms/a"))
+(defn- online [facts :document] :document
+  (i/incidence :presence/online
+               (document-map (d/kw :room) (document-set (room)) (d/kw :participant) (document-set (alice)))
+               facts (document-set) (document-set) (document-set)))
+(defn- cid [b :document] :document
+  (document-string (try (i/incidence-cid b) (catch :keyword e ""))))
+
+(defn- incidence-checks [] :i64
+  (let [first (online (edn "{:note \"first\"}")) again (online (edn "{:note \"second\"}"))
+        leaving (online (edn "{:inc/signs {:participant -1}}"))
+        m (try (inc/from-incidences (document-vector first again leaving) (document-set) (document-map))
+               (catch :keyword e (document-null)))]
+    (+ (check (d/null? (inc/model-error m)))
+       (check (d/null? (i/incidence-error leaving)))
+       (check (= 5 (d/size (d/at m :inc/carrier))))
+       (check (not (document-equal? (cid first) (cid again))))
+       (check (inc/bisimilar? m (cid first) (cid again)))
+       (check (not (inc/bisimilar? m (cid first) (cid leaving))))
+       (same (d/kw :did) (inc/type-of m (alice)))
+       (same (d/kw :presence/online) (inc/type-of m (cid first)))
+       (same (document-vector) (inc/boundary-of m (alice)))
+       (same (document-vector (inc/endpoint (alice) :participant -1 1) (inc/point (room) :room))
+             (inc/boundary-of m (cid leaving))))))
+
+;; 32 objects is the documented bound of this port.
+(defn- numbers [n :i64 acc :document] :document
+  (if (>= n 32) acc (numbers (+ n 1) (d/push acc (int n)))))
+(defn- numbered [n :i64 acc :document] :document
+  (if (>= n 32) acc (numbered (+ n 1) (document-assoc acc (int n) (int (rem n 2))))))
+(defn- size-checks [] :i64
+  (let [objects (numbers 0 (document-vector)) types (numbered 0 (document-map))
+        m (inc/model objects types (document-map) (document-set) (document-map))
+        rel (inc/bisimulation m)]
+    (+ (check (= 32 (d/size rel)))
+       (check (= 16 (d/size (d/look rel (int 0)))))
+       (check (inc/bisimilar? m (int 0) (int 30)))
+       (check (not (inc/bisimilar? m (int 0) (int 31)))))))
+
+(defn main [] :i64
+  (+ (shape-checks) (bisimulation-checks) (descent-checks) (selection-checks)
+     (translation-checks) (incidence-checks) (size-checks)))

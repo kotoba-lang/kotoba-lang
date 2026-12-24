@@ -1,0 +1,180 @@
+;; Native checks for kotoba.lang.incidence-dataspace (KOTOBA-1017), after the
+;; tests of the reference (test/kotoba/lang/incidence_test.cljk). `main` returns the
+;; number of failed checks; 0 is a pass. The CIDs in `golden` were taken from
+;; the reference on nbb (node v26.0.0, 2026-12-25).
+(ns kotoba.lang.incidence-dataspace-test
+  (:require [kotoba.lang.incidence :as i] [kotoba.lang.incidence-dataspace :as s]
+            [kotoba.lang.document-kit :as d]))
+
+(defn- check [ok :bool] :i64 (if ok 0 1))
+
+(defn- same [a :document b :document] :i64 (check (document-equal? a b)))
+
+(defn- alice [] :document (i/typed-ref :did "did:key:z6Mkalice"))
+(defn- bob [] :document (i/typed-ref :did "did:key:z6Mkbob"))
+(defn- service [] :document (i/typed-ref :uri "https://example.test/service"))
+(defn- no-opts [] :document (document-map))
+(defn- one [x :document] :document (document-set x))
+(defn- fact [k :keyword v :document] :document
+  (document-map (d/kw :facts) (document-map (d/kw k) v)))
+
+(defn- cid-of [entry :document] :document (d/at entry :incidence/cid))
+(defn- golden [entry :document cid :string] :i64 (same (cid-of entry) (document-string cid)))
+(defn- keys-are [m :document s :document] :i64 (same (d/set-of (d/keys-of m)) s))
+(defn- refused-as [x :document p :keyword] :i64 (check (= p (d/problem x))))
+(defn- reason-is [x :document r :keyword] :i64 (check (= r (d/keyword-of (d/at x :reason)))))
+
+(defn- constitution [] :document
+  (s/constitute :organization (one (alice)) (fact :organization/name (document-string "Example"))))
+
+(defn- org [] :document (i/typed-ref :cid (d/text-of (cid-of (s/assertion (constitution))))))
+
+(defn- presence [] :document
+  (s/block :presence/online
+           (document-map (d/kw :room) (one (service)) (d/kw :participant) (one (alice)))
+           (fact :status (d/kw :available))))
+
+(defn- subject-fact [k :keyword who :document] :document
+  (s/block k (document-map (d/kw :subject) (one who)) (no-opts)))
+
+(defn- constitute-checks [] :i64
+  (+ (golden (s/assertion (constitution))
+             "bafyreig6orkpugkloaewsyfsynl33ftuo56n343yfzgkbsekkv4yymk6eq")
+     (check (i/ok? (i/incidence-error (s/constitute :person (one (alice)) (no-opts)))))
+     (check (i/ok? (i/incidence-error (s/constitute :agent (one (alice)) (no-opts)))))
+     (check (i/ok? (i/incidence-error (s/constitute :system (one (alice)) (no-opts)))))
+     (refused-as (s/constitute :company (one (alice)) (no-opts)) :organization/kind)
+     (check (s/refused? (s/constitute :company (one (alice)) (no-opts))))
+     (check (not (s/refused? (constitution))))))
+
+(defn- membership-checks [] :i64
+  (let [o (org)
+        a (s/assertion (s/member-added o (bob) (one (d/kw :maintainer)) (no-opts)))
+        b (s/assertion (s/member-added o (bob) (one (d/kw :reviewer)) (fact :source (d/kw :vc))))
+        r (s/assertion (s/member-removed o (bob) (one (cid-of a)) (no-opts)))
+        other (s/assertion (s/member-removed (i/typed-ref :uri "urn:other") (bob) (one (cid-of b)) (no-opts)))
+        wrong (s/assertion (s/member-removed o (alice) (one (cid-of b)) (no-opts)))
+        forward (s/project-membership (document-vector a b r) o)
+        backward (s/project-membership (document-vector r b a) o)
+        inert (s/project-membership (document-vector a b other wrong) o)
+        gone (s/project-membership (document-vector a r) o)]
+    (+ (golden a "bafyreifu5g5ws3sy5s7n6gcimj7n63gqfjlt3qig7vq6x7pv6ynk6mgogi")
+       (golden r "bafyreih25ba7ioktamoftqiqnk6cmg55fyfkao5usyodq3jwyvw5if2x5u")
+       (same (one (bob)) (d/at forward :members))
+       (same (one (bob)) (d/at backward :members))
+       (keys-are (d/at forward :active-adds) (one (cid-of b)))
+       (keys-are (d/at backward :active-adds) (one (cid-of b)))
+       ;; a removal of another organization or another member removes nothing
+       (keys-are (d/at inert :active-adds) (document-set (cid-of a) (cid-of b)))
+       (same (document-set) (d/at gone :members))
+       (refused-as (s/member-removed o (bob) (document-set) (no-opts)) :membership/removes)
+       (refused-as (s/member-removed o (bob) (one (document-string "x")) (no-opts)) :membership/removes)
+       ;; a removal whose add is not supplied is an incomplete history
+       (reason-is (s/project-membership (document-vector r) o) :incidence/incomplete-history))))
+
+(defn- roles-query [role :keyword who :document] :document
+  (document-map (d/kw :roles) (document-map (d/kw role) who)))
+
+(defn- dataspace-checks [] :i64
+  (let [a (s/assertion (presence))
+        t (s/assertion (s/retract (bob) (one (cid-of a)) (no-opts)))
+        tt (s/assertion (s/retract (bob) (one (cid-of t)) (no-opts)))
+        live (s/active-projection (document-vector a))
+        gone (s/active-projection (document-vector a t))
+        gone-b (s/active-projection (document-vector t a))
+        still (s/active-projection (document-vector a t tt))
+        both (document-assoc (roles-query :room (service)) (d/kw :kind) (d/kw :presence/online))]
+    (+ (golden a "bafyreievwb4l2xohnnqlhjbcmqfggnnraeom6jffryhtbjz635fjb6f4cu")
+       (golden t "bafyreiex35m6s4qny4lcxs4rsnebdpciq53djb5pfzgsd7xetdjfwgujyi")
+       (keys-are (d/at (s/observe live both) :matches) (one (cid-of a)))
+       (keys-are (d/at (s/observe live (no-opts)) :matches) (one (cid-of a)))
+       (same (document-map) (d/at (s/observe live (roles-query :room (alice))) :matches))
+       (same (document-map) (d/at (s/observe gone (roles-query :participant (alice))) :matches))
+       (same (one (cid-of a)) (d/at gone :retracted))
+       (same (one (cid-of a)) (d/at gone-b :retracted))
+       (keys-are (d/at gone :active-blocks) (one (cid-of t)))
+       (keys-are (d/at gone-b :active-blocks) (one (cid-of t)))
+       ;; a retraction of a retraction resurrects nothing
+       (same (one (cid-of a)) (d/at still :retracted))
+       (reason-is (s/observe live (roles-query :room (document-string "a name"))) :dataspace/query-invalid)
+       (reason-is (s/observe live (document-map (d/kw :kind) (document-string "x"))) :dataspace/query-invalid)
+       (reason-is (s/observe (s/active-projection (document-vector t)) (no-opts)) :incidence/incomplete-history)
+       (refused-as (s/retract (bob) (document-set) (no-opts)) :dataspace/retracts))))
+
+(defn- statement [cid :document org-cid :document other :document] :document
+  (document-map (d/kw :dataspace) (document-string "kotoba:space/1")
+                (d/kw :subject-cid) cid (d/kw :readback-cid) cid
+                (d/kw :constitution-cid) org-cid
+                (d/kw :issuer) (document-string "did:key:z6Mkalice") (d/kw :peer) (service)
+                (d/kw :challenge) (document-string "c-1")
+                (d/kw :issued-at-ms) (document-i64 1000) (d/kw :expires-at-ms) (document-i64 2000)
+                (d/kw :session-transcript-cid) other
+                (d/kw :verification-method) (document-string "did:key:z6Mkalice#key-1")
+                (d/kw :binding-evidence-cid) other))
+
+(defn- receipt-checks [] :i64
+  (let [a (s/assertion (presence))
+        m (s/assertion (s/member-added (org) (bob) (one (d/kw :maintainer)) (no-opts)))
+        forged (document-assoc a (d/kw :incidence/cid) (cid-of m))
+        st (statement (cid-of a) (d/at (org) :ref/value) (cid-of m))]
+    (+ (golden (s/append-durable-receipt "kotoba:space/1" a) "bafyreigknzgtu7qxgxp4cjqsuriibymabazl466rehbaxkblfgkxjq7rse")
+       (golden (s/signed-readback-statement st) "bafyreihilwrokencicsa5w44vfnq7lezlmxaoauatbccltcxbx7jkfm5se")
+       (refused-as (s/append-durable-receipt " " a) :dataspace/resource-invalid)
+       (refused-as (s/append-durable-receipt "" a) :dataspace/resource-invalid)
+       (refused-as (s/append-durable-receipt "kotoba:space/1" forged) :dataspace/emission-invalid)
+       (refused-as (s/append-durable-receipt "kotoba:space/1" (document-null)) :dataspace/emission-invalid)
+       (refused-as (s/signed-readback-statement (document-assoc st (d/kw :expires-at-ms) (document-i64 1)))
+                   :dataspace/signed-readback)
+       (refused-as (s/signed-readback-statement (document-assoc st (d/kw :readback-cid) (cid-of m)))
+                   :dataspace/signed-readback))))
+
+(defn- assert-into [f :document b :document] :document (d/at (s/facet-assert f b) :facet))
+
+(defn- facet-checks [] :i64
+  (let [a (subject-fact :fact/a (alice))
+        b (subject-fact :fact/b (bob))
+        f0 (s/facet (alice))
+        first-plan (s/facet-assert f0 a)
+        f1 (d/at first-plan :facet)
+        f2 (assert-into f1 b)
+        again (s/facet-assert f2 a)
+        stop (s/facet-stop f2)
+        stopped (d/at stop :facet)
+        w (d/nth-of (d/at stop :emit) 0)
+        swapped (s/facet-stop (assert-into (assert-into f0 b) a))
+        targets (d/set-of (d/keys-of (d/at f2 :facet/assertions)))
+        seen (s/active-projection (document-vector (s/assertion a) (s/assertion b) w))
+        empty-stop (s/facet-stop f0)]
+    (+ (check (= 1 (d/size (d/at first-plan :emit))))
+       (check (= 2 (document-count targets)))
+       (check (= 0 (d/size (d/at again :emit))))
+       (golden w "bafyreibvfpwdifxhw3y64dchswvbs773e62pon7pmnavej4w7qrft6brpa")
+       (same (cid-of w) (cid-of (d/nth-of (d/at swapped :emit) 0)))
+       (same targets (d/at seen :retracted))
+       (keys-are (d/at seen :active-blocks) (one (cid-of w)))
+       (check (d/null? (s/facet-error stopped)))
+       (check (= 0 (d/size (d/at (s/facet-stop stopped) :emit))))
+       (reason-is (s/facet-assert stopped a) :facet/stopped)
+       (check (= 0 (d/size (d/at empty-stop :emit))))
+       (check (d/null? (d/field empty-stop :facet :facet/withdrawal)))
+       (check (d/null? (s/facet-error (d/at empty-stop :facet))))
+       ;; fail closed
+       (refused-as (s/facet-error (document-assoc stopped (d/kw :facet/owner) (bob))) :facet/withdrawal)
+       (refused-as (s/facet-error (document-assoc f2 (d/kw :facet/withdrawal) w)) :facet/open-with-withdrawal)
+       (refused-as (s/facet-error (document-assoc f0 (d/kw :facet/status) (d/kw :paused))) :facet/status)
+       (refused-as (s/facet-error (document-null)) :facet/not-a-map)
+       (refused-as (s/facet (document-string "alice")) :facet/owner)
+       (refused-as (s/facet-error (document-assoc f0 (d/kw :facet/assertions)
+                                                  (document-map (cid-of w) w))) :facet/assertions)
+       (refused-as (s/facet-error (document-assoc f0 (d/kw :facet/assertions)
+                                                  (document-map (cid-of w) (s/assertion a)))) :facet/assertions)
+       (reason-is (s/facet-assert (document-assoc f0 (d/kw :facet/publish-authority) (document-bool true)) a)
+                  :facet/state-invalid)
+       (same (one (d/kw :facet/publish-authority))
+             (d/at (s/facet-error (document-assoc f0 (d/kw :facet/publish-authority) (document-bool true)))
+                   :unknown))
+       (reason-is (s/facet-assert f0 (s/retract (alice) targets (no-opts))) :facet/retraction-not-owned)
+       (reason-is (s/facet-assert f0 (document-map)) :facet/assertion-invalid))))
+
+(defn main [] :i64
+  (+ (constitute-checks) (membership-checks) (dataspace-checks) (receipt-checks) (facet-checks)))

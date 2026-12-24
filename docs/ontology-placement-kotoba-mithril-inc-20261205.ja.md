@@ -225,7 +225,7 @@ OSDK の object を incidence の正本に直接書き戻させない。
 
 ### 6.4 実装（KOTOBA-1013、2026-12-05）
 
-この節の view と、その下の基盤・kinetic・dynamic を、純粋関数と契約 EDN として実装した。言語への統合（`perform` / `handle`）と native の `.kotoba` twin は KOTOBA-1017。
+この節の view と、その下の基盤・kinetic・dynamic を、純粋関数と契約 EDN として実装した。native の `.kotoba` 版は `native/src/kotoba/lang/` の `inc.kotoba`・`ripo.kotoba`・`ripo_kinetic.kotoba`（KOTOBA-1017、2026-12-25）。言語への統合（`perform` / `handle`）は含まない。
 
 | 層 | 契約 | 参照実装（oracle） | 内容 |
 |---|---|---|---|
@@ -233,7 +233,7 @@ OSDK の object を incidence の正本に直接書き戻させない。
 | semantic | `lang/ripo.edn` | `oracle/src/kotoba/lang/ripo.cljc` | RIPO の型付き関係（about / valid-at / transition / observes / supports / continues）、個体 view・二項 link view・単一正本 view、単射のときだけの write-back |
 | kinetic・dynamic | `lang/ripo-kinetic.edn` | `oracle/src/kotoba/lang/ripo_kinetic.cljc` | action = resonance のモード選択（proposal → admission → enactment の 3 incidence、権限は注入した検査）、handler（commit / validate-only / return-edits / scenario / replay） |
 
-参照実装は `oracle/` の `.cljc`（owner 指示 2026-12-05、KOTOBA-1018）。gate・build・実行経路には入らず、正本は `lang/*.edn` の契約と、KOTOBA-1017 で作る `.kotoba` 版。実行方法は `oracle/ORACLE.edn`。
+参照実装は `oracle/` の `.cljc`（owner 指示 2026-12-05、KOTOBA-1018）。gate・build・実行経路には入らず、正本は `lang/*.edn` の契約と `.kotoba` 版。実行方法は `oracle/ORACLE.edn`。
 
 incidence の payload と CID は変えていない。sign と multiplicity は facts の `:inc/signs` / `:inc/mults` から読む（§7 の 3 の決定待ち）。
 

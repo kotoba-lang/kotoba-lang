@@ -1,0 +1,173 @@
+;; Native checks for kotoba.lang.ripo-kinetic (KOTOBA-1017), the cases of
+;; oracle/test/kotoba/lang/ripo_kinetic_test.cljc. `main` returns the number of
+;; failed checks. The two head CIDs were taken from the reference on nbb
+;; (node v26.0.0, 2026-12-25), so all four blocks agree with it byte for byte.
+(ns kotoba.lang.ripo-kinetic-test
+  (:require [kotoba.lang.document-canonical :as c] [kotoba.lang.document-kit :as d]
+            [kotoba.lang.inc :as inc] [kotoba.lang.incidence :as i]
+            [kotoba.lang.ripo-kinetic :as k]))
+
+(defn- check [ok :bool] :i64 (if ok 0 1))
+(defn- same [a :document b :document] :i64 (check (document-equal? a b)))
+(defn- edn [t :string] :document (c/canonical (document-edn-read t)))
+(defn- one [x :document] :document (document-set x))
+(defn- uri [s :string] :document
+  (i/typed-ref :uri (string-concat "https://example.test/" s)))
+(defn- alice [] :document (i/typed-ref :did "did:key:z6Mkalice"))
+(defn- mallory [] :document (i/typed-ref :did "did:key:z6Mkmallory"))
+(defn- block [kind :keyword role :keyword x :document] :document
+  (i/incidence kind (document-map (d/kw role) (one x)) (document-map)
+               (document-set) (document-set) (document-set)))
+(defn- cid [b :document] :document
+  (document-string (try (i/incidence-cid b) (catch :keyword e ""))))
+
+(defn- tender [] :document (uri "tender/1"))
+(defn- review [] :document (uri "review/1"))
+(defn- state [s :string] :document (uri (string-concat "state/" s)))
+
+;; A review of a tender approves or rejects; selection names approve. Archiving
+;; is not an admissible outcome.
+(defn- model-with [resonance :document] :document
+  (inc/model (document-vector (tender) (review) (state "approved") (state "rejected") (state "archived"))
+             (document-map (tender) (d/kw :tender) (review) (d/kw :review) (state "approved") (d/kw :state)
+                           (state "rejected") (d/kw :state) (state "archived") (d/kw :state))
+             (document-map) resonance
+             (document-map (document-vector (tender) (review)) (state "approved"))))
+(defn- approve [] :document (document-vector (tender) (review) (state "approved")))
+(defn- reject [] :document (document-vector (tender) (review) (state "rejected")))
+(defn- model [] :document (model-with (document-vector (approve) (reject))))
+
+(defn- genesis [] :document (block :tender/opened :tender (tender)))
+(defn- world-of [blocks :document] :document
+  (try (k/world blocks) (catch :keyword e (document-null))))
+(defn- w0 [] :document (world-of (document-vector (genesis))))
+(defn- proposal-on [mode :string proposer :document parents :document] :document
+  (k/propose (d/kw :review-tender) (tender) (review) (state mode) proposer parents))
+(defn- proposal [mode :string proposer :document] :document
+  (proposal-on mode proposer (k/heads (w0))))
+
+;; The host allowed every proposal of alice and none of mallory.
+(defn- only-alice [] :document
+  (document-map (d/kw :admitter) (alice)
+                (d/kw :authorized) (document-set (cid (proposal "approved" (alice)))
+                                                 (cid (proposal "rejected" (alice)))
+                                                 (cid (proposal "archived" (alice))))))
+
+(defn- run [handler :keyword ps :document opts :document] :document
+  (try (k/run handler (model) (w0) ps opts) (catch :keyword e (document-null))))
+;; An uncaught :incidence/invalid would read as null, and fail its check.
+(defn- admission-error [p :document opts :document] :document
+  (try (k/admission-error (model) (w0) p opts) (catch :keyword e (document-null))))
+(defn- commit-world [candidate :document] :document
+  (try (k/commit-world (w0) candidate) (catch :keyword e (document-null))))
+(defn- run-one [mode :string who :document opts :document] :document
+  (run :commit (document-vector (proposal mode who)) opts))
+(defn- refused [r :document p :keyword] :i64
+  (+ (check (= p (d/problem (d/at r :refused)))) (check (d/null? (d/at r :world)))))
+(defn- kinds-of [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (kinds-of blocks (+ n 1) (d/push acc (d/at (d/nth-of blocks n) :incidence/kind)))))
+
+(defn- action-checks [] :i64
+  (let [r (run-one "approved" (alice) (only-alice))
+        w1 (d/at r :world)
+        hs (k/heads w1)
+        head (d/look w1 (d/singleton-of hs))
+        ks (d/set-of (kinds-of (d/vals-of w1) 0 (document-vector)))]
+    (+ (check (= 1 (k/version)))
+       (check (d/null? (inc/model-error (model))))
+       (check (inc/functional? (model-with (document-vector (approve)))))
+       (check (not (inc/functional? (model))))
+       ;; proposal, admission and enactment are three blocks
+       (check (= 4 (d/size w1)))
+       (same (edn "#{:kinetic/proposal :kinetic/admission :kinetic/enacted :tender/opened}") ks)
+       (check (= 1 (d/size hs)))
+       (same (d/kw :kinetic/enacted) (d/at head :incidence/kind))
+       ;; the other admissible mode is also admitted by default
+       (check (= 4 (d/size (d/at (run-one "rejected" (alice) (only-alice)) :world)))))))
+
+(defn- admission-checks [] :i64
+  (let [strict (document-assoc (only-alice) (d/kw :selection) (d/kw :selected-mode-only))
+        elsewhere (one (cid (block :other :x (alice))))
+        stray (proposal-on "approved" (alice) elsewhere)
+        misshapen (document-assoc (proposal "approved" (alice)) (d/kw :incidence/facts) (document-map))]
+    (+ (refused (run-one "archived" (alice) (only-alice)) :kinetic/mode-not-admissible)
+       (refused (run-one "rejected" (alice) strict) :kinetic/not-the-selected-mode)
+       (check (= 4 (d/size (d/at (run-one "approved" (alice) strict) :world))))
+       ;; resonance is not permission
+       (refused (run-one "approved" (mallory) (only-alice)) :kinetic/unauthorized)
+       (refused (run-one "approved" (alice) (document-map (d/kw :admitter) (alice))) :kinetic/unauthorized)
+       (check (= :kinetic/unknown-parent
+                 (d/problem (admission-error stray (only-alice)))))
+       (refused (run :commit (document-vector stray) (only-alice)) :kinetic/unknown-parent)
+       (check (= :kinetic/proposal-shape
+                 (d/problem (admission-error misshapen (only-alice)))))
+       (check (= :kinetic/proposal-shape
+                 (d/problem (admission-error (genesis) (only-alice))))))))
+
+(defn- commit-checks [] :i64
+  (let [r (run :commit (document-vector (proposal "approved" (alice)) (proposal "archived" (alice)))
+               (only-alice))]
+    (+ (refused r :kinetic/mode-not-admissible)
+       (same (edn "[:admitted]") (d/at r :verdicts)))))
+
+(defn- cids-of [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [x (cid (d/nth-of blocks n))] (cids-of blocks (+ n 1) (d/push acc x)))))
+
+(defn- handler-checks [] :i64
+  (let [ps (document-vector (proposal "approved" (alice)))
+        committed (d/at (run :commit ps (only-alice)) :world)
+        edits (d/at (run :return-edits ps (only-alice)) :edits)
+        verdict (d/nth-of (d/at (run :validate-only (document-vector (proposal "approved" (mallory)))
+                                     (only-alice)) :verdicts) 0)
+        with-edits (cids-of edits 0 (d/keys-of (w0)))
+        what-if (document-assoc (only-alice) (d/kw :scenario-id) (document-string "what-if-1"))
+        s (run :scenario ps what-if)
+        fork (d/at s :world)
+        other (world-of (document-vector (block :other :x (alice))))]
+    (+ (same (one (document-string "bafyreiewdfdyuziuyo4ason27eruasogzsqscbro6enbkl2y63g5yho2gy")) (k/heads committed))
+       (same (one (document-string "bafyreibtygbdv2adlf5ebq7yji2d753km6wjxjxhh2nrr5vluliiehq27a")) (k/heads fork))
+       (same (edn "{:handler :validate-only :verdicts [:admissible]}")
+             (run :validate-only ps (only-alice)))
+       (check (= :kinetic/unauthorized (d/problem verdict)))
+       (same (edn "[:kinetic/proposal :kinetic/admission :kinetic/enacted]")
+             (kinds-of edits 0 (document-vector)))
+       (same (d/set-of (d/keys-of committed)) (d/set-of with-edits))
+       ;; a scenario forks; the fork cannot be promoted
+       (same (k/heads (w0)) (d/at s :scenario/base))
+       (same (document-string "what-if-1") (d/at s :scenario/id))
+       (check (= 4 (d/size fork)))
+       (check (= 1 (d/size (k/scenario-blocks fork))))
+       (check (= :kinetic/scenario-not-committable (d/problem (commit-world fork))))
+       (check (= 0 (d/size (k/scenario-blocks committed))))
+       (same committed (d/at (commit-world committed) :world))
+       (check (not (document-equal? (k/heads committed) (k/heads fork))))
+       ;; a world that drops history is not a successor
+       (check (= :kinetic/history-dropped (d/problem (commit-world other))))
+       (check (= :kinetic/handler (d/problem (run :overwrite ps (only-alice)))))
+       (check (= :kinetic/handler (d/problem (run :replay ps (only-alice))))))))
+
+(defn- reversed [xs :document n :i64 acc :document] :document
+  (if (< n 0) acc (reversed xs (- n 1) (d/push acc (d/nth-of xs n)))))
+(defn- without-genesis [xs :document n :i64 acc :document] :document
+  (if (>= n (d/size xs))
+    acc
+    (let [b (d/nth-of xs n) opened (document-equal? (d/kw :tender/opened) (d/at b :incidence/kind))]
+      (without-genesis xs (+ n 1) (if opened acc (d/push acc b))))))
+(defn- replayed [records :document] :document
+  (try (k/replay records) (catch :keyword e (document-null))))
+
+(defn- replay-checks [] :i64
+  (let [w1 (d/at (run-one "approved" (alice) (only-alice)) :world)
+        records (d/vals-of w1)
+        backwards (reversed records (- (d/size records) 1) (document-vector))
+        partial (without-genesis records 0 (document-vector))]
+    (+ (same w1 (d/at (replayed backwards) :world))
+       (check (= 3 (d/size partial)))
+       (check (= :kinetic/unknown-parent (d/problem (replayed partial)))))))
+
+(defn main [] :i64
+  (+ (action-checks) (admission-checks) (commit-checks) (handler-checks) (replay-checks)))
