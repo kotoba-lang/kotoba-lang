@@ -17,6 +17,9 @@ def main():
   docs=json.loads((build/'docs-validation.json').read_text())
   if docs.get('rendererManifestSha256')!=sha(build/'docs_page/build.json'):raise ValueError('Docs renderer manifest changed')
   if docs.get('status')!='PASS_NATIVE_DOCS' or docs.get('buildReceiptSha256')!=sha(build/'receipt.json') or docs.get('pages')!=receipt.get('docsPages') or not all(x['passed'] for x in docs.get('controls',[])) or len(docs.get('controls',[]))<6:raise ValueError('candidate lacks Docs qualification')
+ if receipt.get('playFiles'):
+  play=json.loads((build/'play-validation.json').read_text())
+  if play.get('status')!='PASS_PLAY' or play.get('buildReceiptSha256')!=sha(build/'receipt.json') or play.get('source',{}).get('wasmSha256')!=receipt.get('playWasmSha256'):raise ValueError('candidate lacks Play qualification')
  if receipt.get('profile')=='Linux-x86_64':raise ValueError('Linux candidates are observation-only; automatic publication is not qualified')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False or files!=receipt['files']:raise ValueError('native candidate drift')
  if observation.get('status')!='PASS_NATIVE_SITE_OBSERVATION' or observation.get('buildReceiptSha256')!=sha(build/'receipt.json') or observation.get('files')!=files:raise ValueError('candidate lacks successful observation')

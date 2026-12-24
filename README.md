@@ -9,18 +9,19 @@ constants into their sum, what happens at the integer limit? Check the
 The proof covers this one SIR rewrite within a block. Machine-code
 generation remains outside its scope.
 
-**From Lisp to a native executable in 116.8 ms** for one helper and main on
-Apple M4. That is the median of 24 clean builds with Amu. The equivalent task
-took 62.2 ms with rustc and 38.2 ms with Apple Clang.
-[Compare clean builds, repeats and edits up to 1,024 helpers](docs/benchmarks/native-build-20261221/)
-or [try the compiler](https://kotoba-lang.org/docs/amu/).
+**From Lisp to a native executable in 59.26 ms** (`compile-dev`, 1,024 helpers, single arithmetic file on Apple M4; median of 24 clean builds; Apple Clang 17: 71.11 ms, rustc 1.95: 151.66 ms). On multi-module builds without `-O0`, Amu is slower than Clang (`syntax-conv`: 109.98 ms vs 65.30 ms); unchanged rebuilds take 22–52 ms vs <0.1 ms (`make`) / 8–18 ms (`cargo`); `refactor-suite` runtime is 20.50× C `-O2` (996.5 MB RSS); Embench 19 kernels on the 2026-12-18 release line run at 1.294368× C `-O2` (M4) and 1.659629× (x86_64).
+[Compare published benchmarks](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/native-dev-20261221) · [Amu course](https://kotoba-lang.org/docs/amu/)
+
+Try it now — in the browser or on Apple Silicon macOS (Homebrew 7; preview `v0.1.0-preview.1`, SHA-256 only / unsigned / not notarized):
+
+- **Try in browser (no install):** [Edit and run `(+ 40 2)` in `/play/`](https://kotoba-lang.org/play/#code=KG5zIGhlbGxvICg6ZXhwb3J0IFttYWluXSkpCgooZGVmbiBtYWluIFtdIDppNjQKICAoKyA0MCAyKSkK)
+- **Install locally:** `brew install kotoba-lang/kotoba/amu` ([Amu README & Linux / curl instructions](https://github.com/kotoba-lang/amu#readme))
 
 Kototama defines the execution contract and AIUEOS is the operating-system
 direction. Integrated debugging, live modification and the full Lisp
 machine are still in development.
 
-**Can you make 42 disappear with one symbol?** [Run the fixed example](https://kotoba-lang.org/#play)
-to see `(double 21)` return `42`. Now read these two forms side by side.
+**Can you make 42 disappear with one symbol?** [Edit and run `(+ 40 2)` in the browser](https://kotoba-lang.org/play/#code=KG5zIGhlbGxvICg6ZXhwb3J0IFttYWluXSkpCgooZGVmbiBtYWluIFtdIDppNjQKICAoKyA0MCAyKSkK). Now read these two forms side by side.
 
 ```clojure
 (let [n 21] (double n))    ; 42
@@ -45,9 +46,7 @@ compiler snapshot, including audited algorithm substitutions, and one timed
 sample per workload. It is not a released-toolchain result, an official
 Embench score, or a universal ranking. [Explore the measurements and audit](https://kotoba-lang.org/blog/embench-c-parity-20261015/).
 
-To run Kotoba locally, try the
-[Apple Silicon native first run](https://github.com/kotoba-lang/amu/blob/main/examples/foundation-starter/MACOS-ARM64.md)
-or the [pinned Linux starter](https://github.com/kotoba-lang/amu/blob/main/examples/foundation-starter/README.md).
+To run Kotoba locally on Apple Silicon macOS, install the preview with `brew install kotoba-lang/kotoba/amu` and see the [Amu README](https://github.com/kotoba-lang/amu#readme) for `curl` and Linux x86_64 instructions.
 These bounded paths do not establish a complete machine or independent-user
 release qualification.
 
