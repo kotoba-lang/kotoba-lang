@@ -9,7 +9,7 @@ constants into their sum, what happens at the integer limit? Check the
 The proof covers this one SIR rewrite within a block. Machine-code
 generation remains outside its scope.
 
-**From Lisp to a native executable in 59.26 ms** (`compile-dev`, 1,024 helpers, single arithmetic file on Apple M4; median of 24 clean builds; Apple Clang 17: 71.11 ms, rustc 1.95: 151.66 ms). On multi-module builds without `-O0`, Amu is slower than Clang (`syntax-conv`: 109.98 ms vs 65.30 ms); unchanged rebuilds take 22–52 ms vs <0.1 ms (`make`) / 8–18 ms (`cargo`); `refactor-suite` runtime is 20.50× C `-O2` (996.5 MB RSS); Embench 19 kernels on the 2026-12-18 release line run at 1.294368× C `-O2` (M4) and 1.659629× (x86_64).
+**From Lisp to a native executable in 59.26 ms** (`compile-dev`, 1,024 helpers, single arithmetic file on Apple M4; median of 24 clean builds; Apple Clang 17: 71.11 ms, rustc 1.95: 151.66 ms). On multi-module builds without `-O0`, Amu is slower than Clang (`syntax-conv`: 109.98 ms vs 65.30 ms); unchanged rebuilds take 22–52 ms vs <0.1 ms (`make`) / 8–18 ms (`cargo`); `refactor-suite` runtime is 20.50× C `-O2` (996.5 MB RSS); compiled programs over 19 small kernels modelled on Embench (2026-12-18 release line) run at 1.294368× C `-O2` on Apple M1 Max and 1.659629× on x86-64 (AMD Ryzen AI Max+ 395).
 [Compare published benchmarks](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/native-dev-20261221) · [Amu course](https://kotoba-lang.org/docs/amu/)
 
 Try it now — in the browser or on Apple Silicon macOS (Homebrew 7; preview `v0.1.0-preview.1`, SHA-256 only / unsigned / not notarized):
@@ -40,11 +40,16 @@ verify that graph reduction and compiled execution preserve the behavior those
 rules specify. The [language semantics](docs/lang/semantics-ssot.md#specification-and-implementation-agreement)
 defines the scope of that goal and the evidence required to claim it.
 
-In one Apple M4 Embench measurement, translated Kotoba ports ran in **0.80×
-the time of C** across 19 workloads. The exploratory result used a particular
-compiler snapshot, including audited algorithm substitutions, and one timed
-sample per workload. It is not a released-toolchain result, an official
-Embench score, or a universal ranking. [Explore the measurements and audit](https://kotoba-lang.org/blog/embench-c-parity-20261015/).
+In one October 2026 Apple M4 experiment, translated Kotoba ports ran in **0.80×
+the time of C** across 19 workloads. The compiler had hand-written machine code for
+the busiest functions of these programs, and in five programs it used a different
+algorithm; a corrected run with the same algorithms gave 0.82×
+([reproduce-20261015](https://github.com/kotoba-lang/amu/blob/main/bench/embench/reproduce-20261015/README.md):
+0.8213 and 0.7878). On the 2026-12-18 release line
+([receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md)),
+19 small kernels modelled on Embench run at **1.294368× C `-O2` on Apple M1 Max**
+and **1.659629× on x86-64** (AMD Ryzen AI Max+ 395). It is not a released-toolchain
+result, an official Embench score, or a universal ranking. [Explore the measurements and audit](https://kotoba-lang.org/blog/embench-c-parity-20261015/).
 
 To run Kotoba locally on Apple Silicon macOS, install the preview with `brew install kotoba-lang/kotoba/amu` and see the [Amu README](https://github.com/kotoba-lang/amu#readme) for `curl` and Linux x86_64 instructions.
 These bounded paths do not establish a complete machine or independent-user

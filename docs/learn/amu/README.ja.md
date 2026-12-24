@@ -35,7 +35,7 @@ amu run /tmp/hello.kotoba
 | **遅い**: 最適化なしの 2 モジュール（`syntax-conv`、Clang `-O0`） | 109.98 ms | 65.30 ms | 97.90 ms | 同上 |
 | **遅い**: 変更なしの再ビルド | 22–52 ms | 0.1 ms 未満（`make`） | 8–18 ms（`cargo`） | 同上 |
 | **遅い**: 実行速度（`refactor-suite`、C `-O2` 比） | 20.50 倍、メモリ 996.5 MB | 1 倍 | — | 同上 |
-| **遅い**: Embench 19 本の実行時間（C `-O2` 比、12/18 配布系統） | M4 で 1.294368 倍、x86_64 で 1.659629 倍 | 1 倍 | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+| **遅い**: Embench にならった 19 個の小さなカーネル（C `-O2` 比、12/18 配布系統） | M1 Max で 1.294368 倍、x86_64 で 1.659629 倍 | 1 倍 | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
 
 **定数を足すだけの最適化にも、証明できることがあります。** 64ビット符号付き整数の最大値に 1 を足したらどうなるでしょうか。[Lean の証明](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) で、同じ基本ブロック内の定数加算を結果に置き換えても、桁あふれを含めて値が保たれることを確かめられます。証明の対象はこの SIR の規則一つです。
 
