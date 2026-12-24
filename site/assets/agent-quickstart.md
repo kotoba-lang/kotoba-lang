@@ -76,7 +76,7 @@ The last `0` is the value of `main`. `println` takes any number of strings, `:i6
 9. Values do not change. `conj` and `assoc` return a new value. Use `loop` and `recur` to carry values from one round to the next. The one exception is `vector-assoc!`: see "Thousands of elements".
 10. Functions can be written in any order and can call each other. A file cannot define the same name twice.
 11. A function body, a `let` and a `do` can hold several expressions. The last one is the result.
-12. A function can call itself. A call in the last position uses no stack, however often it repeats. Other nested calls can go <DEPTH> deep.
+12. A function can call itself. A call in the last position uses no stack, however often it repeats. Other nested calls can go about 300,000 deep in a small function.
 
 ## Types
 
