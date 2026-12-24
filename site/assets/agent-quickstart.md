@@ -135,7 +135,7 @@ Collections. These work on `:vector-i64` and on `[:list T]`, and give a new valu
 | `(doseq [x xs] …)` | Runs the body for every item; use it to print |
 | `(vector-assoc v i x)` | Only `:vector-i64`: a copy with position `i` replaced |
 
-Maps: `(get m key default)`, `(assoc m key value)`, `(contains? m key)`, `(dissoc m key)`, `(count m)`, `(keys m)`. `keys` gives a list in ascending order. In this version a map holds at most 31 entries and a set 32. One more stops the program, so do not use a map for data of unknown size.
+Maps: `(get m key default)`, `(assoc m key value)`, `(contains? m key)`, `(dissoc m key)`, `(count m)`, `(keys m)`. `keys` gives a list in ascending order. A map written out in the source can have at most 31 entries, a set 32. With `assoc` and `conj` they can grow much larger.
 
 Floating point: `f64-add` `f64-sub` `f64-mul` `f64-div` `f64-sqrt` `f64-abs`; comparisons `f64-lt` `f64-le` `f64-gt` `f64-ge` `f64-eq`; conversions `(i64-to-f64-rounded n)` and `(f64-to-i64-truncating x)`. `str` does not accept an `:f64`: scale it and print the integer.
 
@@ -397,7 +397,7 @@ Standard input does not work on macOS in this preview.
 | `E1005 unsupported reader syntax` | `\a`, `'x`, `#_`, or one `#(…)` inside another. |
 | `E2176 … does not allow it` | The program uses a permission that `(:capabilities [...])` of the first file does not list. |
 | `E6002 … missing` | A required file is not in a folder given with `--source-path`. |
-| `program stopped: …` | The line says why: a position outside a vector, list or string, division by zero, a false `assert`, a map with more than 31 entries. `out of memory` often means a loop that never ends or that copies a large vector: see "Thousands of elements". On Linux, lines that start with `KEXE_TRAP` come before it; ignore them. |
+| `program stopped: …` | The line says why: a position outside a vector, list or string, division by zero, a false `assert`. `out of memory` often means a loop that never ends or that copies a large vector: see "Thousands of elements". On Linux, lines that start with `KEXE_TRAP` come before it; ignore them. |
 
 ## Share a running program
 

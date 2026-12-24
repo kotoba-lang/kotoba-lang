@@ -348,7 +348,7 @@ def controls(build):
     need(attempt('same input, same page', ['front', 'ja', json.loads((build / 'receipt.json').read_text())['frontCssVersion']], 42) == (build / 'candidate/ja/index.html').read_bytes(), 'page is not reproducible')
     attempt('unknown locale', ['front', '../ja', 'x'], 7); attempt('unknown mode', ['publish'], 7)
     attempt('missing text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':demo-link ', b':absent '))
-    attempt('missing line without a text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':id "map"', b':id "gone"'))
+    attempt('missing line without a text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':id "speed"', b':id "gone"'))
     attempt('release without a name', ['front', 'ja', 'x'], 7, **{'amu-release_edn': good[RELEASE].replace(b':tag ', b':absent ')})
     attempt('missing note', ['overview', 'ja'], 7, texts_edn=good['texts.edn'].replace(b':embench-note ', b':absent '))
     attempt('statement to correct is gone', ['overview', 'ja'], 7, corrections_edn=good['corrections.edn'].replace(b':times 6', b':times 5'))

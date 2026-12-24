@@ -63,6 +63,26 @@ $ amu run page.kotoba
 program stopped: it asked for :net/dial, which is not allowed
 ```
 
+## Maps and sets can grow
+
+Before, the 32nd entry of a map stopped the program.
+
+```kotoba
+(ns squares (:export [main]))
+
+(defn main [] :i64
+  (loop [i 0
+         m (typed-map-new [:map :i64 :i64])]
+    (if (= i 1000)
+      (count m)
+      (recur (+ i 1) (assoc m i (* i i))))))
+```
+
+```text
+$ amu run squares.kotoba
+1000
+```
+
 ## Linux takes several files
 
 ```kotoba
@@ -100,7 +120,7 @@ Amu reuses what it compiled. <CACHE-NUMBERS> Linux has no such cache yet.
 
 - Programs are slower than C at `-O2`: 1.29 times as long on an Apple M1 Max and 1.66 times on an AMD Ryzen AI Max+ 395 for [19 small kernels](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) and 20.5 times on macOS for [one larger program](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221).
 - On macOS, `conj` copies the whole vector; above about 16,000 elements, a loop runs out of memory.
-- A map holds at most 31 entries.
+- A map written out in the source holds at most 31 entries.
 - `amu run` gives a program no file and no standard input.
 - Amu builds only for its own system.
 

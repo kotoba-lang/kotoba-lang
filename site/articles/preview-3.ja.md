@@ -63,6 +63,26 @@ $ amu run page.kotoba
 program stopped: it asked for :net/dial, which is not allowed
 ```
 
+## マップと集合が大きくなれます
+
+これまでは、マップの 32 件目でプログラムが止まりました。
+
+```kotoba
+(ns squares (:export [main]))
+
+(defn main [] :i64
+  (loop [i 0
+         m (typed-map-new [:map :i64 :i64])]
+    (if (= i 1000)
+      (count m)
+      (recur (+ i 1) (assoc m i (* i i))))))
+```
+
+```text
+$ amu run squares.kotoba
+1000
+```
+
 ## Linux でも複数のファイルを使えます
 
 ```kotoba
@@ -100,7 +120,7 @@ Amu は、コンパイルした結果を保存して、次に使います。<CAC
 
 - 作ったプログラムは、`-O2` の C より遅いです。[小さなプログラム 19 本](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md)でかかった時間は、Apple M1 Max で C の 1.29 倍、AMD Ryzen AI Max+ 395 で 1.66 倍でした。[大きめのプログラムの 1 つ](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221)では 20.5 倍でした。
 - macOS では、`conj` がベクタ全体を写します。ループで約 16,000 個を超えると、メモリが足りなくなります。
-- マップに入るのは 31 件までです。
+- ソースにそのまま書くマップは 31 件までです。
 - `amu run` では、ファイルも標準入力もプログラムに渡せません。
 - 作れるのは、Amu を動かしているシステム用のプログラムだけです。
 
