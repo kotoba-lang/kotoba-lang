@@ -73,8 +73,8 @@ describe("Research Portfolio OSDK — Positive Evaluation & 48/48 S-Form Parity"
 
     assert.equal(report.bridgeCoverage.totalBridges, 12);
     assert.equal(report.bridgeCoverage.linked, 0);
-    assert.equal(report.bridgeCoverage.partial, 6);
-    assert.equal(report.bridgeCoverage.disconnected, 6);
+    assert.equal(report.bridgeCoverage.partial, 9);
+    assert.equal(report.bridgeCoverage.disconnected, 3);
 
     // Verify AWAI-4479 Track 1 network-protocol theme upgrade & KOTOBA-160 autonomous deploy separation
     const netProto = RESEARCH_PORTFOLIO_DATASET.themes.find(

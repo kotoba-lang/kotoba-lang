@@ -2002,10 +2002,10 @@ export const CROSS_SITE_BRIDGES: readonly CrossSiteBridge[] = [
     displayName: "Inga/Torihiki/Sahai <-> awai.network /research/consensus/",
     sourceThemeId: "theme/kotoba-inga-torihiki-sahai-distributed-primitives",
     targetThemeId: "theme/awai-consensus",
-    bridgeStatus: "disconnected",
+    bridgeStatus: "partial",
     bridgeDirection: "bidirectional",
     bridgeSummary:
-      "Active 2f+1 QC and state-machine repos are unreferenced by the 381-char /research/consensus/ stub.",
+      "/research/consensus/ links to the inga, torihiki and sahai repositories since network-awai-apex#606; neither side has a published comparison, and no Kotoba page links back.",
   },
   {
     bridgeId: "bridge/android-os-to-aiueos",
@@ -2032,20 +2032,20 @@ export const CROSS_SITE_BRIDGES: readonly CrossSiteBridge[] = [
     displayName: "Context Debt & Symbol Index <-> awai.network /research/agents/",
     sourceThemeId: "theme/kotoba-context-debt-and-regenerable-software",
     targetThemeId: "theme/awai-agents",
-    bridgeStatus: "disconnected",
+    bridgeStatus: "partial",
     bridgeDirection: "kotoba-to-awai",
     bridgeSummary:
-      "Agent architecture stub is disconnected from Context Debt controlled study and DefCID symbol-index token reduction.",
+      "/research/agents/ links to the Kotoba research index and gap analysis since network-awai-apex#606; the Context Debt study has no published result, and no Kotoba page links back.",
   },
   {
     bridgeId: "bridge/benchmarks-to-compiler-benchmarks",
     displayName: "awai.network Benchmark Methodology <-> kotoba-lang.org Benchmarks",
     sourceThemeId: "theme/awai-benchmark-methodology",
     targetThemeId: "theme/kotoba-compiler-and-runtime-benchmarks",
-    bridgeStatus: "disconnected",
+    bridgeStatus: "partial",
     bridgeDirection: "awai-to-kotoba",
     bridgeSummary:
-      "awai.network defeat-disclosing reproducibility protocol is not yet enforced on kotoba-lang.org disqualified benchmark JSONs.",
+      "/research/benchmarks/ links to the Kotoba domain benchmarks since network-awai-apex#606 and says that they are marked qualified: false; the reproducibility protocol is not yet enforced on them.",
   },
   {
     bridgeId: "bridge/inference-to-block-diffusion",
