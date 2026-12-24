@@ -49,7 +49,8 @@ def observe_integration(build,receipt):
   original=build/'docs-base-pages'/name
   if sha(original)!=pin:raise ValueError('base page drift '+name)
   before=Tokens();before.feed(original.read_text());before.close()
-  after=Tokens();after.feed((build/'candidate'/name).read_text());after.close()
+  relinked=build/'front-base-pages'/name
+  after=Tokens();after.feed((relinked if relinked.is_file() else build/'candidate'/name).read_text());after.close()
   if len(before.events)!=len(after.events):raise ValueError('site structure changed '+name)
   dest='/'+route('ja' if name.startswith('ja/') else 'en','')
   for a,b in zip(before.events,after.events):

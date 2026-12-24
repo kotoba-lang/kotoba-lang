@@ -167,6 +167,9 @@ def main():
  extend_ontology(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs)
  from play_build import extend as extend_play
  extend_play(b.output)
+ # Last step: it moves the finished home pages, so nothing may follow it.
+ from front_build import extend as extend_front
+ extend_front(b.output,a.jobs)
  (b.output/'builder-timing.json').write_text(json.dumps({
   'closure_compilation':closures_done-start_time,
   'locale_generation':site_done-closures_done,

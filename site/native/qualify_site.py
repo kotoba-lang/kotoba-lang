@@ -14,7 +14,7 @@ def bind(build,pages,catalogs):
   if p.get(flag) is not True:raise ValueError('missing page control '+flag)
  for flag in ('invalidPathRefused','missingKeysRefused','smallSourceRefused'):
   if c.get(flag) is not True:raise ValueError('missing catalog control '+flag)
- if {(x['tag'],x['route']) for x in p['pages']}!={(t,r) for t in TAGS for r in ROUTES} or len(p['pages'])!=119:raise ValueError('native page coverage')
+ if {(x['tag'],x['route']) for x in p['pages']}!={(t,r) for t in TAGS for r in ROUTES} or len(p['pages'])!=len(TAGS)*len(ROUTES):raise ValueError('native page coverage')
  for x in p['pages']:
   name=('' if x['tag']=='en' else x['tag'])+x['route']+'index.html';name=name.lstrip('/')
   if x['result']!=42 or x['sha256']!=base['files'][name]:raise ValueError('native page/candidate mismatch '+name)
@@ -31,7 +31,7 @@ def bind(build,pages,catalogs):
  sources['site/native/input.kotoba']=sha(ROOT/'site/native/input.kotoba')
  for n in [*source_names[:6],'site/native/input.kotoba']:
   if sources[n] not in ((pages/'page-file.ksl').read_text()+(pages/'page-unit.ksl').read_text()+(catalogs/'project.ksl').read_text()):raise ValueError('source not in native gate locks '+n)
- result={'status':'PASS_NATIVE_SITE_VALIDATION','buildReceiptSha256':sha(build/'receipt.json'),'pageChecks':119,'catalogChecks':16,'gates':records,'sourceHashes':sources,'published':False}
+ result={'status':'PASS_NATIVE_SITE_VALIDATION','buildReceiptSha256':sha(build/'receipt.json'),'pageChecks':len(p['pages']),'catalogChecks':16,'gates':records,'sourceHashes':sources,'published':False}
  (build/'native-validation.json').write_text(json.dumps(result,indent=2)+'\n');return result
 
 def main():

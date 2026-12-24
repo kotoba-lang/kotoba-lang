@@ -20,7 +20,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 TAGS = ('en', 'ar', 'arz', 'bn', 'de', 'es', 'fr', 'hi', 'id',
         'ja', 'ko', 'mr', 'pcm', 'pt', 'ru', 'ur', 'zh-Hans')
-ROUTES = ('/', '/blog/infra-cost-measured-path/', '/blog/csf2-attack-graphs/',
+ROUTES = ('/', '/overview/', '/blog/infra-cost-measured-path/', '/blog/csf2-attack-graphs/',
           '/blog/', '/libraries/', '/legal/', '/sponsor/')
 PAGES = ROOT / 'site/native/locale_pages.kotoba'
 FILE_ENTRY = ROOT / 'test/site/native/locale_pages_file.kotoba'
@@ -131,16 +131,16 @@ def main():
             observations = list(pool.map(check, staged_pages))
         invoke(program, '../ja', '/', expected=7)
         invoke(program, 'ja', '/../', expected=7)
-        target = staged_pages[('ja', '/')]
-        original = target.read_bytes()
-        needle = b'id="architecture"'
-        if needle not in original:
-            raise ValueError('landing negative-control anchor absent')
-        try:
-            target.write_bytes(original.replace(needle, b'id="removed-architecture"'))
-            invoke(program, 'ja', '/', expected=7)
-        finally:
-            target.write_bytes(original)
+        for route, needle in (('/overview/', b'id="architecture"'), ('/', b'id="missing"')):
+            target = staged_pages[('ja', route)]
+            original = target.read_bytes()
+            if needle not in original:
+                raise ValueError('landing negative-control anchor absent')
+            try:
+                target.write_bytes(original.replace(needle, b'id="removed"'))
+                invoke(program, 'ja', route, expected=7)
+            finally:
+                target.write_bytes(original)
     finally:
         if fd != 3:
             if saved is None:
