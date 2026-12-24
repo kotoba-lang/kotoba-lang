@@ -12,16 +12,23 @@ Each program follows the algorithm of its task, uses one thread and takes the si
 
 ## Build and run
 
-Requirements: Linux x86-64 or macOS ARM64, Python 3.9 or later, and the [Amu v0.1.0-preview.1](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.1) archive for your system. Check the archive against the release's `SHA256SUMS`.
+Requirements: Linux x86-64 or macOS ARM64, Python 3.9 or later, and the [Amu v0.1.0-preview.2](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.2) archive for your system. Check the archive against the release's `SHA256SUMS`.
 
-One program (`--source-path` is required, because the program uses capabilities):
+One program on macOS:
 
 ```sh
-amu compile examples/benchmarks-game/n-body/n_body.kotoba \
-  --source-path examples/benchmarks-game/n-body \
-  --runtime-profile amu-command -o n-body
+amu compile examples/benchmarks-game/n-body/n_body.kotoba --runtime-profile amu-command -o n-body
 ./n-body 1000
 ```
+
+On Linux:
+
+```sh
+amu compile examples/benchmarks-game/n-body/n_body.kotoba -o n-body
+KEXE_COMMAND=1 KEXE_FUEL=off ./n-body 1000
+```
+
+`KEXE_COMMAND=1` stops the program from also printing the value `main` returns. `KEXE_FUEL=off` removes the step limit.
 
 Expected output: `-0.169075164` and `-0.169087605`.
 

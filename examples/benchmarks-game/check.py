@@ -26,11 +26,16 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-COMMAND = 'amu compile ENTRY --runtime-profile amu-command -o OUTPUT'
+# A command must print only its own output. On macOS that is a compile option; the Linux
+# preview takes it from the environment of the program, together with an unlimited step budget.
+LINUX = sys.platform == 'linux'
+PROFILE = [] if LINUX else ['--runtime-profile', 'amu-command']
+PROGRAM_ENV = {'KEXE_COMMAND': '1', 'KEXE_FUEL': 'off'} if LINUX else {}
+COMMAND = ' '.join(['amu compile ENTRY', *PROFILE, '-o OUTPUT'])
 
 
 def build(amu, source_dir, entry, out):
-    cmd = [str(amu), 'compile', str(source_dir / entry), '--runtime-profile', 'amu-command', '-o', str(out)]
+    cmd = [str(amu), 'compile', str(source_dir / entry), *PROFILE, '-o', str(out)]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env={'PATH': '/usr/bin:/bin'})
     if done.returncode:
         raise SystemExit(f'{entry}: compile failed: {done.stderr or done.stdout}')
@@ -41,7 +46,7 @@ def run(program, size, folder):
     out = Path(folder) / 'stdout'
     with open(out, 'wb') as stream:
         start = time.perf_counter()
-        child = subprocess.Popen([str(program), str(size)], stdout=stream, stderr=subprocess.PIPE, env={})
+        child = subprocess.Popen([str(program), str(size)], stdout=stream, stderr=subprocess.PIPE, env=PROGRAM_ENV)
         _, status, usage = os.wait4(child.pid, 0)
         elapsed = time.perf_counter() - start
     child.returncode = os.waitstatus_to_exitcode(status)
@@ -62,7 +67,7 @@ def main():
     amu = args.amu.resolve(strict=True)
     plan = json.loads((HERE / 'programs.json').read_text())
     report = {'schema': 'kotoba.benchmarks-game.v1', 'authorRun': True, 'amuSha256': sha256(amu),
-              'compile': COMMAND,
+              'compile': COMMAND, 'programEnvironment': PROGRAM_ENV,
               'host': {'system': platform.system(), 'machine': platform.machine(), 'cpus': os.cpu_count(),
                        'release': platform.release()}, 'stackLimit': resource.getrlimit(resource.RLIMIT_STACK)[0],
               'programs': []}
