@@ -1,0 +1,119 @@
+(ns kotoba.lang.codebase-compat-test
+  "`lang/compat/kotoba/codebase/{backend,store,typed_eval}.kotoba`: a store key
+  has to be a CID, and a body may only make the host calls its interface
+  declares.
+
+  The modules do not load as a whole on any host: the conversion left empty
+  platform arms in them and in `semantic_code.kotoba`. So on the JVM the
+  definitions under test are read out of the checked-in text and evaluated,
+  over an in-memory backend and a plain CBOR block check. The text writes
+  `(catch e ...)` without a class, which the JVM does not accept, so the class
+  is filled in first. On Node only the text is checked."
+  (:require #?(:clj [kotoba.test :refer [deftest is testing]]
+               :cljs [cljs.test :refer [deftest is testing] :include-macros true])
+            #?(:clj [cbor.core :as cbor])
+            #?(:clj [multiformats.core :as mf])
+            [clojure.string :as str]
+            #?(:cljs ["node:fs" :as fs])))
+
+(defn- module-text [name]
+  (let [path (str "lang/compat/kotoba/codebase/" name ".kotoba")]
+    #?(:clj (slurp path)
+       :cljs (.readFileSync fs path "utf8"))))
+
+(deftest every-read-and-write-by-cid-checks-the-key-first
+  (let [text (module-text "store")]
+    (doseq [name ["defn put-block!" "defn get-block"
+                  "defn- verified-block-bytes" "defn get-artifact"]]
+      (let [start (str/index-of text (str "(" name))
+            body (when start (subs text start (str/index-of text "\n\n" start)))]
+        (is (and body (str/includes? body "(require-cid! cid)")) name)))))
+
+#?(:clj
+   (do
+     (defn- definitions
+       "The top-level definitions called NAMES, in text order."
+       [module names]
+       (let [text (str/replace (module-text module)
+                               #"\(catch  ?(\w+)(\s)" "(catch Exception $1$2")
+             reader (java.io.PushbackReader. (java.io.StringReader. text))
+             forms (take-while #(not= ::end %)
+                               (repeatedly #(read {:eof ::end} reader)))]
+         (filter #(contains? names (second %)) forms)))
+
+     (defn- evaluate! [ns-name setup module names]
+       (binding [*ns* (create-ns ns-name)]
+         (refer-clojure)
+         (doseq [form (concat setup (definitions module names))]
+           (eval form))))
+
+     ;; A backend is an atom {:asked [key ...] :bytes {[space key] bytes}}.
+     (def ^:private store-setup
+       '[(require '[cbor.core :as cbor] '[multiformats.core :as mf])
+         (create-ns 'codebase-compat.backend)
+         (create-ns 'codebase-compat.semantic)
+         (alias 'backend 'codebase-compat.backend)
+         (alias 'semantic 'codebase-compat.semantic)
+         (intern 'codebase-compat.backend 'coerce identity)
+         (intern 'codebase-compat.backend '-put-bytes!
+                 (fn [store space key bytes]
+                   (swap! store #(-> % (update :asked conj key)
+                                     (assoc-in [:bytes [space key]] bytes)))
+                   :stored))
+         (intern 'codebase-compat.backend '-get-bytes
+                 (fn [store space key]
+                   (swap! store update :asked conj key)
+                   (get-in @store [:bytes [space key]])))
+         (intern 'codebase-compat.semantic 'verify-block
+                 (fn [cid block]
+                   {:ok? (= cid (mf/cidv1-dag-cbor (cbor/encode block)))}))
+         (defn- require-store! [_] nil)])
+
+     (def ^:private modules
+       (delay
+         (evaluate! 'codebase-compat.store store-setup "store"
+                    '#{cid? require-cid! put-block! stored-block-bytes
+                       get-block get-artifact})
+         (evaluate! 'codebase-compat.typed-eval '[] "typed_eval"
+                    '#{fail! wire-id-text wire-capability-calls
+                       check-body-effects!})))
+
+     (defn- in [ns-name var-name]
+       (or (ns-resolve (symbol (str "codebase-compat." ns-name)) var-name)
+           (throw (ex-info "definition not found" {:problem :missing :name var-name}))))
+
+     (defn- memory-store [] (atom {:asked [] :bytes {}}))
+
+     (defn- problem [f]
+       (try (f) :none (catch clojure.lang.ExceptionInfo e (:problem (ex-data e)))))
+
+     (deftest a-key-that-is-not-a-cid-never-reaches-the-backend
+       @modules
+       (let [store (memory-store)]
+         (doseq [key ["../outside" "/etc/hosts" "" nil "blocks"]]
+           (testing (pr-str key)
+             (is (= :codebase/invalid-cid (problem #((in "store" 'get-block) store key))))
+             (is (= :codebase/invalid-cid (problem #((in "store" 'get-artifact) store key))))
+             (is (= :codebase/invalid-cid (problem #((in "store" 'put-block!) store key {}))))))
+         (is (= [] (:asked @store)))))
+
+     (deftest a-stored-block-is-read-back-by-its-cid
+       @modules
+       (let [store (memory-store)
+             block {"schema" "example" "value" 1}
+             cid (mf/cidv1-dag-cbor (cbor/encode block))]
+         (is (= cid ((in "store" 'put-block!) store cid block)))
+         (is (= block ((in "store" 'get-block) store cid)))))
+
+     (deftest a-body-makes-only-the-host-calls-its-interface-declares
+       @modules
+       (let [check (fn [declared body names]
+                     (problem #((in "typed-eval" 'check-body-effects!)
+                                {} declared body names)))
+             body '(let [y (typed-cap-call 9 :i64 :i64 x)] (+ y 1))
+             names {9 :log/write}]
+         (is (= :none (check #{:log/write} body names)))
+         (is (= :none (check #{} '(+ x 1) nil)))
+         (is (= :typed-eval/effect-not-declared (check #{} body names)))
+         (is (= :typed-eval/unknown-capability-id (check #{:log/write} body {})))
+         (is (= :typed-eval/effect-row-unverifiable (check #{:log/write} body nil)))))))

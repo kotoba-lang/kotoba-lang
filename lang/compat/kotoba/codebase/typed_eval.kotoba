@@ -141,6 +141,88 @@
   (mapv #(symbol (str "k" %)) (range arity)))
 
 ;; ---------------------------------------------------------------------------
+;; Stored interface vs. executable body
+;;
+;; A stored definition block is input, not evidence. Its CID
+;; proves the bytes were not changed in the store; it does NOT prove a
+;; compiler produced an interface that describes those bytes. Admission
+;; therefore re-derives the wire capabilities the decoded body can actually
+;; call and refuses any body whose interface does not declare them.
+
+(defn- wire-id-text [value]
+  (let [text (str value)]
+    (when-not (re-matches #"(?:0|[1-9][0-9]*)" text)
+      (fail! :typed-eval/malformed-capability-call {:capability value}))
+    text))
+
+(defn- wire-capability-calls
+  "Wire capability ids (canonical decimal strings) BODY calls directly.
+
+  Both `typed-cap-call` (id in the second position of a five-element form) and
+  the legacy `cap-call` (three-element form) are recognised. The whole form is
+  walked so a capability call nested inside a request expression is found too."
+  [body]
+  (letfn [(walk [acc form]
+            (cond
+              (and (seq? form) (symbol? (first form)))
+              (let [op (first form)
+                    acc (cond
+                          (= op 'typed-cap-call)
+                          (do
+                            (when-not (>= (count form) 5)
+                              (fail! :typed-eval/malformed-capability-call
+                                     {:form (pr-str form)}))
+                            (conj acc (wire-id-text (second form))))
+                          (= op 'cap-call)
+                          (do
+                            (when-not (>= (count form) 3)
+                              (fail! :typed-eval/malformed-capability-call
+                                     {:form (pr-str form)}))
+                            (conj acc (wire-id-text (second form))))
+                          :else acc)]
+                (reduce walk acc (rest form)))
+              (map? form)
+              (reduce (fn [a entry]
+                        (if (vector? entry)
+                          (let [k (nth entry 0)
+                                v (nth entry 1)]
+                            (walk (walk a k) v))
+                          (walk a entry)))
+                      acc form)
+              (coll? form) (reduce walk acc form)
+              :else acc))]
+    (walk #{} body)))
+
+(defn- check-body-effects!
+  "Require DECLARED (from the stored interface) to cover every wire capability
+  BODY can call. Returns the named effect keywords the body actually uses.
+  Without a catalog mapping a body that contains a wire capability call is
+  unverifiable and refused closed, never assumed harmless."
+  [context declared body capability-id->name]
+  (let [used-ids (wire-capability-calls body)]
+    (if (empty? used-ids)
+      #{}
+      (do
+        (when-not (map? capability-id->name)
+          (fail! :typed-eval/effect-row-unverifiable
+                 (assoc context
+                        :missing :capability-id->name
+                        :wire-ids (vec (sort used-ids)))))
+        (let [by-id (into {} (map (fn [[id name]] [(str id) name])) capability-id->name)
+              unknown (remove #(contains? by-id %) used-ids)]
+          (when (seq unknown)
+            (fail! :typed-eval/unknown-capability-id
+                   (assoc context :capability-ids (vec (sort unknown)))))
+          (let [used (into #{} (map #(get by-id %)) used-ids)
+                undeclared (into #{} (remove declared) used)]
+            (when (seq undeclared)
+              (fail! :typed-eval/effect-not-declared
+                     (assoc context
+                            :declared declared :used used
+                            :undeclared undeclared)))
+            used))))))
+
+;; ---------------------------------------------------------------------------
 ;; Assembly
 
 (defn assemble
@@ -148,9 +230,17 @@
 
   Returns `{:kir :entry :interface}`. Every reachable definition becomes a
   function; nothing outside the closure can be reached, because there is no
-  name left in the module that could name it."
-  [root cid]
+  name left in the module that could name it.
+
+  OPTS may carry `:capability-id->name`, the catalog's wire id -> named
+  operation map. A body that performs a wire capability call is refused with
+  `:typed-eval/effect-row-unverifiable` when this is absent, and with
+  `:typed-eval/effect-not-declared` when the stored interface omits any effect
+  the body (or, for the root, any function in the hydrated closure) performs."
+  ([root cid] (assemble root cid {}))
+  ([root cid {:keys [capability-id->name]}]
   (let [functions (volatile! [])
+        used-effects (volatile! #{})
         schemas (volatile! {})
         formats (volatile! #{})
         seen (volatile! #{})
@@ -170,7 +260,11 @@
                       ;; Reserve the slot before decoding: a self-referential
                       ;; closure would otherwise recurse forever through
                       ;; `emit-definition` while resolving its own body.
-                      (let [body (decode-form (get block "body") resolve-reference)]
+                      (let [body (decode-form (get block "body") resolve-reference)
+                            used (check-body-effects!
+                                  {:cid cid} (:effects interface) body
+                                  capability-id->name)]
+                        (vswap! used-effects into used)
                         (vswap! functions conj
                                 {:name name
                                  :params (params-for (:arity interface))
@@ -197,7 +291,12 @@
                     (doseq [[index member] (map-indexed vector members)]
                       (let [interface (interface-of root (ir/link->cid (get member "interface")))
                             body (decode-form (get member "body")
-                                              (group-resolver group-cid))]
+                                              (group-resolver group-cid))
+                            used (check-body-effects!
+                                  {:group group-cid :index index}
+                                  (:effects interface) body
+                                  capability-id->name)]
+                        (vswap! used-effects into used)
                         (vswap! schemas into (:schemas interface))
                         (vswap! functions conj
                                 {:name (member-symbol group-cid index)
@@ -228,6 +327,12 @@
           (emit-group (ir/link->cid (get block "group")))
           (emit-definition cid))
         (vreset! entry entry-name)
+        (let [declared (:effects interface)
+              undeclared (into #{} (remove declared) @used-effects)]
+          (when (seq undeclared)
+            (fail! :typed-eval/effect-not-declared
+                   {:cid cid :interface :root :declared declared
+                    :used @used-effects :undeclared undeclared})))
         (when-not (= 1 (count @formats))
           (fail! :typed-eval/mixed-ir-formats {:formats (vec @formats)}))
         {:entry entry-name
@@ -236,7 +341,7 @@
                :entry entry-name
                :exports [entry-name]
                :schemas @schemas
-               :functions (vec @functions)}}))))
+               :functions (vec @functions)}})))))
 
 ;; ---------------------------------------------------------------------------
 ;; Execution
@@ -247,9 +352,9 @@
   Fuel is bounded by the KIR interpreter itself; a capability call without an
   injected dispatcher traps as denied rather than being skipped."
   ([root cid args] (invoke root cid args {}))
-  ([root cid args {:keys [fuel typed-cap-call cap-call]
+  ([root cid args {:keys [fuel typed-cap-call cap-call capability-id->name]
                    :or {fuel default-fuel}}]
-   (let [{:keys [kir entry interface]} (assemble root cid)]
+   (let [{:keys [kir entry interface]} (assemble root cid {:capability-id->name capability-id->name})]
      (when-not (= (count args) (:arity interface))
        (fail! :typed-eval/arity-mismatch
               {:expected (:arity interface) :actual (count args)}))
@@ -287,7 +392,7 @@
   depth fit the caller's current authority. `allowed-effects` defaults to the
   empty set. Content identity therefore never turns into authority by itself."
   ([root cid] (admit root cid {}))
-  ([root cid {:keys [allowed-effects expected-result fuel max-depth]
+  ([root cid {:keys [allowed-effects expected-result fuel max-depth capability-id->name]
               :or {allowed-effects #{}
                    fuel default-fuel
                    max-depth default-eval-depth}}]
@@ -297,7 +402,7 @@
                   (every? qualified-effect? allowed-effects))
      (fail! :typed-eval/allowed-effects-invalid
             {:allowed-effects allowed-effects}))
-   (let [{:keys [interface]} (assemble root cid)
+   (let [{:keys [interface]} (assemble root cid {:capability-id->name capability-id->name})
          effects (:effects interface)
          denied (set (remove allowed-effects effects))]
      (when (seq denied)
@@ -340,7 +445,7 @@
   injected dispatcher; a result CID is integrity evidence after execution, not
   permission to perform an effect."
   ([root admission args] (invoke-admitted root admission args {}))
-  ([root admission args {:keys [typed-cap-call cap-call receipt-sink]}]
+  ([root admission args {:keys [typed-cap-call cap-call receipt-sink capability-id->name]}]
    (when-not (and (= :kotoba.typed-eval/admission-v1 (:format admission))
                   (= (:admission-cid admission)
                      (semantic/block-cid (:block admission))))
@@ -349,7 +454,8 @@
                       {:allowed-effects (:allowed-effects admission)
                        :expected-result (get-in admission [:interface :result])
                        :fuel (:fuel admission)
-                       :max-depth (:max-depth admission)})]
+                       :max-depth (:max-depth admission)
+                       :capability-id->name capability-id->name})]
      (when-not (= (:admission-cid admission) (:admission-cid fresh))
        (fail! :typed-eval/admission-drift
               {:expected (:admission-cid admission)
@@ -362,7 +468,8 @@
      ;; exact admission that preceded it.
      (store/put-block! root (:admission-cid admission) (:block admission))
      (let [result (invoke root (:cid admission) args
-                          (cond-> {:fuel (:fuel admission)}
+                          (cond-> {:fuel (:fuel admission)
+                                   :capability-id->name capability-id->name}
                             typed-cap-call (assoc :typed-cap-call typed-cap-call)
                             cap-call (assoc :cap-call cap-call)))
            block (value-block admission (:value result))
