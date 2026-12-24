@@ -6,6 +6,9 @@ fuel, errors, capabilities, multi-backend meaning (R1 / T1.1).
 **Surface matrix (T2.2):** [`surface-matrix.md`](./surface-matrix.md) — generated from
 `lang/surface-status.edn` (`kbb -M:surface-matrix --check`).
 
+**From implicit to written specification:** [`spec-promotion.md`](./spec-promotion.md) — when
+behaviour that programs rely on becomes a rule, and what has to exist first.
+
 **Fuel model (T7.2):** [`fuel-model.md`](./fuel-model.md).  
 **Records (T4.4):** [`record-cookbook.md`](./record-cookbook.md).  
 **Option/result (T4.3):** [`option-result-guide.md`](./option-result-guide.md).  
