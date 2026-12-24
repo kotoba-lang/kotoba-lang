@@ -13,7 +13,7 @@ from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from build_support import ROOT, TAGS, native_run, program_image, sha, write_bytes
-from front_build import DATA, VERBATIM_KEYS, home, overview
+from front_build import DATA, RELEASE, VERBATIM_KEYS, home, overview
 
 ORIGIN = 'https://kotoba-lang.org'
 SECTIONS = ('top', 'benchmark', 'embench', 'proofs', 'agents', 'start', 'missing', 'next')
@@ -56,9 +56,16 @@ class Page(HTMLParser):
 
 
 def edn_strings(path):
-    pairs = re.findall(r':([a-z0-9-]+) "((?:[^"\\]|\\.)*)"', Path(path).read_text())
+    text = Path(path).read_text()
+    text = re.sub(r'\{:id "([a-z]+)" :text ', r':missing-\1 ', text)  # the rows of "What is missing"
+    pairs = re.findall(r':([a-z0-9-]+) "((?:[^"\\]|\\.)*)"', text)
     need(len(pairs) == len(dict(pairs)), 'duplicate key', str(path))
     return {k: json.loads('"' + v + '"') for k, v in pairs}
+
+
+def missing_shown(page_edn):
+    """The keys of the "What is missing" lines that the page shows."""
+    return ['missing-' + i for i in re.findall(r'\{:id "([a-z]+)" :link "', page_edn)]
 
 
 def prefix(tag): return '/' if tag == 'en' else '/' + tag + '/'
@@ -206,7 +213,7 @@ def check_sources(texts, page_edn, online):
                         for tag in TAGS: need(n in texts[tag][key].replace('\u200e', ''), 'number missing from the page', tag, key, n)
                         covered[key].update(re.findall(r'\d[\d.,]*\d|\d', n))
         reports.setdefault(name, {})['readAgain'] = data is not None or bool(reports.get(name))
-    for tag in TAGS: need(released()[0] in texts[tag]['demo-below'], 'the front page names another release', tag)
+    for tag in TAGS: need(texts[tag]['demo-below'].count('{release}') == 1, 'the output does not name its release', tag)
     allowed = doc['notMeasurements']['allowed']
     for key, text in texts['en'].items():
         numbers = set(re.findall(r'\d[\d.,]*\d|\d', re.sub(r'https?://\S+', '', text)))
@@ -221,10 +228,10 @@ def check_sample(page_edn, amu):
         name = command.split()[-1]; need(command == 'amu run ' + name, 'sample command'); write_bytes(Path(tmp) / name, (FRONT / 'shout.kotoba').read_bytes())
         call = lambda *args: subprocess.run([str(amu), *args], cwd=tmp, capture_output=True, timeout=60)
         version, checked, ran = call('--version'), call('check', name), call('run', name)
-        # :missing-target says that the download cannot write Wasm or a program for another system.
+        # The line "target" of "What is missing" says that the download cannot write Wasm or a program for another system.
         other = {t: call('compile', name, '--target', t, '-o', 'other').returncode for t in ('wasm32-browser', 'x86_64-linux')}; written = (Path(tmp) / 'other').exists()
     need(released()[0] in version.stdout.decode().split(), 'another release of amu', version.stdout)
-    need(all(other.values()) and not written, 'amu builds for another system: correct :lead and :missing-target', other)
+    need(all(other.values()) and not written, 'amu builds for another system: correct :lead and the line "target"', other)
     need(checked.returncode == 0, 'sample does not check', checked.stderr[-200:])
     printed = (ran.stdout + ran.stderr).decode().strip()
     need(printed == output and ran.returncode != 0, 'sample output differs from the page', printed)
@@ -249,7 +256,8 @@ def check_build(build, amu=None, online=False):
     old = {t: (before / home(t)).read_text() for t in TAGS}
     shared = re.search(r'<style>(.*?)</style>', old['en'], re.S)[1]
     need(css == shared + '\n' + (FRONT / 'front.css').read_text() and GUARD.strip() in css, 'stylesheet is not the site style plus front.css')
-    sizes, codes, outside, cache = {}, None, set(), {}
+    sizes, codes, outside, cache = {}, None, set(), {}; release, archives = released(); rows = missing_shown(page_edn)
+    need(rows and set(rows) <= set(texts['en']), 'lines of "What is missing"', rows)
     parsed = lambda name: cache.setdefault(name, Page(read(name)))
     for tag in TAGS:
         name, html, x = home(tag), read(home(tag)), texts[tag]; page = parsed(name); long = parsed(overview(tag)); url = ORIGIN + prefix(tag)
@@ -266,7 +274,8 @@ def check_build(build, amu=None, online=False):
         body = re.sub(r'\s+', ' ', page.text['body']); attrs = json.dumps(page.events, ensure_ascii=False)
         for key, value in x.items():
             if key in ('embench-note', 'copied'): continue
-            need(re.sub(r'\s+', ' ', value.replace('`', '')) in body, 'text missing', tag, key)
+            shown = not key.startswith('missing-') or key == 'missing-h' or key in rows
+            need((re.sub(r'\s+', ' ', value.replace('`', '').replace('{release}', release)) in body) == shown, 'text missing' if shown else 'solved point still shown', tag, key)
         need(json.dumps(x['copied'], ensure_ascii=False) in attrs, 'copied label', tag)
         # Program, command, output, install lines and bars are byte-identical in every locale.
         code = [page.text[k] for k in ('#front-program', '#front-install', 'front-run', 'front-bars')]
@@ -291,7 +300,6 @@ def check_build(build, amu=None, online=False):
         need([shape(r) for r in fixed] == [shape(r) for r in corrections('en')], 'corrections differ from English', tag)
         need([h for r in fixed for h in re.findall(r'href="([^"]+)"', r[3])] == [bilingual(tag, 'play/'), prefix(tag)], 'correction links', tag)
         compare(old[tag], uncorrected(read(overview(tag)), tag), tag, 'overview', x['embench-note'])
-    release, archives = released()
     for name in ('install/index.html', 'ja/install/index.html'): need(all(v in read(name) for v in (release, *(d for _, d in archives.values()))), 'installation page names another release', name)
     # Links of both kinds of pages lead somewhere, fragments included.
     names = set(files)
@@ -328,7 +336,7 @@ def check_build(build, amu=None, online=False):
 def controls(build):
     """The native program refuses bad input instead of writing a page."""
     folder = build / 'front-controls'; folder.mkdir(exist_ok=True)
-    good = {**{n: (FRONT / n).read_bytes() for n in DATA}, 'texts.edn': (FRONT / 'texts/ja.edn').read_bytes(), 'corrections.edn': (FRONT / 'corrections/ja.edn').read_bytes(), 'page.html': (build / 'front-base-pages/ja/index.html').read_bytes()}
+    good = {**{n: (FRONT / n).read_bytes() for n in DATA}, RELEASE: (ROOT / 'site' / RELEASE).read_bytes(), 'texts.edn': (FRONT / 'texts/ja.edn').read_bytes(), 'corrections.edn': (FRONT / 'corrections/ja.edn').read_bytes(), 'page.html': (build / 'front-base-pages/ja/index.html').read_bytes()}
     results = []
     def attempt(label, args, expected, **changed):
         for n, data in good.items(): write_bytes(folder / n, data)
@@ -339,7 +347,9 @@ def controls(build):
         return data
     need(attempt('same input, same page', ['front', 'ja', json.loads((build / 'receipt.json').read_text())['frontCssVersion']], 42) == (build / 'candidate/ja/index.html').read_bytes(), 'page is not reproducible')
     attempt('unknown locale', ['front', '../ja', 'x'], 7); attempt('unknown mode', ['publish'], 7)
-    attempt('missing text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':missing-1 ', b':absent '))
+    attempt('missing text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':demo-link ', b':absent '))
+    attempt('missing line without a text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':id "map"', b':id "gone"'))
+    attempt('release without a name', ['front', 'ja', 'x'], 7, **{'amu-release_edn': good[RELEASE].replace(b':tag ', b':absent ')})
     attempt('missing note', ['overview', 'ja'], 7, texts_edn=good['texts.edn'].replace(b':embench-note ', b':absent '))
     attempt('statement to correct is gone', ['overview', 'ja'], 7, corrections_edn=good['corrections.edn'].replace(b':times 6', b':times 5'))
     attempt('missing October note', ['overview', 'ja'], 7, page_html=good['page.html'].replace(b'/reproduce-20261015/', b'/gone/'))

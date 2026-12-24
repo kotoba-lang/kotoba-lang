@@ -1,10 +1,12 @@
-"""Check the AI agent guide assets and executable examples (KOTOBA-1074).
+"""Check the guide for coding agents and the programs of the articles (KOTOBA-1074, KOTOBA-1087).
 
 Stdlib only. Checks:
 1. site/assets/llms-full.txt equals llms.txt (trailing newlines stripped) + "\\n\\n---\\n\\n" + agent-quickstart.md.
-2. Every ```kotoba block in site/assets/agent-quickstart.md runs with `amu run` and matches the following ```text block exactly; counts match.
-3. bench/agent-guide/run.py --score programs/new-guide passes 10/10 on both tasks/set-a.json and tasks/set-b.json.
-4. The version written as `V=v...` in site/assets/agent-quickstart.md matches `amu --version`.
+2. Every ```kotoba block in site/assets/agent-quickstart.md runs with `amu run` and prints the following ```text block exactly.
+   Several ```kotoba blocks before one ```text block are the files of one program; the last ```sh block is its command.
+3. The article about the release (ARTICLES): every ```text block repeats, for each line `$ amu ...`, what that command prints.
+4. bench/agent-guide/run.py --score programs/new-guide passes 10/10 on both tasks/set-a.json and tasks/set-b.json.
+5. The version written as `V=v...` in site/assets/agent-quickstart.md is the one that `amu --version` prints.
 """
 import argparse
 import hashlib
@@ -14,9 +16,11 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+ARTICLES = ("preview-3.en.md", "preview-3.ja.md")  # written for the release in site/amu-release.edn
 
 
 def sha256_file(path: Path) -> str:
@@ -42,34 +46,62 @@ def check_llms_full(assets: Path) -> list[str]:
     return errors
 
 
-def check_quickstart_examples(qs_path: Path, amu: str) -> list[str]:
-    errors: list[str] = []
-    text = qs_path.read_text(encoding="utf-8")
-    pairs = re.findall(r"```kotoba\n(.*?)```\s*```text\n(.*?)```", text, re.S)
-    total = len(re.findall(r"```kotoba\n", text))
-    print(f"quickstart programs: {total}, with output block: {len(pairs)}")
-    if total != len(pairs):
-        errors.append(f"kotoba block count {total} != paired text output count {len(pairs)}")
-    with tempfile.TemporaryDirectory(prefix="k1074-doc-") as tmp:
-        for idx, (src, expected) in enumerate(pairs, 1):
-            f = Path(tmp) / f"ex{idx}.kotoba"
-            f.write_text(src, encoding="utf-8")
-            proc = subprocess.run(
-                [amu, "run", str(f)],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=60,
-            )
-            label = src.split()[1] if len(src.split()) > 1 else f"#{idx}"
-            if proc.returncode != 0 or proc.stdout != expected:
-                errors.append(
-                    f"example {idx} ({label}) mismatch: rc={proc.returncode} "
-                    f"stdout={proc.stdout[:200]!r} expected={expected[:200]!r} stderr={proc.stderr[:200]!r}"
-                )
-                print(f"BAD {label}")
-            else:
-                print(f"ok  {label}")
+def groups(text: str) -> list[tuple[list[str], list[str], str]]:
+    """[(files, commands, output)]: the blocks up to each ```text block that follows a ```kotoba block."""
+    out, files, commands = [], [], []
+    for kind, body in re.findall(r"^```([a-z]+)\n(.*?)^```$", text, re.S | re.M):
+        if kind == "kotoba":
+            files.append(body)
+        elif kind == "sh":
+            commands = body.strip().splitlines()
+        elif kind == "text" and files:
+            out.append((files, commands, body))
+            files = []
+        if kind != "sh":
+            commands = []
+    if files:
+        raise ValueError(f"program without its output: {files[0][:60]!r}")
+    return out
+
+
+def namespace(source: str) -> str:
+    return re.match(r"\(ns ([a-z0-9.-]+)", source).group(1)
+
+
+def run_transcript(files: list[str], transcript: str, amu: str):
+    """Run the commands of `$ amu ...` lines beside the files; None, or what differs."""
+    got = ""
+    with tempfile.TemporaryDirectory(prefix="k1087-doc-") as tmp:
+        for source in files:
+            (Path(tmp) / (namespace(source) + ".kotoba")).write_text(source, encoding="utf-8")
+        for command in re.findall(r"^\$ amu (.*)$", transcript, re.M):
+            proc = subprocess.run([amu, *command.split()], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            # Linux prints technical lines before the sentence that says why a program stopped.
+            lines = [x for x in proc.stdout.decode(errors="replace").splitlines(True) if not x.startswith("KEXE_")]
+            got += f"$ amu {command}\n" + "".join(lines)
+    return None if got == transcript else f"got {got[-600:]!r}, expected {transcript[-600:]!r}"
+
+
+def check_programs(path: Path, amu: str) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    gaps = re.findall(r"<[A-Z][A-Z-]+>", text)
+    errors = [f"{path.name}: gap to fill {gap}" for gap in gaps]
+    examples = groups(text)
+    if not examples:
+        errors.append(f"{path.name}: no program found")
+    def run(example):
+        files, commands, output = example
+        if not output.startswith("$ "):
+            command = commands[-1] if len(files) > 1 else f"amu run {namespace(files[-1])}.kotoba"
+            output = f"$ {command}\n{output}"
+        return run_transcript(files, output, amu)
+    with ThreadPoolExecutor(4) as pool:
+        problems = list(pool.map(run, examples))
+    for (files, _, _), problem in zip(examples, problems):
+        name = namespace(files[-1])
+        print("BAD" if problem else "ok ", path.name, name)
+        if problem:
+            errors.append(f"{path.name}, program {name}: {problem}")
     return errors
 
 
@@ -112,6 +144,14 @@ def check_version(qs_path: Path, amu: str) -> list[str]:
     return errors
 
 
+def released_archive(path: Path) -> tuple[str, str]:
+    """URL and SHA-256 of the Linux archive in site/amu-release.edn."""
+    m = re.search(r':linux-x86_64\s*\{[^{}]*?:url "([^"]+)"[^{}]*?:sha256 "([0-9a-f]{64})"', path.read_text(encoding="utf-8"))
+    if not m:
+        raise SystemExit(f"ERROR: {path} has no entry for x86_64-linux with a URL and a SHA-256")
+    return m.group(1), m.group(2)
+
+
 def download_amu(url: str, expected_sha: str, dest_dir: Path) -> Path:
     archive = dest_dir / Path(url).name
     urllib.request.urlretrieve(url, archive)
@@ -132,8 +172,7 @@ def main() -> int:
     p.add_argument("--assets", type=Path, default=ROOT / "site/assets")
     p.add_argument("--bench", type=Path, default=ROOT / "bench/agent-guide")
     p.add_argument("--amu", help="Path to an existing amu executable")
-    p.add_argument("--amu-url", help="Release tarball URL for amu")
-    p.add_argument("--amu-sha256", help="Expected SHA-256 of the --amu-url tarball")
+    p.add_argument("--amu-release", type=Path, help="site/amu-release.edn: download its x86_64-linux archive and check the SHA-256 before opening it")
     p.add_argument("--concat-only", action="store_true", help="Only verify llms-full.txt concatenation rule")
     args = p.parse_args()
 
@@ -143,22 +182,15 @@ def main() -> int:
             print("ERROR:", e, file=sys.stderr)
         return 1 if errors else 0
 
-    if args.amu_url:
-        if not args.amu_sha256:
-            p.error("--amu-sha256 is required with --amu-url")
-        with tempfile.TemporaryDirectory(prefix="k1074-amu-") as tmp:
-            amu_bin = str(download_amu(args.amu_url, args.amu_sha256, Path(tmp)))
-            qs = args.assets / "agent-quickstart.md"
-            errors += check_version(qs, amu_bin)
-            errors += check_quickstart_examples(qs, amu_bin)
-            errors += check_bench(args.bench, amu_bin)
-    elif args.amu:
-        qs = args.assets / "agent-quickstart.md"
-        errors += check_version(qs, args.amu)
-        errors += check_quickstart_examples(qs, args.amu)
-        errors += check_bench(args.bench, args.amu)
-    else:
-        p.error("pass --amu, --amu-url + --amu-sha256, or --concat-only")
+    if not args.amu and not args.amu_release:
+        p.error("pass --amu, --amu-release, or --concat-only")
+    with tempfile.TemporaryDirectory(prefix="k1074-amu-") as tmp:
+        amu = args.amu or str(download_amu(*released_archive(args.amu_release), Path(tmp)))
+        guide = args.assets / "agent-quickstart.md"
+        errors += check_version(guide, amu)
+        for path in (guide, *(ROOT / "site/articles" / name for name in ARTICLES)):
+            errors += check_programs(path, amu)
+        errors += check_bench(args.bench, amu)
 
     for e in errors:
         print("ERROR:", e, file=sys.stderr)

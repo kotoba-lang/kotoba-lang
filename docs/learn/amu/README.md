@@ -8,7 +8,7 @@ Amu compiles Kotoba (a Lisp whose programs are checked as data before code gener
 
 ## Run the first example
 
-Install the preview (`v0.1.0-preview.2`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
+Install the preview (`v0.1.0-preview.3`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
 
 ```sh
 brew install kotoba-lang/kotoba/amu
@@ -20,7 +20,7 @@ amu check /tmp/hello.kotoba
 amu run /tmp/hello.kotoba
 ```
 
-The commands print `ok` and `42`. For `curl` (~2.0 MB download) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.2 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.2). See the [instructions and observations for all examples](examples/README.md).
+The commands print `ok` and `42`. For `curl` (~2.0 MB download) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.3 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.3). See the [instructions and observations for all examples](examples/README.md).
 
 ## Current measured build and runtime numbers (Apple M4, median)
 
