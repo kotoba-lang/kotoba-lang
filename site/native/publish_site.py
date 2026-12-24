@@ -20,6 +20,9 @@ def main():
  if receipt.get('playFiles'):
   play=json.loads((build/'play-validation.json').read_text())
   if play.get('status')!='PASS_PLAY' or play.get('buildReceiptSha256')!=sha(build/'receipt.json') or play.get('source',{}).get('wasmSha256')!=receipt.get('playWasmSha256'):raise ValueError('candidate lacks Play qualification')
+ if receipt.get('tourFiles'):
+  tour=json.loads((build/'tour-validation.json').read_text())
+  if tour.get('status')!='PASS_TOUR' or tour.get('buildReceiptSha256')!=sha(build/'receipt.json') or tour.get('source',{}).get('tourJsonSha256')!=receipt.get('tourJsonSha256'):raise ValueError('candidate lacks Tour qualification')
  if receipt.get('frontFiles'):
   front=json.loads((build/'front-validation.json').read_text())
   if front.get('status')!='PASS_FRONT' or front.get('buildReceiptSha256')!=sha(build/'receipt.json') or front.get('sample',{}).get('ran') is not True or front.get('sources',{}).get('online') is not True:raise ValueError('candidate lacks front page qualification')
