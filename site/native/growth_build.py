@@ -581,6 +581,7 @@ def extend(build):
             write_bytes(candidate / folder / path / "index.html", page.encode("utf-8"))
     for tag in TAGS:
         index = candidate / ("" if tag == "en" else tag) / "blog/index.html"
+        write_bytes(build / "growth-base-pages" / index.relative_to(candidate), index.read_bytes())
         write_bytes(index, insert_index_entries(index.read_text(encoding="utf-8"), tag, posts).encode("utf-8"))
     write_bytes(candidate / "feed.xml", build_atom_feed([posts[name, "en"] for name, _ in ARTICLES]).encode("utf-8"))
 
