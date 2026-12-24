@@ -167,6 +167,8 @@ def main():
  extend_ontology(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs)
  from play_build import extend as extend_play
  extend_play(b.output)
+ from tour_build import extend as extend_tour
+ extend_tour(b.output)
  from growth_build import extend as extend_growth
  extend_growth(b.output)
  (b.output/'builder-timing.json').write_text(json.dumps({
