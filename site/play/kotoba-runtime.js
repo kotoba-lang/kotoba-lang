@@ -7,7 +7,8 @@ window.KotobaPlay = (function () {
   const WASM_URL = "/play/amu-play.wasm";
   const CAP_MAP_URL = "/play/capability-names.json";
   const EXPECTED_SHA256 = "ab97d1f093db7bf93f422c2fe4d85aab2b620c0a3c95775dc8705d0c48fef2b6";
-  const COMPILE_TIMEOUT_MS = 10000;
+  const COMPILE_TIMEOUT_MS = 30000;
+  const SLOW_COMPILE_NOTICE_MS = 3000;
   const RUN_TIMEOUT_MS = 5000;
   const DEFAULT_FUEL = 500000;
 
@@ -351,6 +352,11 @@ window.KotobaPlay = (function () {
       onStatus(ja ? "Amu でコンパイル中（wasm32-browser）…" : "Compiling with Amu (wasm32-browser)…");
     }
     let compiled;
+    const slowTimer = onStatus ? setTimeout(() => {
+      onStatus(ja
+        ? "この端末では時間がかかっています…"
+        : "Taking a little longer on this device…");
+    }, SLOW_COMPILE_NOTICE_MS) : null;
     try {
       compiled = await runInWorker("/play/play-worker.js", { source, module: mod }, [], COMPILE_TIMEOUT_MS);
     } catch (e) {
@@ -361,8 +367,8 @@ window.KotobaPlay = (function () {
           title: ja ? "停止（時間切れ）" : "Stopped (timeout)",
           bigValue: "",
           text: ja
-            ? "コンパイルが 10 秒を超えたため、Worker を終了しました。"
-            : "Compiler worker exceeded the 10-second limit and was terminated.",
+            ? "コンパイルが 30 秒を超えたため、Worker を終了しました。もう一度「実行」を押してください。"
+            : "Compiler worker exceeded the 30-second limit and was terminated. Please try pressing Run again.",
           detail: "",
           raw: "",
           meta: "",
@@ -370,6 +376,8 @@ window.KotobaPlay = (function () {
         };
       }
       throw e;
+    } finally {
+      if (slowTimer !== null) clearTimeout(slowTimer);
     }
 
     if (!compiled.ok) {
