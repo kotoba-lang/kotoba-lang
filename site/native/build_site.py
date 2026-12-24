@@ -165,6 +165,8 @@ def main():
  extend_research(b.output)
  from ontology_build import extend as extend_ontology
  extend_ontology(b.output,a.compiler,a.packager,a.libraries,a.grammar,a.linux_inputs)
+ from play_build import extend as extend_play
+ extend_play(b.output)
  (b.output/'builder-timing.json').write_text(json.dumps({
   'closure_compilation':closures_done-start_time,
   'locale_generation':site_done-closures_done,
