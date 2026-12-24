@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import platform
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,10 +27,29 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+# The macOS and Linux previews of Amu have different command lines. On Linux the
+# compiler and the program get their capabilities (35 files below one directory,
+# 37 to 39 standard streams and arguments) from the environment.
+LINUX = sys.platform == 'linux'
+COMMAND = ('KEXE_ALLOW=35,37,38,39 KEXE_CAP_RESOURCES_35=DIR KEXE_STACK_BYTES=8388608 amu compile ENTRY --output OUTPUT --format static'
+           if LINUX else 'amu compile ENTRY --source-path DIR --runtime-profile amu-command -o OUTPUT')
+PROGRAM_ENV = {'KEXE_COMMAND': '1', 'KEXE_ALLOW': '37,38,39', 'KEXE_FUEL': 'off'} if LINUX else {}
+
+
 def build(amu, source_dir, entry, out):
-    cmd = [str(amu), 'compile', str(source_dir / entry), '--source-path', str(source_dir),
-           '--runtime-profile', 'amu-command', '-o', str(out)]
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env={'PATH': '/usr/bin:/bin'})
+    if LINUX:
+        folder = Path(tempfile.mkdtemp(dir=out.parent)).resolve()
+        shutil.copy(source_dir / entry, folder / entry)
+        cmd = [str(amu), 'compile', str(folder / entry), '--output', str(folder / 'program'), '--format', 'static']
+        env = {'KEXE_ALLOW': '35,37,38,39', 'KEXE_CAP_RESOURCES_35': str(folder), 'KEXE_STACK_BYTES': '8388608'}
+    else:
+        cmd = [str(amu), 'compile', str(source_dir / entry), '--source-path', str(source_dir),
+               '--runtime-profile', 'amu-command', '-o', str(out)]
+        env = {'PATH': '/usr/bin:/bin'}
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
+    if LINUX and not done.returncode:
+        (folder / 'program').rename(out)
+        out.chmod(0o755)
     if done.returncode:
         raise SystemExit(f'{entry}: compile failed: {done.stderr or done.stdout}')
 
@@ -39,13 +59,16 @@ def run(program, size, folder):
     out = Path(folder) / 'stdout'
     with open(out, 'wb') as stream:
         start = time.perf_counter()
-        child = subprocess.Popen([str(program), str(size)], stdout=stream, stderr=subprocess.PIPE, env={})
+        child = subprocess.Popen([str(program), str(size)], stdout=stream, stderr=subprocess.PIPE, env=PROGRAM_ENV)
         _, status, usage = os.wait4(child.pid, 0)
         elapsed = time.perf_counter() - start
     child.returncode = os.waitstatus_to_exitcode(status)
+    complaint = child.stderr.read(400).decode(errors='replace')
+    child.stderr.close()
     peak = usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
     return {'size': size, 'exit': child.returncode, 'output': out.read_text(), 'elapsedSeconds': round(elapsed, 3),
-            'cpuSeconds': round(usage.ru_utime + usage.ru_stime, 3), 'peakResidentBytes': peak}
+            'cpuSeconds': round(usage.ru_utime + usage.ru_stime, 3), 'peakResidentBytes': peak,
+            'stderr': complaint}
 
 
 def main():
@@ -57,7 +80,7 @@ def main():
     amu = args.amu.resolve(strict=True)
     plan = json.loads((HERE / 'programs.json').read_text())
     report = {'schema': 'kotoba.benchmarks-game.v1', 'authorRun': True, 'amuSha256': sha256(amu),
-              'compile': 'amu compile ENTRY --source-path DIR --runtime-profile amu-command -o OUTPUT',
+              'compile': COMMAND, 'programEnvironment': PROGRAM_ENV,
               'host': {'system': platform.system(), 'machine': platform.machine(), 'cpus': os.cpu_count(),
                        'release': platform.release()}, 'stackLimit': resource.getrlimit(resource.RLIMIT_STACK)[0],
               'programs': []}
@@ -75,6 +98,7 @@ def main():
                 print(f"{'ok  ' if result['correct'] else 'FAIL'} {item['name']} {size} {result['elapsedSeconds']} s", flush=True)
                 if not result['correct']:
                     failed.append(f"{item['name']} {size}")
+                    print(f"     exit {result['exit']}, output {result['output'][:200]!r}, stderr {result['stderr']!r}")
             refusal = run(program, 'x', tmp)
             if refusal['exit'] != 2 or refusal['output']:
                 failed.append(f"{item['name']} accepts a size that is not a number")
