@@ -38,7 +38,8 @@ This is what the native compiler does for `[:map K V]` and `[:set T]`. n is the 
 - **Written out in the source** a map has at most 31 entries and a set at most 32 items (`lang/limits.edn`). The compiler
   must refuse more and say how many there are. This is a limit of the text, not of the value.
 - **A value that grows has no limit of its own.** A run still ends when its resources are used up. In Amu each changed
-  map or set is new memory: about 2.6 to 4.1 million `assoc` on Linux and macOS, 160,000 to 510,000 on Wasm.
+  map or set is new memory: a run can do 2.3 to 4.1 million `assoc` on large maps on Linux, 1.2 to 2.0 million on
+  macOS, and about 0.15 to 0.5 million on Wasm.
 - Some implementations still stop at one more (the reference interpreter, `kotoba-script` and the browser page). They
   do not follow this yet.
 
