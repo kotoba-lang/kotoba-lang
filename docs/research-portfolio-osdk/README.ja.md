@@ -36,7 +36,7 @@
   - 全体 48 テーマ: `sufficient=9`, `insufficient=24`, `missing=15`, `overallMaturityBp=3177`
   - `awai.network`（24 テーマ）: `4 / 13 / 7`, `maturityBp=3042`, `/research/` あり, `retiredPremiseDrift=0`（`network-awai-apex#421/#428/#446/#450` 反映）
   - `kotoba-lang.org`（24 テーマ）: `5 / 11 / 8`, `maturityBp=3313`, `/research/` あり（`KOTOBA-1054` Wave 1 索引追加）, `retiredPremiseDrift=0`
-  - Cross-Site Bridge（12 本）: `linked=0`, `partial=6`, `disconnected=6`（`activeOrPartialBp=5000`）
+  - Cross-Site Bridge（12 本）: `linked=0`, `partial=9`, `disconnected=3`（`activeOrPartialBp=7500`）
   - ギャップ（22 件）: 自律実行可能 `19` 件 / `requiresOwner: true` `3` 件（Wave 1: 8 / Wave 2: 7 / Wave 3: 7）
 
 ## 4. ファイル構成と検証コマンド
