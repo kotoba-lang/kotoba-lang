@@ -55,7 +55,7 @@ The Kotoba version in [wordfreq.kotoba](examples/wordfreq.kotoba) passes the pos
 
 `->>` puts each result in the last argument of the next call. Here the calls expand to `(top-n lower limit (word-starts lower))`. The input to `top-n` is a finite vector of word positions. It counts occurrences and prints the most common words to stdout through `:io/write`.
 
-Run `/path/to/amu/bin/amu run docs/learn/amu/examples/wordfreq.kotoba` from the language repository. The native macOS ARM64 run begins with `3 to` and `3 be`. The final `0` is the value returned by `main`. This example uses a small ASCII string in the source, folds case, orders counts from highest to lowest, and breaks ties by the word's first appearance. Counting scans the vector for each distinct word, so the example is sized for short inputs. See the [Amu revision used for the run](https://github.com/kotoba-lang/amu/tree/87ec570aff47a0a21b4876fcda4fa9d4e3b934fb).
+Run `amu run /path/to/kotoba-lang/docs/learn/amu/examples/wordfreq.kotoba` after installing Amu (see the [index](README.md)). The native macOS ARM64 run begins with `3 to` and `3 be`. The final `0` is the value returned by `main`. This example uses a small ASCII string in the source, folds case, orders counts from highest to lowest, and breaks ties by the word's first appearance. Counting scans the vector for each distinct word, so the example is sized for short inputs. See the [Amu revision used for the run](https://github.com/kotoba-lang/amu/tree/87ec570aff47a0a21b4876fcda4fa9d4e3b934fb).
 
 ## Background reference: S-expressions
 

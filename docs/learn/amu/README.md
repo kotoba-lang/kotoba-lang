@@ -2,9 +2,42 @@
 
 **English** | [日本語](README.ja.md)
 
-**Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
+Amu compiles Kotoba (a Lisp whose programs are checked as data before code generation) into native executables and Wasm, keeping effects and authority explicit. This course starts with a program that returns `42` and traces every stage from source text to native machine code.
 
-**From source to executable in 116.8 ms.** For one helper and main on Apple M4, median times over 24 clean builds were 116.8 ms with Amu, 62.2 ms with rustc and 38.2 ms with Apple Clang. [Compare up to 1,024 helpers and reproduce the experiment](https://github.com/kotoba-lang/kotoba-lang/tree/main/docs/benchmarks/native-build-20261221), including a rebuild after editing one constant.
+[View Amu on GitHub](https://github.com/kotoba-lang/amu) · [Chapter 01: The first 42](01-first-program.md)
+
+## Run the first example
+
+Install the preview (`v0.1.0-preview.1`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
+
+```sh
+brew install kotoba-lang/kotoba/amu
+cat <<'EOF' > /tmp/hello.kotoba
+(ns examples.w1-pure)
+(defn main [] 42)
+EOF
+amu check /tmp/hello.kotoba
+amu run /tmp/hello.kotoba
+```
+
+The commands print `ok` and `42`. For `curl` (~2.0 MB download) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.1 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.1). See the [instructions and observations for all examples](examples/README.md).
+
+## Current measured build and runtime numbers (Apple M4, median)
+
+These figures come from published raw data with reproduction steps and SHA-256 hashes, not from superlative rankings. Slower conditions are shown beside faster ones.
+
+| Condition (Apple M4, median) | Amu | Apple Clang 17 | rustc 1.95 | Source (`kotoba-lang/amu`) |
+|---|---|---|---|---|
+| `compile-dev`, 1 file, 128 helpers | 35.41 ms | 52.67 ms | 78.86 ms | [native-dev-20261221](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/native-dev-20261221) |
+| `compile-dev`, 1 file, 1,024 helpers | 59.26 ms | 71.11 ms | 151.66 ms | same (24 clean builds, arithmetic only) |
+| `compile-dev`, 1 file, 4,096 helpers | 142.70 ms | 156.62 ms | 463.73 ms | same |
+| Optimized build, 4 modules (`refactor-suite`, Clang `-O2`) | 109.74 ms | 213.03 ms | 217.57 ms | [real-projects-post-20261221](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221) |
+| **Slower**: unoptimized 2 modules (`syntax-conv`, Clang `-O0`) | 109.98 ms | 65.30 ms | 97.90 ms | same |
+| **Slower**: unchanged rebuild | 22–52 ms | <0.1 ms (`make`) | 8–18 ms (`cargo`) | same |
+| **Slower**: runtime (`refactor-suite`, vs C `-O2`) | 20.50×, RSS 996.5 MB | 1× | — | same |
+| **Slower**: Embench 19 kernels (vs C `-O2`, 2026-12-18 release line) | 1.294368× (M4), 1.659629× (x86_64) | 1× | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+
+**Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
 
 Amu checks Kotoba programs and turns them into artifacts for a selected execution target. This course starts with a program that returns `42`, then gradually adds features while following the path from source to native execution. Along the way, it connects Kotoba forms, IPLD, Unison-inspired content-addressed definitions, the Kototama VM, and performance engineering.
 
