@@ -1,0 +1,205 @@
+;; Native checks for kotoba.lang.ripo (KOTOBA-1017), the cases of
+;; oracle/test/kotoba/lang/ripo_test.cljc. `main` returns the number of failed
+;; checks.
+(ns kotoba.lang.ripo-test
+  (:require [kotoba.lang.document-canonical :as c] [kotoba.lang.document-kit :as d]
+            [kotoba.lang.inc :as inc] [kotoba.lang.incidence :as i] [kotoba.lang.ripo :as ripo]))
+
+(defn- check [ok :bool] :i64 (if ok 0 1))
+(defn- same [a :document b :document] :i64 (check (document-equal? a b)))
+(defn- edn [t :string] :document (c/canonical (document-edn-read t)))
+(defn- exact? [v :document] :bool (document-equal? (document-bool true) (d/at v :view/exact)))
+(defn- one [x :document] :document (document-set x))
+(defn- int [n :i64] :document (document-i64 n))
+(defn- uri [s :string] :document
+  (i/typed-ref :uri (string-concat "https://example.test/" s)))
+(defn- did [s :string] :document (i/typed-ref :did (string-concat "did:key:z6Mk" s)))
+(defn- block [kind :keyword roles :document facts :document parents :document] :document
+  (i/incidence kind roles facts parents (document-set) (document-set)))
+(defn- cid [b :document] :document
+  (document-string (try (i/incidence-cid b) (catch :keyword e ""))))
+
+(defn- roles2 [a :keyword x :document b :keyword y :document] :document
+  (document-map (d/kw a) x (d/kw b) y))
+(defn- times [t0 :i64 t1 :i64] :document
+  (document-map (d/kw :ripo/t0) (int t0) (d/kw :ripo/t1) (int t1)))
+
+;; Policies are named by CID; any incidence CID serves as one here.
+(defn- policy [text :string] :document
+  (cid (block :ripo/policy-text (document-map (d/kw :author) (one (did "owner")))
+              (document-map (d/kw :text) (document-string text)) (document-set))))
+(defn- policy-p [] :document (policy "same body, gaps under a day"))
+(defn- policy-q [] :document (policy "same name"))
+
+(defn- continues [from :document to :document t0 :i64 t1 :i64 p :document] :document
+  (ripo/relation :ripo/continues (roles2 :from from :to to) (times t0 t1) (one p)))
+(defn- plain [kind :keyword roles :document facts :document] :document
+  (ripo/relation kind roles facts (document-set)))
+(defn- none [] :document (document-map))
+(defn- refused [b :document p :keyword] :i64 (check (= p (d/problem (ripo/relation-error b)))))
+
+(defn- relation-checks [] :i64
+  (let [x (uri "desc/1") p (uri "proc/1") q (uri "proc/2")]
+    (+ (check (= 1 (ripo/version)))
+       ;; taken from the reference on nbb (node v26.0.0, 2026-12-25)
+       (same (document-string "bafyreiabzroi5qbpxwxnecznaice7quamsagqyekffa72nk3abheaxyklm") (policy-p))
+       (same (document-string "bafyreifrwd4tfa5dznkzwzbsi4x2zmlhqakh6chbdu2if4itz27zfoyef4")
+             (cid (continues (uri "v1") (uri "v2") 1 2 (policy-p))))
+       (check (= 7 (d/size (ripo/kinds))))
+       (check (d/null? (ripo/relation-error (plain :ripo/about (roles2 :description x :referent p) (none)))))
+       (check (d/null? (ripo/relation-error (continues p q 1 2 (policy-p)))))
+       (refused (plain :ripo/about (document-map (d/kw :description) x) (none)) :ripo/roles)
+       (refused (plain :ripo/is-a (roles2 :description x :referent p) (none)) :ripo/unknown-kind)
+       (refused (plain :ripo/continues (roles2 :from p :to q) (times 1 2)) :ripo/continues-without-policy)
+       (refused (continues p q 2 2 (policy-p)) :ripo/time-does-not-increase)
+       (refused (plain :ripo/valid-at (document-map (d/kw :description) x) (none)) :ripo/facts)
+       (refused (block :ripo/about (roles2 :description (document-set x q) :referent (one p)) (none)
+                       (document-set)) :ripo/role-not-singleton)
+       (refused (document-dissoc (continues p q 1 2 (policy-p)) (d/kw :incidence/facts)) :incidence/fields))))
+
+(defn- transition-world [referent :document t :i64] :document
+  (let [d0 (uri "desc/0") d1 (uri "desc/1") p (uri "proc/1")]
+    (document-vector
+     (plain :ripo/about (roles2 :description d0 :referent p) (none))
+     (plain :ripo/about (roles2 :description d1 :referent referent) (none))
+     (plain :ripo/valid-at (document-map (d/kw :description) d0) (document-map (d/kw :ripo/t) (int 1)))
+     (plain :ripo/valid-at (document-map (d/kw :description) d1) (document-map (d/kw :ripo/t) (int t)))
+     (plain :ripo/transition (roles2 :from d0 :to d1) (times 1 2)))))
+
+(defn- transition-checks [] :i64
+  (let [ok (ripo/world-errors (transition-world (uri "proc/1") 2))
+        other (ripo/world-errors (transition-world (uri "proc/other") 2))
+        late (ripo/world-errors (transition-world (uri "proc/1") 3))]
+    (+ (check (= 0 (d/size ok)))
+       (check (= 1 (d/size other)))
+       (check (= :ripo/transition-without-shared-referent (d/problem (d/nth-of other 0))))
+       (check (= 1 (d/size late)))
+       (check (= :ripo/transition-not-valid-at-its-times (d/problem (d/nth-of late 0)))))))
+
+;; v1..v3 continue under policy P; w1 splits into w2 and w3; u continues into v1
+;; under policy Q only.
+(defn- v [n :string] :document (uri (string-concat "v" n)))
+(defn- w [n :string] :document (uri (string-concat "w" n)))
+(defn- u [] :document (uri "u"))
+(defn- objects [] :document (document-vector (v "1") (v "2") (v "3") (w "1") (w "2") (w "3") (u)))
+(defn- types [os :document n :i64 acc :document] :document
+  (if (>= n (d/size os)) acc (types os (+ n 1) (document-assoc acc (d/nth-of os n) (d/kw :uri)))))
+(defn- ref-model [resonance :document] :document
+  (let [ts (types (objects) 0 (document-map))]
+    (inc/model (objects) ts (document-map) resonance (document-map))))
+(defn- lineage [] :document
+  (let [p (policy-p)]
+    (document-vector (continues (v "1") (v "2") 1 2 p) (continues (v "2") (v "3") 2 3 p)
+                     (continues (w "1") (w "2") 1 2 p) (continues (w "1") (w "3") 1 2 p)
+                     (continues (u) (v "1") 0 1 (policy-q)))))
+(defn- line [view :document key :document] :document (d/look (d/at view :view/individuals) key))
+
+(defn- individual-checks [] :i64
+  (let [m (ref-model (document-set)) same-only (inc/identity-relation m)
+        view (ripo/individual-view m same-only (lineage) (policy-p))
+        view-q (ripo/individual-view m same-only (lineage) (policy-q))]
+    (+ (check (exact? view))
+       (same (document-vector (one (v "1")) (one (v "2")) (one (v "3"))) (line view (one (v "1"))))
+       ;; a split gets no key: two successors are not forced into one
+       (same (document-vector
+              (document-map (d/kw :class) (one (w "1")) (d/kw :kind) (d/kw :split)
+                            (d/kw :successors) (document-set (one (w "2")) (one (w "3")))
+                            (d/kw :predecessors) (document-set)))
+             (d/at view :view/unresolved))
+       (check (d/null? (line view (one (w "1")))))
+       (check (d/null? (line view (one (w "2")))))
+       (check (d/null? (line view (one (w "3")))))
+       ;; another policy draws another lineage over the same base
+       (same (document-vector (one (u)) (one (v "1"))) (line view-q (one (u)))))))
+
+;; The identity plus u ~ v3: an observation that cannot tell them apart.
+(defn- identify [m :document] :document
+  (let [both (document-set (u) (v "3"))
+        a (document-assoc (inc/identity-relation m) (u) both)]
+    (document-assoc a (v "3") both)))
+
+(defn- change [] :document (edn "{:status :done}"))
+
+(defn- coarse-checks [] :i64
+  (let [exact-model (ref-model (document-set))
+        coarse-model (ref-model (document-vector (document-vector (v "3") (w "2") (w "3"))))
+        fine (ripo/individual-view exact-model (identify exact-model) (lineage) (policy-p))
+        view (ripo/individual-view coarse-model (identify coarse-model) (lineage) (policy-p))
+        lost (d/at view :view/lost)
+        first-class (d/nth-of (d/at (d/nth-of lost 0) :classes) 0)]
+    (+ (check (exact? fine))
+       (check (not (exact? view)))
+       (check (= 1 (d/size lost)))
+       (same (document-set (u) (v "3")) first-class)
+       (check (= :ripo/coarse-view (d/problem (ripo/write-back view (one (v "1")) (change)))))
+       ;; the current class holds two objects, so a write has no one target
+       (same (document-vector (one (v "1")) (one (v "2")) (document-set (u) (v "3")))
+             (line fine (one (v "1"))))
+       (check (= :ripo/non-injective-view (d/problem (ripo/write-back fine (one (v "1")) (change))))))))
+
+;; With empty boundaries every :uri object looks alike.
+(defn- bisimulation-checks [] :i64
+  (let [m (ref-model (document-set)) rel (inc/bisimulation m)
+        view (ripo/individual-view m rel (lineage) (policy-p)) all (d/set-of (objects))]
+    (+ (check (= 7 (d/size rel)))
+       (same all (d/look rel (u)))
+       (check (= 0 (d/size (d/at view :view/unresolved))))
+       (check (= 1 (d/size (d/at view :view/individuals))))
+       (same (document-vector all) (line view all)))))
+
+(defn- write-checks [] :i64
+  (let [m (ref-model (document-set))
+        view (ripo/individual-view m (inc/identity-relation m) (lineage) (policy-p))
+        proposal (ripo/write-back view (one (v "1")) (change))]
+    (+ (check (d/null? (ripo/relation-error proposal)))
+       (same (d/kw :ripo/proposal) (d/at proposal :incidence/kind))
+       (same (v "3") (ripo/the proposal :target))
+       (check (= :ripo/unknown-key (d/problem (ripo/write-back view (one (w "2")) (change))))))))
+
+(defn- link [roles :document facts :document] :document
+  (try (ripo/link-view (block :social/knows roles facts (document-set)))
+       (catch :keyword e (document-null))))
+
+(defn- link-checks [] :i64
+  (let [alice (did "alice") bob (did "bob") ab (roles2 :a (one alice) :b (one bob))
+        view (link ab (none))
+        hub (link (document-assoc ab (d/kw :by) (one (did "carol"))) (none))
+        signed (link ab (edn "{:inc/signs {:b -1}}"))
+        doubled (link ab (edn "{:inc/mults {:b 2}}"))
+        crowd (link (roles2 :a (document-set alice bob) :b (one bob)) (none))]
+    (+ (check (exact? view))
+       (same alice (d/at view :link/from)) (same bob (d/at view :link/to))
+       (same (d/kw :a) (d/at view :link/from-role))
+       (check (not (exact? hub)))
+       (same (one (d/kw :role-symmetry)) (d/at hub :view/lost))
+       (check (= 3 (d/size (d/at hub :link/edges))))
+       (check (not (exact? signed))) (same (one (d/kw :sign)) (d/at signed :view/lost))
+       (same (one (d/kw :multiplicity)) (d/at doubled :view/lost))
+       (same (one (d/kw :role-symmetry)) (d/at crowd :view/lost)))))
+
+(defn- version-by [who :string n :i64 parents :document] :document
+  (block :doc/version (document-map (d/kw :author) (one (did who))) (document-map (d/kw :n) (int n)) parents))
+(defn- view-of [blocks :document rule :keyword writer :document role :keyword] :document
+  (try (ripo/canonical-view blocks rule writer role) (catch :keyword e (document-null))))
+
+(defn- canonical-checks [] :i64
+  (let [root (version-by "alice" 0 (document-set))
+        a (version-by "alice" 1 (one (cid root))) b (version-by "bob" 1 (one (cid root)))
+        fork (document-vector root a b)
+        line-view (view-of (document-vector root a) :unique (document-null) :none)
+        fork-view (view-of fork :unique (document-null) :none)
+        writer-view (view-of fork :writer (did "alice") :author)
+        nobody (view-of fork :writer (did "carol") :author)]
+    (+ (same (cid a) (d/at line-view :canonical/head))
+       (check (not (exact? fork-view)))
+       (same (document-set (cid a) (cid b)) (d/at fork-view :canonical/conflict))
+       (same (one (d/kw :branches)) (d/at fork-view :view/lost))
+       (check (exact? writer-view))
+       (same (cid a) (d/at writer-view :canonical/head))
+       (check (not (exact? nobody)))
+       (check (= :ripo/canonical-rule
+                 (d/problem (view-of (document-vector root) :latest-timestamp (document-null) :none)))))))
+
+(defn main [] :i64
+  (+ (relation-checks) (transition-checks) (individual-checks) (coarse-checks)
+     (bisimulation-checks) (write-checks) (link-checks) (canonical-checks)))

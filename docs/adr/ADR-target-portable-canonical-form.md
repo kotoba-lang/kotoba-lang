@@ -253,6 +253,27 @@ no-runtime output: a program carries only the runtime functions it reaches.
 | Emitted code | Bounds, traps, fuel | Only where the emitter produces them and the corpus proves it |
 | Isolation | Guest cannot reach the host except through granted capabilities | Provided by the engine or OS, not by translation |
 
+What source text alone can carry, and what the generated program must bring
+with it (KOTOBA-939, checked against the emitters on 2026-12-25):
+
+| Property | Translation alone | Needs a runtime in the output |
+|---|---|---|
+| Refusal of `load`, `eval`, interop and ambient mutation | Yes, from checked KIR | No |
+| Effect inference, grant intersection, deny by default | Yes, at compile time | No |
+| Number and value meaning (explicit conversion, `bool` is not a number, division and shift traps) | Only if the emitter writes its own operations; host operators differ | Often helper functions |
+| Fuel, cells, bytes and frame limits | No | Yes: the program must count and trap |
+| Capability checks while running, and receipts | No | Yes |
+| Definition CID, provenance and image digest | Yes, by the toolchain | No |
+
+So a plain translation in the CLJC manner, which passes operators, strings and
+collections through to the host, carries about half of what Kotoba promises. Of
+the two source emitters, `kotoba-script` (ES modules) brings the runtime: it
+calls `charge()` on every function entry, counts cells, and refuses to start when
+the grants differ from the required capabilities. The Rust emitter in amu
+(`src/kotoba/compiler/backend/rust.cljk`, a pilot for `i64` and `f64`) has no
+fuel, limits or capabilities, so only the compile-time rows may be claimed for
+it. The owner chose that order, `i64` first and then `f64`, in KOTOBA-365.
+
 Claims are made per target. As an expectation to be tested, not a result:
 
 | Target | Expected claim | Main risk |
