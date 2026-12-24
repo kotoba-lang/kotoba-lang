@@ -7,8 +7,8 @@
 ;;       determinism, and comment/whitespace invariance for
 ;;       lang/research-portfolio-ontology.kotoba.
 ;;   L1: Closed OaC declaration heads, disjoint typed CIDs, cross-module
-;;       referential integrity, 2 sites / 12 pillars (1000 bp) / 44 themes
-;;       (22 awai.network + 22 kotoba-lang.org), and all 7 fail-closed
+;;       referential integrity, 2 sites / 12 pillars (1000 bp) / 48 themes
+;;       (24 awai.network + 24 kotoba-lang.org), and all 7 fail-closed
 ;;       research-portfolio invariants:
 ;;         1. :research/no-unqualified-sufficiency
 ;;         2. :research/missing-theme-has-no-public-page
@@ -649,10 +649,10 @@
       (report! (and (= 2 (count sites))
                     (= 12 (count pillars))
                     (= 1000 pillar-bp-sum)
-                    (= 44 (count themes))
-                    (= {:sufficient 4 :insufficient 11 :missing 7} awai-counts)
-                    (= {:sufficient 5 :insufficient 9 :missing 8} kotoba-counts))
-               "ontology counts: 2 sites, 12 pillars (1000 bp), 44 themes (awai 4/11/7, kotoba 5/9/8)"
+                    (= 48 (count themes))
+                    (= {:sufficient 4 :insufficient 13 :missing 7} awai-counts)
+                    (= {:sufficient 5 :insufficient 11 :missing 8} kotoba-counts))
+               "ontology counts: 2 sites, 12 pillars (1000 bp), 48 themes (awai 4/13/7, kotoba 5/11/8)"
                {:sites (count sites) :pillars (count pillars) :pillar-bp-sum pillar-bp-sum
                 :themes (count themes) :awai awai-counts :kotoba kotoba-counts}))
 

@@ -29,27 +29,27 @@ const repoRoot = join(here, "../..");
 const oacPath = join(repoRoot, "lang", "research-portfolio-ontology.kotoba");
 const oacText = readFileSync(oacPath, "utf8");
 
-describe("Research Portfolio OSDK — Positive Evaluation & 44/44 S-Form Parity", () => {
-  it("achieves exact 1:1 parity across 2 sites, 12 pillars (1000 bp), 44 themes, evidence, gaps, and bridges", () => {
+describe("Research Portfolio OSDK — Positive Evaluation & 48/48 S-Form Parity", () => {
+  it("achieves exact 1:1 parity across 2 sites, 12 pillars (1000 bp), 48 themes, evidence, gaps, and bridges", () => {
     const parity = verifySformParity(RESEARCH_PORTFOLIO_DATASET, oacText);
     assert.equal(parity.ok, true);
     assert.equal(parity.sitesMatched, 2);
     assert.equal(parity.pillarsMatched, 12);
-    assert.equal(parity.themesMatched, 44);
+    assert.equal(parity.themesMatched, 48);
     assert.equal(parity.evidenceMatched, RESEARCH_PORTFOLIO_DATASET.evidenceArtifacts.length);
     assert.equal(parity.gapsMatched, RESEARCH_PORTFOLIO_DATASET.gaps.length);
     assert.equal(parity.bridgesMatched, 12);
   });
 
-  it("computes exact per-site counts (awai 4/11/7, kotoba 5/9/8), integer maturityBp, and separated TOC/Dijkstra rankings", () => {
+  it("computes exact per-site counts (awai 4/13/7, kotoba 5/11/8), integer maturityBp, and separated TOC/Dijkstra rankings", () => {
     const report = computeResearchPortfolioReport(RESEARCH_PORTFOLIO_DATASET, oacText);
 
     assert.equal(report.totals.sites, 2);
     assert.equal(report.totals.pillars, 12);
     assert.equal(report.totals.pillarWeightSumBp, 1000);
-    assert.equal(report.totals.themes, 44);
+    assert.equal(report.totals.themes, 48);
     assert.equal(report.totals.sufficient, 9);
-    assert.equal(report.totals.insufficient, 20);
+    assert.equal(report.totals.insufficient, 24);
     assert.equal(report.totals.missing, 15);
     assert.ok(Number.isInteger(report.totals.overallMaturityBp));
     assert.ok(report.totals.overallMaturityBp >= 0 && report.totals.overallMaturityBp <= 10000);
@@ -58,16 +58,16 @@ describe("Research Portfolio OSDK — Positive Evaluation & 44/44 S-Form Parity"
     const kotoba = report.perSite.find((s) => s.siteId === "site/kotoba-lang-org")!;
 
     assert.equal(awai.sufficient, 4);
-    assert.equal(awai.insufficient, 11);
+    assert.equal(awai.insufficient, 13);
     assert.equal(awai.missing, 7);
-    assert.equal(awai.total, 22);
+    assert.equal(awai.total, 24);
     assert.equal(awai.hasResearchIndex, true);
     assert.equal(awai.retiredPremiseDriftCount, 0);
 
     assert.equal(kotoba.sufficient, 5);
-    assert.equal(kotoba.insufficient, 9);
+    assert.equal(kotoba.insufficient, 11);
     assert.equal(kotoba.missing, 8);
-    assert.equal(kotoba.total, 22);
+    assert.equal(kotoba.total, 24);
     assert.equal(kotoba.hasResearchIndex, true);
     assert.equal(kotoba.retiredPremiseDriftCount, 0);
 
