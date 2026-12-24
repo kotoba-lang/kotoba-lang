@@ -50,7 +50,7 @@ native のメモリ保護やプロセス隔離も別の責任である。
 
 [effect と capability の言語契約](../../../lang/capability-semantics.edn)、
 [elaboration pipeline](../../../lang/elaboration-pipeline.edn)、
-[Kototama admission](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/src/kototama/admission.kotoba)。
+Kototama admission（リビジョン `b7bbcc44` の `src/kototama/admission.kotoba`。リポジトリは現在非公開）。
 `eligible?` と `admit` の引数、拒否理由の順序を読むと、どの所有者が何を供給するか分かる。
 
 ## 小課題と解説

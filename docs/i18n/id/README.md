@@ -1,3 +1,5 @@
+> This page describes the older kotoba command (v0.7). The maintained entry is [amu](https://github.com/kotoba-lang/amu#readme) (Apple Silicon macOS and x86_64 Linux only; no replacement for Intel Macs).
+
 # Kotoba
 
 > **AI menulis bebas. Kotoba menarik batasnya.**

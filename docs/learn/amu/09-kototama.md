@@ -40,11 +40,11 @@ Amu's `kototama.pure-i64-aot/v1` and `kototama.pure-i64-receipt/v2` are separate
 
 The [Filecoin Virtual Machine overview](https://docs.filecoin.io/core-concepts/filecoin-virtual-machine) describes a Wasm-based execution environment for actors with IPLD data primitives. The [Filecoin EVM runtime documentation](https://docs.filecoin.io/core-concepts/filecoin-evm-runtime) describes FEVM as an EVM runtime layered on FVM. These sources help distinguish an execution platform from a compatibility runtime on that platform.
 
-Kototama's [VM specification and profile definitions](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/docs/kototama-virtual-machine.md) explicitly relate its architectural role to EVM/FVM. Its FVM-shaped profile covers actor messages, IPLD state, nested calls, gas and rollback. Read each profile's declared scope and evidence before making a compatibility claim. Filecoin consensus and storage proofs are outside Kototama's VM contract.
+Kototama's VM specification and profile definitions (`docs/kototama-virtual-machine.md` at revision `b7bbcc44`; repository is currently not public) explicitly relate its architectural role to EVM/FVM. Its FVM-shaped profile covers actor messages, IPLD state, nested calls, gas and rollback. Read each profile's declared scope and evidence before making a compatibility claim. Filecoin consensus and storage proofs are outside Kototama's VM contract.
 
 ## Read the authorities
 
-Read the [VM spec](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/spec/kototama-vm-v1.edn), [VM explanation](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/docs/kototama-virtual-machine.md), [typed eval contract](../../../lang/typed-eval.edn), and [native i64 receipt profile](https://github.com/kotoba-lang/amu/blob/a4c16e7c47005d2235dc48d3f69569773a1606e7/docs/kototama-i64-receipt.md). Older checkout descriptions centered on Datalog/Biscuit are not descriptions of the current admission core.
+Read the VM spec (`spec/kototama-vm-v1.edn`), VM explanation (`docs/kototama-virtual-machine.md`, both at Kototama revision `b7bbcc44`; repository is currently not public), [typed eval contract](../../../lang/typed-eval.edn), and [native i64 receipt profile](https://github.com/kotoba-lang/amu/blob/a4c16e7c47005d2235dc48d3f69569773a1606e7/docs/kototama-i64-receipt.md). Older checkout descriptions centered on Datalog/Biscuit are not descriptions of the current admission core.
 
 ## Exercise and answer
 

@@ -56,7 +56,7 @@ def main():
     if (d['dependencies'][0]['sha256'] != sha(sha_source) or
         [x['sha256'] for x in h['dependencies']] != [sha(core), sha(hiccup)] or
         b['schema'] != 'kotoba.site.native-header-dependencies.v1' or b['sha256'] != sha(button) or b['theme']['sha256'] != sha(theme) or b['selector']['sha256'] != sha(selector) or
-        sha(ROOT/'site/generate.cljk') != '344e60c23f504e2929f7afe9a299870a88d7a4e870faeb6dd7e9f63f53bb5ccf' or sha(ROOT/'site/src/kotoba/site/locales.cljk') != 'ef97ede6b5a4f2bf0d0efc467780b305e1cf54afa5c2800b659f613180bc0aaf'):
+        sha(ROOT/'site/generate.cljk') != 'eb74f16e2da179b344c45bd4e0f3bf464d4d5b102bd14921d3fc6a5d613b281f' or sha(ROOT/'site/src/kotoba/site/locales.cljk') != 'ef97ede6b5a4f2bf0d0efc467780b305e1cf54afa5c2800b659f613180bc0aaf'):
         raise ValueError('dependency or source drift')
     for p in (compiler, packager):
         subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(p)], check=True, capture_output=True, timeout=30)

@@ -129,7 +129,7 @@ def observe(build,reference=None,port_reference=None):
   raise ValueError('Phase 3 cutover violation: legacy safety-claims.edn or product-defaults.edn staged in build inputs')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False:raise ValueError('not a native build receipt')
  files={str(p.relative_to(root)):sha(p) for p in root.rglob('*') if p.is_file()}
- if files!=receipt['files'] or len(files)!=190+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[]))+len(receipt.get('playFiles',[]))+len(receipt.get('tourFiles',[]))+len(receipt.get('frontFiles',[])):raise ValueError('candidate file/hash drift')
+ if files!=receipt['files'] or len(files)!=190+len(receipt.get('docsFiles',[]))+len(receipt.get('researchFiles',[]))+len(receipt.get('ontologyFiles',[]))+len(receipt.get('playFiles',[]))+len(receipt.get('tourFiles',[]))+len(receipt.get('growthFiles',[]))+len(receipt.get('frontFiles',[])):raise ValueError('candidate file/hash drift')
  sitemap=ET.parse(root/'sitemap.xml');canonical_urls=set();json.loads((root/'.well-known/kotoba-libraries.json').read_text())
  report={'status':'PASS_NATIVE_SITE_OBSERVATION','buildReceiptSha256':sha(build/'receipt.json'),'files':files,'reference':{},'differences':{},'generatorStampNormalization':sorted(STAMPS),'published':False,'reviewedPortDifferences':{},'normalizationRules':['URL resolution','explicit native generator stamps','head metadata field order (style/script order retained)','equivalent hreflang aria-current true/page','LTR English source islands','Phase 3 S-form claims.kotoba provenance and /ns/kotoba/# anchor links'],'phase3DirectClaimsCutover':True}
  programs={}
@@ -154,6 +154,7 @@ def observe(build,reference=None,port_reference=None):
    if name.startswith('anatomy/'):continue # Authored static assets, digest checked by build.
    if not data.startswith(b'<!DOCTYPE html>\n<html '):raise ValueError('document envelope '+name)
    if b'KOTOBA_' in data or b'UNQUALIFIED EVIDENCE FOR TEST' in data or b'UNQUALIFIED LIBRARY STATUS FOR TEST' in data:raise ValueError('fixture/slot '+name)
+   if b'selfhost check' in data or (b'brew install kotoba\n' in data and 'kotoba-murakumo-how-to-use-20261015' not in name):raise ValueError('stale CLI install command '+name)
    path='/' + (name[:-10] if name.endswith('index.html') else name)
    canonical='https://kotoba-lang.org'+path
    matches=re.findall(rb'<link\b[^>]*rel="canonical"[^>]*>',data)

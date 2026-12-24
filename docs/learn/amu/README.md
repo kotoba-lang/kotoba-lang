@@ -62,17 +62,6 @@ English is the default. The language links on each page switch between the Engli
 | [11 Faster builds and selfhosting](11-build-performance.md) | Compiler costs, DefCID caches, self-rebuilds | Designing reuse conditions |
 | [12 Reading the implementation and running experiments](12-reading-and-experiments.md) | Source exploration, negative controls, measurements, Simple | Completing a small investigation |
 
-## Run the first example
-
-Use the native CLI on an Apple Silicon Mac. Read the Amu checkout's [public entry scope and instructions](https://github.com/kotoba-lang/amu/blob/a4c16e7c47005d2235dc48d3f69569773a1606e7/docs/native-public-entry.md) first. Replace `/path/to` with the actual locations.
-
-```sh
-/path/to/amu/bin/amu check /path/to/this/docs/learn/amu/examples/00-literal.kotoba
-/path/to/amu/bin/amu run /path/to/this/docs/learn/amu/examples/00-literal.kotoba
-```
-
-The commands print `ok` and `42`, respectively. Linux uses its own entry, target, and format; this Mac observation does not qualify Linux or browser execution. See the [instructions and observations for all examples](examples/README.md).
-
 **Why 42?** The first program returns a literal. In a [separate Amu example at 0061f0c](https://github.com/kotoba-lang/amu/tree/0061f0c95b4cab1474e86050056188926647f60d/proofs/sir-i64-add), the program returns `42` only if both additions behave as expected. Try predicting the second result before opening `witness.kotoba`.
 
 - `(+ -1 1)` gives `0`.
@@ -100,7 +89,7 @@ These primary sources explain the ideas used in the course. Each chapter connect
 
 ## Reference baseline
 
-The reference date is 6 November 2026. Amu implementation links are pinned to [`a4c16e7c`](https://github.com/kotoba-lang/amu/tree/a4c16e7c47005d2235dc48d3f69569773a1606e7), and Kototama links to [`b7bbcc44`](https://github.com/kotoba-lang/kototama/tree/b7bbcc44d08913fee69074ad70f92d341df2be92). Relative links lead to language contracts in this repository. Pinned links keep the explanation reproducible when files later move. Check the owning contracts, manifests, and execution evidence when using a newer version.
+The reference date is 6 November 2026. Amu implementation links are pinned to [`a4c16e7c`](https://github.com/kotoba-lang/amu/tree/a4c16e7c47005d2235dc48d3f69569773a1606e7), and Kototama references refer to revision `b7bbcc44` (repository is currently not publicly hosted). Relative links lead to language contracts in this repository. Pinned links keep the explanation reproducible when files later move. Check the owning contracts, manifests, and execution evidence when using a newer version.
 
 For a broader design assessment across 14 software engineering problem domains and 11 major languages, see the [Kotoba language problem matrix](../../lang/language-problem-matrix.md).
 

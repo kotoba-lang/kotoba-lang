@@ -60,7 +60,7 @@ def main():
     catalogs = [ROOT / 'site/i18n' / (tag + '.json') for tag in TAGS]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / 'index.html' for tag in TAGS]
     authorities = [ROOT/'docs/search-index.edn']
-    if sha(authorities[0]) != 'd886adfaa12e99dafce455ce600bbae0d1298c56448580091e30915d59ed8f4c': raise ValueError('search source drift')
+    if sha(authorities[0]) != '5bc284d21ddec1fe9c3c2334f679878eeda208b95e5c9c77e96f5341649f42a3': raise ValueError('search source drift')
     tracked = [*authorities, components, ROOT / 'site/native/dds-dependencies.json', compiler, packager, deps, html_deps, source_pins, ROOT / 'site/generate.cljk',
                *[p for p, _ in source], *catalogs, *references, Path(__file__).resolve(), ROOT / 'site/native/check_footers.py']
     pins = {str(p): sha(p) for p in tracked}

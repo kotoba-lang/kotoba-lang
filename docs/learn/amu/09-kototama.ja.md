@@ -61,12 +61,12 @@ Amu の `kototama.pure-i64-aot/v1` や `kototama.pure-i64-receipt/v2` は、
 
 [Filecoin Virtual Machine の概要](https://docs.filecoin.io/core-concepts/filecoin-virtual-machine)は、actor と IPLD のデータ操作を扱う Wasm ベースの実行環境を説明する。[Filecoin EVM runtime の資料](https://docs.filecoin.io/core-concepts/filecoin-evm-runtime)は、FVM の上で EVM を実行する runtime である FEVM を説明する。実行基盤と、その基盤上の互換 runtime を区別するための参照となる。
 
-Kototama の [VM 仕様と profile の定義](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/docs/kototama-virtual-machine.md)にも、EVM／FVM と対応する役割が明記されている。FVM 型の profile では actor のメッセージ、IPLD state、入れ子の呼出し、gas、rollback 等を扱う。互換性を述べる際は各 profile の範囲と検証結果を確認する。Filecoin の consensus や storage proof は Kototama の VM 契約の外にある。
+Kototama の VM 仕様と profile の定義（リビジョン `b7bbcc44` の `docs/kototama-virtual-machine.md`。リポジトリは現在非公開）にも、EVM／FVM と対応する役割が明記されている。FVM 型の profile では actor のメッセージ、IPLD state、入れ子の呼出し、gas、rollback 等を扱う。互換性を述べる際は各 profile の範囲と検証結果を確認する。Filecoin の consensus や storage proof は Kototama の VM 契約の外にある。
 
 ## 読む正本
 
-[VM spec](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/spec/kototama-vm-v1.edn)、
-[VM 解説](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/docs/kototama-virtual-machine.md)、
+VM spec（`spec/kototama-vm-v1.edn`）、
+VM 解説（`docs/kototama-virtual-machine.md`、いずれもリビジョン `b7bbcc44`。リポジトリは現在非公開）、
 [typed eval](../../../lang/typed-eval.edn)、
 [native i64 receipt](https://github.com/kotoba-lang/amu/blob/a4c16e7c47005d2235dc48d3f69569773a1606e7/docs/kototama-i64-receipt.md)。
 古い checkout の Datalog／Biscuit 中心の VM 説明は、現行 admission core の説明として使わない。
