@@ -118,7 +118,8 @@ Amu reuses what it compiled. On an Apple M4, a project of four files takes 118 m
 
 ## Slow or missing
 
-- Programs are slower than C at `-O2`: 1.29 times as long on an Apple M1 Max and 1.66 times on an AMD Ryzen AI Max+ 395 for [19 small kernels](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) and 20.5 times on macOS for [one larger program](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221).
+- Programs are slower than C at `-O2`. On [19 small kernels modelled on Embench](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261225-embench), programs built with preview.3 take 1.50 times as long on an Apple M4 (25 December 2026). With the version of 18 December, it was [1.66 times](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) on an AMD Ryzen AI Max+ 395. On macOS, it was 20.5 times for [one larger program](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221).
+- A loop that mostly divides is slower than in preview.2: `primecount` takes 10.5 ms, before 7.5 ms. The repair is ready for the next version.
 - On macOS, `conj` copies the whole vector; above about 16,000 elements, a loop runs out of memory.
 - A map written out in the source holds at most 31 entries.
 - `amu run` gives a program no file and no standard input.

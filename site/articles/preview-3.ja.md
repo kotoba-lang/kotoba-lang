@@ -118,7 +118,8 @@ Amu は、コンパイルした結果を保存して、次に使います。Appl
 
 ## 遅いところ、足りないところ
 
-- 作ったプログラムは、`-O2` の C より遅いです。[小さなプログラム 19 本](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md)でかかった時間は、Apple M1 Max で C の 1.29 倍、AMD Ryzen AI Max+ 395 で 1.66 倍でした。[大きめのプログラムの 1 つ](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221)では 20.5 倍でした。
+- 作ったプログラムは、`-O2` の C より遅いです。[Embench にならった 19 個の小さな計算](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261225-embench)では、preview.3 で作ったプログラムは、Apple M4 で 1.50 倍の時間がかかります（2026 年 12 月 25 日）。12 月 18 日の版では、AMD Ryzen AI Max+ 395 で [1.66 倍](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md)でした。[大きめのプログラムの 1 つ](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221)では 20.5 倍でした。
+- 割り算の多いループは、preview.2 より遅くなりました。`primecount` は 7.5 ms から 10.5 ms になりました。修正は、次の版に入れる準備ができています。
 - macOS では、`conj` がベクタ全体を写します。ループで約 16,000 個を超えると、メモリが足りなくなります。
 - ソースにそのまま書くマップは 31 件までです。
 - `amu run` では、ファイルも標準入力もプログラムに渡せません。
