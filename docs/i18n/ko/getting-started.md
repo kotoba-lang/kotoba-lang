@@ -1,3 +1,5 @@
+> This page describes the older kotoba command (v0.7). For the current compiler, see [Getting started](../../getting-started.md).
+
 # Kotoba 시작하기
 
 **언어:** [목록](../README.md) ·

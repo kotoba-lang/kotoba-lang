@@ -34,7 +34,7 @@ Browser apps must also obtain operation-specific user consent under their own co
 
 ## Read the contracts and source
 
-Read the [effect and capability contract](../../../lang/capability-semantics.edn), [elaboration pipeline](../../../lang/elaboration-pipeline.edn), and [Kototama admission](https://github.com/kotoba-lang/kototama/blob/b7bbcc44d08913fee69074ad70f92d341df2be92/src/kototama/admission.kotoba). The arguments and refusal ordering in `eligible?` and `admit` show which owner supplies each condition.
+Read the [effect and capability contract](../../../lang/capability-semantics.edn), [elaboration pipeline](../../../lang/elaboration-pipeline.edn), and Kototama admission (`src/kototama/admission.kotoba` at revision `b7bbcc44`; repository is currently not public). The arguments and refusal ordering in `eligible?` and `admit` show which owner supplies each condition.
 
 ## Exercise and answer
 

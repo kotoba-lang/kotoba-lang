@@ -35,7 +35,7 @@ amu run /tmp/hello.kotoba
 | **遅い**: 最適化なしの 2 モジュール（`syntax-conv`、Clang `-O0`） | 109.98 ms | 65.30 ms | 97.90 ms | 同上 |
 | **遅い**: 変更なしの再ビルド | 22–52 ms | 0.1 ms 未満（`make`） | 8–18 ms（`cargo`） | 同上 |
 | **遅い**: 実行速度（`refactor-suite`、C `-O2` 比） | 20.50 倍、メモリ 996.5 MB | 1 倍 | — | 同上 |
-| **遅い**: Embench 19 本の実行時間（C `-O2` 比、12/18 配布系統） | M4 で 1.294368 倍、x86_64 で 1.659629 倍 | 1 倍 | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+| **遅い**: Embench にならった 19 個の小さなカーネル（C `-O2` 比、12/18 配布系統） | M1 Max で 1.294368 倍、x86_64 で 1.659629 倍 | 1 倍 | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
 
 **定数を足すだけの最適化にも、証明できることがあります。** 64ビット符号付き整数の最大値に 1 を足したらどうなるでしょうか。[Lean の証明](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) で、同じ基本ブロック内の定数加算を結果に置き換えても、桁あふれを含めて値が保たれることを確かめられます。証明の対象はこの SIR の規則一つです。
 
@@ -66,21 +66,6 @@ Simple のような段階的な読み方で、実際の Amu を調べる。各�
 | [10 生成コードの高速化](10-runtime-performance.ja.md) | 構造の認識、定数、loop、SIMD、fuel と境界検査 | 最適化前後の意味を比べる |
 | [11 ビルドの高速化と selfhost](11-build-performance.ja.md) | compiler 内部の費用、DefCID cache、自己再ビルド | 再利用条件を設計する |
 | [12 実装を読み検証する](12-reading-and-experiments.ja.md) | ソース探索、負の対照、測定、Simple との比較 | 小さな研究課題を完了する |
-
-## 最初に動かす
-
-Apple Silicon Mac の native CLI を使う。Amu の checkout で、公開入口の
-[使い方と範囲](https://github.com/kotoba-lang/amu/blob/a4c16e7c47005d2235dc48d3f69569773a1606e7/docs/native-public-entry.md)
-を確認してから実行する。以下の `path/to` は実際のファイルの場所に置き換える。
-
-```sh
-/path/to/amu/bin/amu check /path/to/this/docs/learn/amu/examples/00-literal.kotoba
-/path/to/amu/bin/amu run /path/to/this/docs/learn/amu/examples/00-literal.kotoba
-```
-
-順に `ok` と `42` が出る。Linux の入口・target・形式は Mac と同一ではないので、
-このコマンドの実行結果を Linux や browser の資格に転用しない。
-[全例の観測手順と結果](examples/README.ja.md)も用意した。
 
 **なぜ 42 が返るのか。** 最初の例は値をそのまま返す。[別の Amu の例（0061f0c）](https://github.com/kotoba-lang/amu/tree/0061f0c95b4cab1474e86050056188926647f60d/proofs/sir-i64-add) では、二つの加算がどちらも予想どおりの結果になったときだけ `42` を返す。`witness.kotoba` を開く前に、二つ目の答えを考えてみよう。
 
@@ -116,7 +101,7 @@ Lean で証明した範囲は、定数同士の加算をまとめる規則をモ
 
 本教材の確認日は 2026年11月6日。Amu の実装参照は
 [`a4c16e7c`](https://github.com/kotoba-lang/amu/tree/a4c16e7c47005d2235dc48d3f69569773a1606e7)、
-Kototama は [`b7bbcc44`](https://github.com/kotoba-lang/kototama/tree/b7bbcc44d08913fee69074ad70f92d341df2be92) に固定する。
+Kototama は `b7bbcc44` に固定する（リポジトリは現在非公開）。
 言語の契約はこのリポジトリの相対リンクで辿れる。
 コードの場所が後に移っても、固定した参照で同じ説明を読み直せる。
 新しい版を使うときは、所有者の正本・manifest・実行証拠を確かめる。

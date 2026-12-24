@@ -9,7 +9,7 @@ constants into their sum, what happens at the integer limit? Check the
 The proof covers this one SIR rewrite within a block. Machine-code
 generation remains outside its scope.
 
-**From Lisp to a native executable in 59.26 ms** (`compile-dev`, 1,024 helpers, single arithmetic file on Apple M4; median of 24 clean builds; Apple Clang 17: 71.11 ms, rustc 1.95: 151.66 ms). On multi-module builds without `-O0`, Amu is slower than Clang (`syntax-conv`: 109.98 ms vs 65.30 ms); unchanged rebuilds take 22–52 ms vs <0.1 ms (`make`) / 8–18 ms (`cargo`); `refactor-suite` runtime is 20.50× C `-O2` (996.5 MB RSS); Embench 19 kernels on the 2026-12-18 release line run at 1.294368× C `-O2` (M4) and 1.659629× (x86_64).
+**From Lisp to a native executable in 59.26 ms** (`compile-dev`, 1,024 helpers, single arithmetic file on Apple M4; median of 24 clean builds; Apple Clang 17: 71.11 ms, rustc 1.95: 151.66 ms). On multi-module builds without `-O0`, Amu is slower than Clang (`syntax-conv`: 109.98 ms vs 65.30 ms); unchanged rebuilds take 22–52 ms vs <0.1 ms (`make`) / 8–18 ms (`cargo`); `refactor-suite` runtime is 20.50× C `-O2` (996.5 MB RSS); compiled programs over 19 small kernels modelled on Embench (2026-12-18 release line) run at 1.294368× C `-O2` on Apple M1 Max and 1.659629× on x86-64 (AMD Ryzen AI Max+ 395).
 [Compare published benchmarks](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/native-dev-20261221) · [Amu course](https://kotoba-lang.org/docs/amu/)
 
 Try it now — in the browser or on Apple Silicon macOS (Homebrew 7; preview `v0.1.0-preview.1`, SHA-256 only / unsigned / not notarized):
@@ -40,11 +40,9 @@ verify that graph reduction and compiled execution preserve the behavior those
 rules specify. The [language semantics](docs/lang/semantics-ssot.md#specification-and-implementation-agreement)
 defines the scope of that goal and the evidence required to claim it.
 
-In one Apple M4 Embench measurement, translated Kotoba ports ran in **0.80×
-the time of C** across 19 workloads. The exploratory result used a particular
-compiler snapshot, including audited algorithm substitutions, and one timed
-sample per workload. It is not a released-toolchain result, an official
-Embench score, or a universal ranking. [Explore the measurements and audit](https://kotoba-lang.org/blog/embench-c-parity-20261015/).
+In one October 2026 Apple M4 experiment (exploratory research snapshot, not the current release), translated Kotoba ports ran in **0.80×
+the time of C** across 19 workloads; the compiler had hand-written machine code for the busiest functions and in five programs used a different algorithm, and a corrected run with the same algorithms gave 0.82× ([reproduce-20261015](https://github.com/kotoba-lang/amu/blob/main/bench/embench/reproduce-20261015/README.md): 0.8213 and 0.7878). On the current 2026-12-18 release line (`bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md`), 19 small kernels modelled on Embench run at **1.294368× C `-O2` on Apple M1 Max** and **1.659629× on x86-64** (AMD Ryzen AI Max+ 395). It is not a released-toolchain score, an official
+Embench score, or a universal ranking. [Explore the October measurements and audit](https://kotoba-lang.org/blog/embench-c-parity-20261015/).
 
 To run Kotoba locally on Apple Silicon macOS, install the preview with `brew install kotoba-lang/kotoba/amu` and see the [Amu README](https://github.com/kotoba-lang/amu#readme) for `curl` and Linux x86_64 instructions.
 These bounded paths do not establish a complete machine or independent-user
@@ -113,7 +111,7 @@ is [`kotoba.cloud`](https://kotoba.cloud): Passkey identity and CLI deploy
 discovery. It carries Kotoba's admitted-computation boundary into operation;
 it does not replace language admission, artifact verification, or host
 enforcement. Durable storage remains
-[`kotobase.net`](https://kotobase.net), CPU/GPU execution remains
+[`kotoba-lang/kotobase`](https://github.com/kotoba-lang/kotobase), CPU/GPU execution remains
 [`murakumo.cloud`](https://murakumo.cloud), and agent work remains
 [`itonami.cloud`](https://itonami.cloud). The separation is an authority
 boundary, not merely navigation or branding.
@@ -138,13 +136,18 @@ the current key plus Passkey. Independent recovery without the current key and
 external transparency witnessing remain blocked boundaries.
 
 ```sh
-brew tap kotoba-lang/kotoba
-brew install kotoba
-kotoba -e '(+ 1 2)'
+brew install kotoba-lang/kotoba/amu
+cat <<'EOF' > hello.kotoba
+(ns hello (:export [main]))
+(defn main [] :i64 (+ 40 2))
+EOF
+amu check hello.kotoba
+amu run hello.kotoba
 ```
 
-That expression follows the same admitted compilation path as a file. It is
-compile-and-run convenience, not unrestricted runtime `eval`.
+The maintained entry is `amu`. It runs on Apple Silicon macOS and x86_64 Linux
+only; there is no replacement for Intel Macs. (Homebrew 6 users may need
+`brew tap kotoba-lang/kotoba && brew trust kotoba-lang/kotoba` first.)
 
 ## Lisp machine architecture
 
@@ -430,30 +433,35 @@ labels do not imply ecosystem, adoption, release, or production-SLO maturity.
 
 ## Install
 
-### Homebrew (macOS and Linux)
+The maintained entry is **`amu`** (`v0.1.0-preview.1`, SHA-256 checksums only,
+unsigned, not notarized). It runs on **Apple Silicon macOS** and **x86_64 Linux**
+only; there is no replacement for Intel Macs. See
+[`https://kotoba-lang.org/install/`](https://kotoba-lang.org/install/) for full
+steps, checksums, troubleshooting, and uninstall.
+
+### Homebrew 7 (Apple Silicon macOS)
 
 ```sh
-brew tap kotoba-lang/kotoba
-brew install kotoba
+brew install kotoba-lang/kotoba/amu
 ```
 
 Homebrew 6 users may need to trust the tap once:
 
 ```sh
+brew tap kotoba-lang/kotoba
 brew trust kotoba-lang/kotoba
 ```
 
-### Verified shell installer
+### Tarball / Linux x86_64 (static ELF64)
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/kotoba-lang/kotoba/main/install.sh | sh
-```
+Download the release archive and verify its SHA-256 from the
+[Amu releases page](https://github.com/kotoba-lang/amu/releases) (or see the
+[Amu README](https://github.com/kotoba-lang/amu#readme)).
 
-The installer verifies the published archive checksum. Native release
-availability is platform-specific; use the source launcher when no qualified
-archive exists for the current platform.
+### Legacy `kotoba` CLI (v0.7, Passkey identity workflows)
 
-### From source
+The older `kotoba` CLI (`v0.7.3`, `darwin-arm64`) is still referenced by some
+identity and package documents below, but new programs should use `amu`:
 
 ```sh
 git clone https://github.com/kotoba-lang/kotoba.git
