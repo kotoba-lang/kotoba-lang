@@ -20,12 +20,13 @@ def check_source_tree():
         raise ValueError("amu-play.wasm byte size mismatch")
 
     js = (play_dir / "play.js").read_text(encoding="utf-8")
+    rt = (play_dir / "kotoba-runtime.js").read_text(encoding="utf-8")
     worker = (play_dir / "play-worker.js").read_text(encoding="utf-8")
     guest = (play_dir / "guest-worker.js").read_text(encoding="utf-8")
     css = (play_dir / "play.css").read_text(encoding="utf-8")
 
-    # Hash pinned in both client JS and worker JS and HTML pages
-    for label, text in (("play.js", js), ("play-worker.js", worker)):
+    # Hash pinned in shared runtime JS and worker JS and HTML pages
+    for label, text in (("kotoba-runtime.js", rt), ("play-worker.js", worker)):
         if expected_sha not in text:
             raise ValueError(f"{label} missing pinned sha256 {expected_sha}")
 
@@ -39,7 +40,7 @@ def check_source_tree():
         r"googletagmanager|google-analytics|plausible|posthog|sentry",
         r"https?://(?!kotoba-lang\.org|github\.com)",
     )
-    for label, text in (("play.js", js), ("play-worker.js", worker), ("guest-worker.js", guest)):
+    for label, text in (("play.js", js), ("kotoba-runtime.js", rt), ("play-worker.js", worker), ("guest-worker.js", guest)):
         code_only = re.sub(r"//.*", "", text)
         for pat in forbidden_patterns:
             if re.search(pat, code_only):
@@ -64,6 +65,9 @@ def check_source_tree():
             raise ValueError(f"{rel} missing required next-step links")
         if "viewport" not in html or "aria-live" not in html or "skip-link" not in html:
             raise ValueError(f"{rel} missing accessibility/mobile metadata")
+        for tag in ("og:title", "og:description", "og:url", "og:image", "og:image:alt", "twitter:card"):
+            if tag not in html:
+                raise ValueError(f"{rel} missing social meta tag {tag}")
 
     # Verify every example is <= 10 lines
     for block in re.findall(r'code:\s*`([^`]+)`', js):

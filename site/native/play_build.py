@@ -12,6 +12,8 @@ PLAY_ASSETS = (
     ("play/index.html", "site/play/index.html"),
     ("ja/play/index.html", "site/play/ja/index.html"),
     ("play/play.css", "site/play/play.css"),
+    ("play/kotoba-runtime.js", "site/play/kotoba-runtime.js"),
+    ("play/capability-names.json", "site/play/capability-names.json"),
     ("play/play.js", "site/play/play.js"),
     ("play/play-worker.js", "site/play/play-worker.js"),
     ("play/guest-worker.js", "site/play/guest-worker.js"),
@@ -38,6 +40,14 @@ PLAY_HEADERS_BLOCK = """
 /play/play.css
   Cache-Control: public, max-age=300, must-revalidate
   Content-Type: text/css; charset=utf-8
+
+/play/kotoba-runtime.js
+  Cache-Control: public, max-age=300, must-revalidate
+  Content-Type: application/javascript; charset=utf-8
+
+/play/capability-names.json
+  Cache-Control: public, max-age=86400, must-revalidate
+  Content-Type: application/json; charset=utf-8
 
 /play/play.js
   Cache-Control: public, max-age=300, must-revalidate
