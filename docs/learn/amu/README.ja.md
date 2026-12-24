@@ -2,9 +2,42 @@
 
 [English](README.md) | **日本語**
 
-**定数を足すだけの最適化にも、証明できることがあります。** 64ビット符号付き整数の最大値に 1 を足したらどうなるでしょうか。[Lean の証明](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) で、同じ基本ブロック内の定数加算を結果に置き換えても、桁あふれを含めて値が保たれることを確かめられます。証明の対象はこの SIR の規則一つです。
+Amu は、プログラムをデータとして検査してからネイティブ実行ファイルや Wasm に変換する、Kotoba 言語のコンパイラです。この教材では、`42` を返す小さなプログラムを出発点に、ソースの読み取りから機械語までを順番に追います。
 
-**ソースから実行ファイルまで 116.8 ミリ秒。** 補助関数1つと main を Apple M4 で24回ずつビルドした中央値は、Amu が 116.8 ミリ秒、Rust が 62.2 ミリ秒、C が 38.2 ミリ秒でした。[最大1,024関数の比較と再現手順](https://github.com/kotoba-lang/kotoba-lang/tree/main/docs/benchmarks/native-build-20261221) では、定数を一つ変更した後のビルド時間も確認できます。
+[GitHub で Amu を見る](https://github.com/kotoba-lang/amu) · [第 1 章: 最初の 42](01-first-program.ja.md)
+
+## 最初に動かす
+
+Apple Silicon Mac に Homebrew でプレビュー版（`v0.1.0-preview.1`、SHA-256 検証のみ・未署名・未公証）を入れ、`42` を返すプログラムを実行します:
+
+```sh
+brew install kotoba-lang/kotoba/amu
+cat <<'EOF' > /tmp/hello.kotoba
+(ns examples.w1-pure)
+(defn main [] 42)
+EOF
+amu check /tmp/hello.kotoba
+amu run /tmp/hello.kotoba
+```
+
+順に `ok` と `42` が出ます。`curl`（約 2.0 MB）と Linux x86_64 静的 ELF64 の手順は [v0.1.0-preview.1 Release](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.1) を参照してください。[全例の観測手順と結果](examples/README.ja.md) も用意しています。
+
+## 現行の実測値（Apple M4、中央値）
+
+再現手順・生データ・ハッシュが公開済みのベンチマーク値のみを条件つきで掲載しています。遅い条件も同じ表に並べています。
+
+| 条件（Apple M4、中央値） | Amu | Apple Clang 17 | rustc 1.95 | 出典（`kotoba-lang/amu`） |
+|---|---|---|---|---|
+| `compile-dev`、1 ファイル、128 関数 | 35.41 ms | 52.67 ms | 78.86 ms | [native-dev-20261221](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/native-dev-20261221) |
+| 同、1,024 関数 | 59.26 ms | 71.11 ms | 151.66 ms | 同上（24 回、算術だけの小さなプログラム） |
+| 同、4,096 関数 | 142.70 ms | 156.62 ms | 463.73 ms | 同上 |
+| 最適化ビルド、4 モジュール（`refactor-suite`、Clang `-O2`） | 109.74 ms | 213.03 ms | 217.57 ms | [real-projects-post-20261221](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221) |
+| **遅い**: 最適化なしの 2 モジュール（`syntax-conv`、Clang `-O0`） | 109.98 ms | 65.30 ms | 97.90 ms | 同上 |
+| **遅い**: 変更なしの再ビルド | 22–52 ms | 0.1 ms 未満（`make`） | 8–18 ms（`cargo`） | 同上 |
+| **遅い**: 実行速度（`refactor-suite`、C `-O2` 比） | 20.50 倍、メモリ 996.5 MB | 1 倍 | — | 同上 |
+| **遅い**: Embench 19 本の実行時間（C `-O2` 比、12/18 配布系統） | M4 で 1.294368 倍、x86_64 で 1.659629 倍 | 1 倍 | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+
+**定数を足すだけの最適化にも、証明できることがあります。** 64ビット符号付き整数の最大値に 1 を足したらどうなるでしょうか。[Lean の証明](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) で、同じ基本ブロック内の定数加算を結果に置き換えても、桁あふれを含めて値が保たれることを確かめられます。証明の対象はこの SIR の規則一つです。
 
 Amu は、Kotoba のプログラムを検査し、選んだ実行先の artifact に変換するコンパイラとプロジェクトリンカである。
 この教材では、`42` を返すプログラムを少しずつ拡張しながら、ソースを読むところから機械語を実行するところまでを追う。

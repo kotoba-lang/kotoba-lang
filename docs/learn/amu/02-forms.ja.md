@@ -71,7 +71,7 @@ Kotoba で書いた [wordfreq.kotoba](examples/wordfreq.kotoba) では、単語�
 
 `->>` は各段の結果を次の呼び出しの最後の引数に渡す。この例は `(top-n lower limit (word-starts lower))` に展開される。`top-n` は単語の開始位置を有限のベクターとして受け取り、出現回数を数え、上位の単語を `:io/write` で標準出力に書く。
 
-言語リポジトリのルートから `/path/to/amu/bin/amu run docs/learn/amu/examples/wordfreq.kotoba` を実行する。macOS ARM64 のネイティブ実行では、出力の先頭が `3 to`、`3 be` になった。末尾の `0` は `main` の返り値。この例はソース内の短い ASCII 文字列を使い、大文字と小文字を同一視する。出現回数の多い順に出力し、同数なら初出順に並べる。単語ごとにベクターを走査して数えるため、短い入力向けの実装である。 [実行に使った Amu のリビジョン](https://github.com/kotoba-lang/amu/tree/87ec570aff47a0a21b4876fcda4fa9d4e3b934fb)
+Amu を入れたあとで `amu run /path/to/kotoba-lang/docs/learn/amu/examples/wordfreq.kotoba` を実行する（導入手順は [入口](README.ja.md) を参照）。macOS ARM64 のネイティブ実行では、出力の先頭が `3 to`、`3 be` になった。末尾の `0` は `main` の返り値。この例はソース内の短い ASCII 文字列を使い、大文字と小文字を同一視する。出現回数の多い順に出力し、同数なら初出順に並べる。単語ごとにベクターを走査して数えるため、短い入力向けの実装である。 [実行に使った Amu のリビジョン](https://github.com/kotoba-lang/amu/tree/87ec570aff47a0a21b4876fcda4fa9d4e3b934fb)
 
 ## 背景となる一次資料: S式
 
