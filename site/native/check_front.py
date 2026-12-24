@@ -221,7 +221,10 @@ def check_sample(page_edn, amu):
         name = command.split()[-1]; need(command == 'amu run ' + name, 'sample command'); write_bytes(Path(tmp) / name, (FRONT / 'shout.kotoba').read_bytes())
         call = lambda *args: subprocess.run([str(amu), *args], cwd=tmp, capture_output=True, timeout=60)
         version, checked, ran = call('--version'), call('check', name), call('run', name)
+        # :missing-target says that the download cannot write Wasm or a program for another system.
+        other = {t: call('compile', name, '--target', t, '-o', 'other').returncode for t in ('wasm32-browser', 'x86_64-linux')}; written = (Path(tmp) / 'other').exists()
     need(released()[0] in version.stdout.decode().split(), 'another release of amu', version.stdout)
+    need(all(other.values()) and not written, 'amu builds for another system: correct :lead and :missing-target', other)
     need(checked.returncode == 0, 'sample does not check', checked.stderr[-200:])
     printed = (ran.stdout + ran.stderr).decode().strip()
     need(printed == output and ran.returncode != 0, 'sample output differs from the page', printed)

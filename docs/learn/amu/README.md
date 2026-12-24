@@ -2,7 +2,7 @@
 
 **English** | [日本語](README.ja.md)
 
-Amu compiles Kotoba (a Lisp whose programs are checked as data before code generation) into native executables and Wasm, keeping effects and authority explicit. This course starts with a program that returns `42` and traces every stage from source text to native machine code.
+Amu compiles Kotoba (a Lisp whose programs are checked as data before code generation) into native executables, keeping effects and authority explicit. This course starts with a program that returns `42` and traces every stage from source text to native machine code.
 
 [View Amu on GitHub](https://github.com/kotoba-lang/amu) · [Chapter 01: The first 42](01-first-program.md)
 
