@@ -89,11 +89,16 @@ def expected_link(href, tag, page, hreflang=None):
 def compare(before, after, tag, page, note=None):
     a, b = Page(before).events, Page(after).events
     if page == 'overview':
-        at = next(i for i, e in enumerate(b) if isinstance(e, tuple) and len(e) == 2 and dict(e[1]).get('class') == 'kot-embench-note')
-        end = b.index(('/p',), at)
-        need(''.join(e for e in b[at:end] if isinstance(e, str)) == note.replace('`', ''), 'Embench note text', tag)
-        need(dict(b[end + 1][1]).get('class', '').startswith('kot-speed'), 'Embench note place', tag)
-        b = b[:at] + b[end + 1:]
+        # The October note: only its text differs, its link and its place do not.
+        def october(events):
+            panel = next(i for i, e in enumerate(events) if isinstance(e, tuple) and len(e) == 2 and 'kot-speed' in dict(e[1]).get('class', '').split())
+            at = max(i for i, e in enumerate(events[:panel]) if isinstance(e, tuple) and len(e) == 2 and e[0] == 'p')
+            link = next(i for i, e in enumerate(events) if i > at and isinstance(e, tuple) and len(e) == 2 and e[0] == 'a')
+            need(events[panel - 1] == ('/p',) and link < panel and '/reproduce-20261015/' in dict(events[link][1])['href'], 'Embench note place', tag)
+            return at, link, ''.join(e for e in events[at:link] if isinstance(e, str)).strip()
+        (at, link, _), (new_at, new_link, text) = october(a), october(b)
+        need(text == note.replace('`', '') and b[new_at] == ('p', [('class', 'kot-caption kot-muted')]), 'Embench note text', tag, text)
+        a = a[:at] + a[link:]; b = b[:new_at] + b[new_link:]
     need(len(a) == len(b), 'page structure changed', tag, page); changed = 0
     for x, y in zip(a, b):
         if x == y: continue
@@ -299,6 +304,7 @@ def controls(build):
     attempt('unknown locale', ['front', '../ja', 'x'], 7); attempt('unknown mode', ['publish'], 7)
     attempt('missing text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':missing-1 ', b':absent '))
     attempt('missing note', ['overview', 'ja'], 7, texts_edn=good['texts.edn'].replace(b':embench-note ', b':absent '))
+    attempt('missing October note', ['overview', 'ja'], 7, page_html=good['page.html'].replace(b'/reproduce-20261015/', b'/gone/'))
     attempt('missing Embench panel', ['overview', 'ja'], 7, page_html=good['page.html'].replace(b'<div class="kot-speed"', b'<div class="gone"'))
     attempt('missing header', ['front', 'ja', 'x'], 7, page_html=good['page.html'].replace(b'</header>', b''))
     attempt('missing style', ['styles'], 7, page_html=good['page.html'].replace(b'<style>', b'<style >'))
