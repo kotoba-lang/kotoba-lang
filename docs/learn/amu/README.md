@@ -35,7 +35,7 @@ These figures come from published raw data with reproduction steps and SHA-256 h
 | **Slower**: unoptimized 2 modules (`syntax-conv`, Clang `-O0`) | 109.98 ms | 65.30 ms | 97.90 ms | same |
 | **Slower**: unchanged rebuild | 22–52 ms | <0.1 ms (`make`) | 8–18 ms (`cargo`) | same |
 | **Slower**: runtime (`refactor-suite`, vs C `-O2`) | 20.50×, RSS 996.5 MB | 1× | — | same |
-| **Slower**: Embench 19 kernels (vs C `-O2`, 2026-12-18 release line) | 1.294368× (M4), 1.659629× (x86_64) | 1× | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+| **Slower**: 19 small kernels modelled on Embench (vs C `-O2`, 2026-12-18 release line) | 1.294368× (M1 Max), 1.659629× (x86_64) | 1× | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
 
 **Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
 
