@@ -105,14 +105,22 @@
   const resetBtn = document.getElementById("play-reset");
   const shareBtn = document.getElementById("play-share");
   const shareMsg = document.getElementById("play-share-msg");
-  const statusEl = document.getElementById("play-status");
-  const outputPanel = document.getElementById("play-output");
-  const outputTitle = document.getElementById("play-output-title");
-  const outputMeta = document.getElementById("play-output-meta");
-  const outputPre = document.getElementById("play-output-pre");
-  const outputLoc = document.getElementById("play-output-loc");
-  const editorErrHint = document.getElementById("play-editor-err-hint");
   const themeBtn = document.getElementById("theme-toggle");
+
+  const outEls = {
+    panel: document.getElementById("play-output"),
+    title: document.getElementById("play-output-title"),
+    meta: document.getElementById("play-output-meta"),
+    staleNote: document.getElementById("play-output-stale"),
+    bigValue: document.getElementById("play-output-value"),
+    pre: document.getElementById("play-output-pre"),
+    link: document.getElementById("play-output-link"),
+    detail: document.getElementById("play-output-loc"),
+    rawWrap: document.getElementById("play-output-raw"),
+    rawPre: document.getElementById("play-output-raw-pre"),
+    errHint: document.getElementById("play-editor-err-hint"),
+    status: document.getElementById("play-status"),
+  };
 
   for (const ex of t.examples) {
     const opt = document.createElement("option");
@@ -122,56 +130,50 @@
   }
 
   let baselineCode = t.examples[0].code;
-  const hash = location.hash || "";
-  if (hash.startsWith("#code=")) {
+  function loadFromHash() {
+    const hash = location.hash || "";
+    if (!hash.startsWith("#code=")) return false;
     const decoded = KP.decodeCode(hash.slice(6));
     if (decoded !== null && decoded.length > 0 && decoded.length <= 65536) {
       baselineCode = decoded;
+      editor.value = decoded;
+      shareMsg.textContent = "";
+      KP.markStale(outEls, lang);
+      return true;
     }
+    return false;
   }
-  editor.value = baselineCode;
+  if (!loadFromHash()) editor.value = baselineCode;
+  window.addEventListener("hashchange", loadFromHash);
 
   async function execute() {
     shareMsg.textContent = "";
     runBtn.disabled = true;
-    if (editorErrHint) {
-      editorErrHint.hidden = true;
-      editorErrHint.textContent = "";
-    }
     try {
       const res = await KP.compileAndRun(editor.value, {
         lang,
-        onStatus: (msg) => { statusEl.textContent = msg; },
+        onStatus: (msg) => { outEls.status.textContent = msg; },
       });
-      outputPanel.setAttribute("data-state", res.state);
-      outputTitle.textContent = res.title;
-      outputMeta.textContent = res.meta || "";
-      outputPre.textContent = res.text;
-      if (res.detail) {
-        outputLoc.textContent = res.detail;
-        outputLoc.hidden = false;
-      } else {
-        outputLoc.textContent = "";
-        outputLoc.hidden = true;
-      }
-      if (res.loc && editorErrHint) {
-        editorErrHint.hidden = false;
-        editorErrHint.textContent = ja
-          ? `エラー位置: ${res.loc.line} 行目、${res.loc.col} 桁目 — ${res.loc.lineText.trim()}`
-          : `Error location: line ${res.loc.line}, col ${res.loc.col} — ${res.loc.lineText.trim()}`;
-      }
+      KP.renderResult(outEls, res, lang);
     } catch (err) {
-      outputPanel.setAttribute("data-state", "error");
-      outputTitle.textContent = ja ? "エラー" : "Error";
-      outputPre.textContent = err && err.message ? err.message : String(err);
-      outputMeta.textContent = "";
-      outputLoc.hidden = true;
+      KP.renderResult(outEls, {
+        state: "error",
+        statusText: ja ? "エラー" : "Error",
+        title: ja ? "エラー" : "Error",
+        bigValue: "",
+        text: err && err.message ? err.message : String(err),
+        detail: "",
+        raw: "",
+        meta: "",
+        loc: null,
+      }, lang);
     } finally {
       KP.cancelActive();
       runBtn.disabled = false;
-      statusEl.textContent = t.idle;
     }
   }
+
+  editor.addEventListener("input", () => KP.markStale(outEls, lang));
 
   exampleSel.addEventListener("change", () => {
     const found = t.examples.find((x) => x.id === exampleSel.value);
@@ -179,6 +181,7 @@
       editor.value = found.code;
       baselineCode = found.code;
       shareMsg.textContent = "";
+      KP.markStale(outEls, lang);
     }
   });
 
@@ -186,6 +189,7 @@
   resetBtn.addEventListener("click", () => {
     editor.value = baselineCode;
     shareMsg.textContent = "";
+    KP.markStale(outEls, lang);
     editor.focus();
   });
 
@@ -210,5 +214,5 @@
   });
 
   KP.setupThemeToggle(themeBtn, lang);
-  statusEl.textContent = t.idle;
+  outEls.status.textContent = t.idle;
 })();

@@ -213,8 +213,15 @@ def render_page(lessons: list, lang: str) -> str:
             <h2 id="tour-output-title" class="output-title">{out_title}</h2>
             <span id="tour-output-meta" class="output-meta"></span>
           </div>
+          <p id="tour-output-stale" class="output-stale" hidden></p>
+          <div id="tour-output-value" class="output-big-value" hidden></div>
           <pre id="tour-output-pre" class="output-pre">{out_prompt}</pre>
+          <a id="tour-output-link" class="output-link" hidden></a>
           <p id="tour-output-detail" class="output-detail" hidden></p>
+          <details id="tour-output-raw" class="output-raw" hidden>
+            <summary>{"生の出力" if ja else "Raw output"}</summary>
+            <pre id="tour-output-raw-pre"></pre>
+          </details>
         </section>
       </div>
     </div>

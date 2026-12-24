@@ -67,6 +67,19 @@ window.KotobaPlay = (function () {
     return `${loc.line} | ${loc.lineText}\n${" ".repeat(String(loc.line).length)} | ${pad}^`;
   }
 
+  // Known workaround for kotoba-lang/amu#1988 (remove this single helper once fixed upstream).
+  function formatKnownCompileCrash(rawErr, lang) {
+    if (!rawErr.includes(":SIGILL")) return null;
+    const ja = lang === "ja";
+    return {
+      text: ja
+        ? "このブラウザ版コンパイラの既知の不具合です。引数に型を書くと動きます（例: [p [:ref :tour/Point]]）。"
+        : "Known bug in this browser compiler build. Add a type annotation to the parameter to work around it (for example [p [:ref :tour/Point]]).",
+      linkUrl: "https://github.com/kotoba-lang/amu/issues/1988",
+      linkLabel: "kotoba-lang/amu#1988",
+    };
+  }
+
   async function loadCapabilityNames() {
     if (cachedCapNames) return cachedCapNames;
     try {
@@ -87,7 +100,7 @@ window.KotobaPlay = (function () {
         ? "Amu コンパイラ（圧縮後 約 1.1 MB）を読み込み、SHA-256 を照合中…"
         : "Loading Amu compiler (~1.1 MB compressed) and verifying SHA-256…");
     }
-    const [resp, _caps] = await Promise.all([
+    const [resp] = await Promise.all([
       fetch(WASM_URL, { credentials: "omit" }),
       loadCapabilityNames(),
     ]);
@@ -144,8 +157,9 @@ window.KotobaPlay = (function () {
 
   function parseStructuredReport(stdout) {
     const m = stdout.match(/\{:status :(ok|trap) ([^}]*(?:\{[^}]*\}[^}]*)*)\}/);
-    if (!m) return { printed: stdout.trim(), report: null };
+    if (!m) return { printed: stdout.trim(), report: null, raw: stdout.trim() };
     const printed = stdout.slice(0, m.index).trim();
+    const raw = m[0];
     const kind = m[1];
     const body = m[2];
     const resMatch = body.match(/:result (-?\d+)/);
@@ -155,6 +169,7 @@ window.KotobaPlay = (function () {
     const remaining = remMatch ? Number(remMatch[1]) : null;
     return {
       printed,
+      raw,
       report: {
         kind,
         result: resMatch ? resMatch[1] : null,
@@ -165,68 +180,162 @@ window.KotobaPlay = (function () {
     };
   }
 
-  function formatTrap(errText, printed, report, capNames, lang) {
+  function formatTrap(errText, printed, rawReport, report, capNames, lang) {
     const ja = lang === "ja";
     const capMatch = errText.match(/KEXE_CAP \{:wire (\d+)/);
     if (capMatch) {
       const wireId = capMatch[1];
       const capName = capNames[wireId] || `wire ${wireId}`;
       return {
-        state: "error",
-        title: ja ? "止まりました（許可なし）" : "Stopped (permission required)",
+        state: "refused",
+        statusText: ja ? "拒否" : "Refused",
+        title: ja ? "拒否" : "Refused",
+        bigValue: "",
         text: ja
           ? `止まりました。このページは ${capName} を許可していません。`
           : `Stopped. This page does not allow ${capName}.`,
-        detail: `wire ${wireId}`,
+        detail: `${capName} (wire ${wireId})`,
+        raw: [errText, rawReport].filter(Boolean).join("\n"),
       };
     }
     if (errText.includes(":budget/fuel")) {
       const limit = (report && report.initial ? report.initial : DEFAULT_FUEL).toLocaleString();
       return {
         state: "timeout",
-        title: ja ? "止まりました（燃料切れ）" : "Stopped (out of fuel)",
+        statusText: ja ? "停止" : "Stopped",
+        title: ja ? "停止（燃料切れ）" : "Stopped (out of fuel)",
+        bigValue: "",
         text: ja
           ? `止まりました。${limit} の燃料を使い切りました。`
           : `Stopped. Ran out of ${limit} fuel.`,
         detail: printed || "",
+        raw: [errText, rawReport].filter(Boolean).join("\n"),
       };
     }
     if (errText.includes(":SIGFPE")) {
       return {
         state: "error",
-        title: ja ? "止まりました（0 で割る計算）" : "Stopped (division by zero)",
+        statusText: ja ? "停止" : "Stopped",
+        title: ja ? "停止（0 で割る計算）" : "Stopped (division by zero)",
+        bigValue: "",
         text: ja
           ? "止まりました。0 で割るか、表現できない除算（最小の整数 ÷ -1 など）が起きました。"
           : "Stopped. Division by zero or signed overflow during division.",
-        detail: errText,
+        detail: "",
+        raw: [errText, rawReport].filter(Boolean).join("\n"),
       };
     }
     if (errText.includes(":SIGSEGV") || errText.includes(":bounds")) {
       return {
         state: "error",
-        title: ja ? "止まりました（範囲外）" : "Stopped (out of bounds)",
+        statusText: ja ? "停止" : "Stopped",
+        title: ja ? "停止（範囲外）" : "Stopped (out of bounds)",
+        bigValue: "",
         text: ja
           ? "止まりました。ベクタや文字列の範囲外を読みました。"
           : "Stopped. Tried to read outside the bounds of a vector or string.",
-        detail: errText,
+        detail: "",
+        raw: [errText, rawReport].filter(Boolean).join("\n"),
       };
     }
     if (errText.includes(":SIGTRAP") || errText.includes(":SIGILL")) {
       return {
         state: "error",
-        title: ja ? "止まりました" : "Stopped (runtime trap)",
+        statusText: ja ? "停止" : "Stopped",
+        title: ja ? "停止" : "Stopped (runtime trap)",
+        bigValue: "",
         text: ja
           ? "止まりました。実行時に安全チェックで停止しました。"
           : "Stopped. Execution hit a runtime trap.",
-        detail: errText,
+        detail: "",
+        raw: [errText, rawReport].filter(Boolean).join("\n"),
       };
     }
     return {
       state: "error",
+      statusText: ja ? "エラー" : "Error",
       title: ja ? "エラー" : "Error",
+      bigValue: "",
       text: errText || printed || (ja ? "実行中にエラーが起きました。" : "Runtime error."),
       detail: "",
+      raw: [errText, rawReport].filter(Boolean).join("\n"),
     };
+  }
+
+  function renderResult(els, res, lang) {
+    const ja = lang === "ja";
+    els.panel.classList.remove("is-stale");
+    els.panel.setAttribute("data-state", res.state);
+    els.title.textContent = res.title;
+    els.meta.textContent = res.meta || "";
+    if (els.staleNote) els.staleNote.hidden = true;
+    if (els.bigValue) {
+      if (res.bigValue) {
+        els.bigValue.textContent = res.bigValue;
+        els.bigValue.hidden = false;
+      } else {
+        els.bigValue.textContent = "";
+        els.bigValue.hidden = true;
+      }
+    }
+    els.pre.textContent = res.text;
+    els.pre.hidden = !res.text;
+    if (els.link) {
+      if (res.linkUrl) {
+        els.link.href = res.linkUrl;
+        els.link.textContent = res.linkLabel || res.linkUrl;
+        els.link.hidden = false;
+      } else {
+        els.link.hidden = true;
+        els.link.textContent = "";
+      }
+    }
+    if (els.detail) {
+      if (res.detail) {
+        els.detail.textContent = res.detail;
+        els.detail.hidden = false;
+      } else {
+        els.detail.textContent = "";
+        els.detail.hidden = true;
+      }
+    }
+    if (els.rawWrap && els.rawPre) {
+      if (res.raw) {
+        els.rawPre.textContent = res.raw;
+        els.rawWrap.open = false;
+        els.rawWrap.hidden = false;
+      } else {
+        els.rawPre.textContent = "";
+        els.rawWrap.hidden = true;
+      }
+    }
+    if (els.errHint) {
+      if (res.loc) {
+        els.errHint.hidden = false;
+        els.errHint.textContent = ja
+          ? `エラー位置: ${res.loc.line} 行目、${res.loc.col} 桁目 — ${res.loc.lineText.trim()}`
+          : `Error location: line ${res.loc.line}, col ${res.loc.col} — ${res.loc.lineText.trim()}`;
+      } else {
+        els.errHint.hidden = true;
+        els.errHint.textContent = "";
+      }
+    }
+    if (els.status) {
+      els.status.textContent = res.statusText || (ja ? "完了" : "Done");
+    }
+  }
+
+  function markStale(els, lang) {
+    if (!els.panel) return;
+    const state = els.panel.getAttribute("data-state");
+    if (!state || state === "idle") return;
+    els.panel.classList.add("is-stale");
+    if (els.staleNote) {
+      els.staleNote.textContent = lang === "ja"
+        ? "※ コードが変更されました。これは前のコードの結果です。"
+        : "Code changed — this output is from the previous run.";
+      els.staleNote.hidden = false;
+    }
   }
 
   async function compileAndRun(source, opts) {
@@ -248,11 +357,14 @@ window.KotobaPlay = (function () {
       if (e && e.timeout) {
         return {
           state: "timeout",
-          title: ja ? "止まりました（時間切れ）" : "Stopped (timeout)",
+          statusText: ja ? "停止" : "Stopped",
+          title: ja ? "停止（時間切れ）" : "Stopped (timeout)",
+          bigValue: "",
           text: ja
             ? "コンパイルが 10 秒を超えたため、Worker を終了しました。"
             : "Compiler worker exceeded the 10-second limit and was terminated.",
           detail: "",
+          raw: "",
           meta: "",
           loc: null,
         };
@@ -262,6 +374,27 @@ window.KotobaPlay = (function () {
 
     if (!compiled.ok) {
       const rawErr = (compiled.stderr || compiled.error || compiled.stdout || "").trim();
+      const meta = typeof compiled.compileMs === "number"
+        ? (ja
+          ? `この端末での実測: コンパイル ${compiled.compileMs.toFixed(0)} ms`
+          : `Measured on this device: compile ${compiled.compileMs.toFixed(0)} ms`)
+        : "";
+      const known = formatKnownCompileCrash(rawErr, lang);
+      if (known) {
+        return {
+          state: "error",
+          statusText: ja ? "エラー" : "Error",
+          title: ja ? "コンパイラの既知の不具合" : "Known compiler issue",
+          bigValue: "",
+          text: known.text,
+          linkUrl: known.linkUrl,
+          linkLabel: known.linkLabel,
+          detail: "",
+          raw: rawErr,
+          meta,
+          loc: null,
+        };
+      }
       const byteMatch = rawErr.match(/\(byte (\d+)\)/);
       const loc = byteMatch ? byteOffsetToLineCol(source, Number(byteMatch[1])) : null;
       const locLabel = loc
@@ -270,16 +403,14 @@ window.KotobaPlay = (function () {
           : `Line ${loc.line}, column ${loc.col} (byte ${loc.byteOffset})`)
         : "";
       const body = loc ? `${rawErr}\n\n${caretBlock(loc)}` : (rawErr || (ja ? "コンパイルに失敗しました。" : "Compilation failed."));
-      const meta = typeof compiled.compileMs === "number"
-        ? (ja
-          ? `この端末での実測: コンパイル ${compiled.compileMs.toFixed(0)} ms`
-          : `Measured on this device: compile ${compiled.compileMs.toFixed(0)} ms`)
-        : "";
       return {
         state: "error",
+        statusText: ja ? "エラー" : "Error",
         title: ja ? "コンパイルエラー" : "Compile error",
+        bigValue: "",
         text: body,
         detail: locLabel,
+        raw: rawErr,
         meta,
         loc,
       };
@@ -302,11 +433,14 @@ window.KotobaPlay = (function () {
       if (e && e.timeout) {
         return {
           state: "timeout",
-          title: ja ? "止まりました（時間切れ）" : "Stopped (timeout)",
+          statusText: ja ? "停止" : "Stopped",
+          title: ja ? "停止（時間切れ）" : "Stopped (timeout)",
+          bigValue: "",
           text: ja
             ? "実行が 5 秒を超えたため、Web Worker を終了しました。ページは固まりません。"
             : "Execution exceeded 5 seconds. The Web Worker was terminated so the page stays responsive.",
           detail: "",
+          raw: "",
           meta: ja
             ? `この端末での実測: コンパイル ${compiled.compileMs.toFixed(0)} ms`
             : `Measured on this device: compile ${compiled.compileMs.toFixed(0)} ms`,
@@ -325,38 +459,37 @@ window.KotobaPlay = (function () {
     if (!runRes.ok) {
       return {
         state: "error",
+        statusText: ja ? "エラー" : "Error",
         title: ja ? "エラー" : "Error",
+        bigValue: "",
         text: runRes.error || (ja ? "実行エラー" : "Runtime error."),
         detail: "",
+        raw: runRes.error || "",
         meta,
         loc: null,
       };
     }
 
-    const { printed, report } = parseStructuredReport(runRes.stdout || "");
+    const { printed, raw, report } = parseStructuredReport(runRes.stdout || "");
     const errText = (runRes.stderr || "").trim();
     if (runRes.exitCode !== 0) {
-      const trap = formatTrap(errText, printed, report, capNames, lang);
+      const trap = formatTrap(errText, printed, raw, report, capNames, lang);
       return { ...trap, meta, loc: null };
     }
 
-    const lines = [];
-    if (printed) lines.push(printed);
-    if (report && report.result !== null) {
-      lines.push(ja ? `結果: ${report.result}` : `Result: ${report.result}`);
-    } else if (!printed) {
-      lines.push(ja ? "（出力なし）" : "(no output)");
-    }
     const fuelText = report && report.fuelUsed !== null
       ? (ja
-        ? `燃料: ${report.fuelUsed.toLocaleString()} / ${report.initial.toLocaleString()}`
-        : `Fuel: ${report.fuelUsed.toLocaleString()} / ${report.initial.toLocaleString()}`)
+        ? `使った量 ${report.fuelUsed.toLocaleString()} / ${report.initial.toLocaleString()}`
+        : `Fuel used ${report.fuelUsed.toLocaleString()} / ${report.initial.toLocaleString()}`)
       : "";
     return {
       state: "ok",
+      statusText: ja ? "完了" : "Done",
       title: ja ? "結果" : "Result",
-      text: lines.join("\n"),
+      bigValue: report && report.result !== null ? report.result : "",
+      text: printed || (report && report.result !== null ? "" : (ja ? "（出力なし）" : "(no output)")),
       detail: fuelText,
+      raw: raw || "",
       meta,
       loc: null,
     };
@@ -385,9 +518,12 @@ window.KotobaPlay = (function () {
     encodeCode,
     decodeCode,
     byteOffsetToLineCol,
+    formatKnownCompileCrash,
     loadCompilerModule,
     loadCapabilityNames,
     compileAndRun,
+    renderResult,
+    markStale,
     cancelActive,
     setupThemeToggle,
   };

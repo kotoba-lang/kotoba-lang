@@ -22,18 +22,25 @@
   const prevBtn = document.getElementById("tour-prev");
   const nextBtn = document.getElementById("tour-next");
   const themeBtn = document.getElementById("theme-toggle");
-
   const editor = document.getElementById("tour-editor");
   const runBtn = document.getElementById("tour-run");
   const resetBtn = document.getElementById("tour-reset");
   const openPlayLink = document.getElementById("tour-open-play");
-  const statusEl = document.getElementById("tour-status");
-  const outputPanel = document.getElementById("tour-output");
-  const outputTitle = document.getElementById("tour-output-title");
-  const outputMeta = document.getElementById("tour-output-meta");
-  const outputPre = document.getElementById("tour-output-pre");
-  const outputDetail = document.getElementById("tour-output-detail");
-  const editorErrHint = document.getElementById("tour-editor-err-hint");
+
+  const outEls = {
+    panel: document.getElementById("tour-output"),
+    title: document.getElementById("tour-output-title"),
+    meta: document.getElementById("tour-output-meta"),
+    staleNote: document.getElementById("tour-output-stale"),
+    bigValue: document.getElementById("tour-output-value"),
+    pre: document.getElementById("tour-output-pre"),
+    link: document.getElementById("tour-output-link"),
+    detail: document.getElementById("tour-output-detail"),
+    rawWrap: document.getElementById("tour-output-raw"),
+    rawPre: document.getElementById("tour-output-raw-pre"),
+    errHint: document.getElementById("tour-editor-err-hint"),
+    status: document.getElementById("tour-status"),
+  };
 
   let activeIdx = 0;
   let baselineCode = "";
@@ -44,19 +51,21 @@
   }
 
   function resetOutput() {
-    outputPanel.setAttribute("data-state", "idle");
-    outputTitle.textContent = ja ? "結果" : "Output";
-    outputMeta.textContent = "";
-    outputPre.textContent = ja
+    outEls.panel.classList.remove("is-stale");
+    outEls.panel.setAttribute("data-state", "idle");
+    outEls.title.textContent = ja ? "結果" : "Output";
+    outEls.meta.textContent = "";
+    if (outEls.staleNote) outEls.staleNote.hidden = true;
+    if (outEls.bigValue) { outEls.bigValue.textContent = ""; outEls.bigValue.hidden = true; }
+    outEls.pre.textContent = ja
       ? "「実行」を押すと、この端末でコンパイルして動かします。"
       : "Press Run to compile and execute on this device.";
-    outputDetail.textContent = "";
-    outputDetail.hidden = true;
-    if (editorErrHint) {
-      editorErrHint.hidden = true;
-      editorErrHint.textContent = "";
-    }
-    statusEl.textContent = ja
+    outEls.pre.hidden = false;
+    if (outEls.link) outEls.link.hidden = true;
+    if (outEls.detail) { outEls.detail.textContent = ""; outEls.detail.hidden = true; }
+    if (outEls.rawWrap) { outEls.rawWrap.hidden = true; outEls.rawWrap.open = false; }
+    if (outEls.errHint) { outEls.errHint.hidden = true; outEls.errHint.textContent = ""; }
+    outEls.status.textContent = ja
       ? "準備完了（Ctrl/Cmd + Enter でも実行できます）。"
       : "Ready (press Ctrl/Cmd + Enter to run).";
   }
@@ -89,44 +98,27 @@
 
   async function execute() {
     runBtn.disabled = true;
-    if (editorErrHint) {
-      editorErrHint.hidden = true;
-      editorErrHint.textContent = "";
-    }
     try {
       const res = await KP.compileAndRun(editor.value, {
         lang,
-        onStatus: (msg) => { statusEl.textContent = msg; },
+        onStatus: (msg) => { outEls.status.textContent = msg; },
       });
-      outputPanel.setAttribute("data-state", res.state);
-      outputTitle.textContent = res.title;
-      outputMeta.textContent = res.meta || "";
-      outputPre.textContent = res.text;
-      if (res.detail) {
-        outputDetail.textContent = res.detail;
-        outputDetail.hidden = false;
-      } else {
-        outputDetail.textContent = "";
-        outputDetail.hidden = true;
-      }
-      if (res.loc && editorErrHint) {
-        editorErrHint.hidden = false;
-        editorErrHint.textContent = ja
-          ? `エラー位置: ${res.loc.line} 行目、${res.loc.col} 桁目 — ${res.loc.lineText.trim()}`
-          : `Error location: line ${res.loc.line}, col ${res.loc.col} — ${res.loc.lineText.trim()}`;
-      }
+      KP.renderResult(outEls, res, lang);
     } catch (err) {
-      outputPanel.setAttribute("data-state", "error");
-      outputTitle.textContent = ja ? "エラー" : "Error";
-      outputPre.textContent = err && err.message ? err.message : String(err);
-      outputMeta.textContent = "";
-      outputDetail.hidden = true;
+      KP.renderResult(outEls, {
+        state: "error",
+        statusText: ja ? "エラー" : "Error",
+        title: ja ? "エラー" : "Error",
+        bigValue: "",
+        text: err && err.message ? err.message : String(err),
+        detail: "",
+        raw: "",
+        meta: "",
+        loc: null,
+      }, lang);
     } finally {
       KP.cancelActive();
       runBtn.disabled = false;
-      statusEl.textContent = ja
-        ? "準備完了（Ctrl/Cmd + Enter でも実行できます）。"
-        : "Ready (press Ctrl/Cmd + Enter to run).";
     }
   }
 
@@ -145,7 +137,10 @@
     if (idx >= 0) showLesson(idx, false);
   });
 
-  editor.addEventListener("input", updateOpenPlayHref);
+  editor.addEventListener("input", () => {
+    updateOpenPlayHref();
+    KP.markStale(outEls, lang);
+  });
   editor.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
       ev.preventDefault();
