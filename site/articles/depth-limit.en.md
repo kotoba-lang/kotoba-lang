@@ -109,7 +109,7 @@ The first public preview of Amu is 2 MB. On an Apple Silicon Mac:
 brew install kotoba-lang/kotoba/amu
 ```
 
-Homebrew 6 also needs `brew tap kotoba-lang/kotoba && brew trust kotoba-lang/kotoba` first. The [release page](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.1) has the same build for `curl`, a Linux x86_64 build and the checksums. The preview is not signed or notarized. Then make a 1,024-function chain and time it:
+Homebrew 6 also needs `brew tap kotoba-lang/kotoba && brew trust kotoba-lang/kotoba` first. The [release page](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.2) has the same build for `curl`, a Linux x86_64 build and the checksums. The preview is not signed or notarized. Then make a 1,024-function chain and time it:
 
 ```sh
 {

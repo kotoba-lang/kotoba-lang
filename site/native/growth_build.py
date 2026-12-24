@@ -335,9 +335,7 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
         f"curl -fsSLO {lin['checksums']}\n"
         "grep x86_64-linux SHA256SUMS | sha256sum -c -\n"
         f"tar -xzf {Path(lin['url']).name}\n"
-        f"cd {lin['dir']}\n"
-        'KEXE_ALLOW=35,37,38,39 KEXE_CAP_RESOURCES_35="$PWD" KEXE_STACK_BYTES=8388608 ./amu compile "$PWD/examples/hello.kotoba" --output "$PWD/hello" --format static\n'
-        "chmod +x ./hello && KEXE_ALLOW=- KEXE_FUEL=1000000 KEXE_STRUCTURED_REPORT=1 ./hello"
+        f"./{lin['dir']}/amu run ./{lin['dir']}/examples/hello.kotoba"
     )
     verify_42 = (
         "cat <<'EOF' > /tmp/hello.kotoba\n"
@@ -367,7 +365,7 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
             + code_block(mac_curl, "sh", copy_lbl)
             + f'<h2>Linux x86_64（静的 ELF64、約 {lin["bytes"] // 100000 / 10:.1f} MB）</h2>'
             + code_block(lin_curl, "sh", copy_lbl)
-            + '<p class="meta">期待する出力: <code>{:status :ok :result 42 :fuel {:initial 1000000 :remaining 1000000}}</code>（終了コード 0）。環境変数なしの <code>preview.2</code> を準備中です。</p>'
+            + '<p class="meta"><code>42</code> と表示されます。<code>preview.1</code> で Linux 用に作ったプログラムは、作り直してください。その版は、一部のループで間違った数を返すことがありました（<a href="https://github.com/kotoba-lang/amu/issues/2002" rel="noreferrer">#2002</a>）。</p>'
             + '<h2>SHA-256 チェックサム</h2>'
             + '<div class="table-scroll" tabindex="0"><table><thead><tr><th>プラットフォーム</th><th class="num">バイト数</th><th>SHA-256</th></tr></thead><tbody>'
             + f'<tr><td>Apple Silicon macOS (arm64)</td><td class="num">{mac["bytes"]:,}</td><td><code>{mac["sha256"]}</code></td></tr>'
@@ -405,7 +403,7 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
             + code_block(mac_curl, "sh", copy_lbl)
             + f'<h2>Linux x86_64 (static ELF64, ~{lin["bytes"] // 100000 / 10:.1f} MB)</h2>'
             + code_block(lin_curl, "sh", copy_lbl)
-            + '<p class="meta">Expected output: <code>{:status :ok :result 42 :fuel {:initial 1000000 :remaining 1000000}}</code> (exit 0). A preview without environment variables is planned for preview.2.</p>'
+            + '<p class="meta">It prints <code>42</code>. If you built programs for Linux with <code>preview.1</code>, build them again: that version could give a wrong number in some loops (<a href="https://github.com/kotoba-lang/amu/issues/2002" rel="noreferrer">#2002</a>).</p>'
             + '<h2>SHA-256 checksums</h2>'
             + '<div class="table-scroll" tabindex="0"><table><thead><tr><th>Platform</th><th class="num">Bytes</th><th>SHA-256</th></tr></thead><tbody>'
             + f'<tr><td>Apple Silicon macOS (arm64)</td><td class="num">{mac["bytes"]:,}</td><td><code>{mac["sha256"]}</code></td></tr>'

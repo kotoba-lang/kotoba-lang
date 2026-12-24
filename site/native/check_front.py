@@ -170,6 +170,14 @@ def extract(claim, data):
     return [f"{statistics.median(r[q['field']] for r in rows if all(r[k] == v for k, v in w.items())) / q['scale']:.{q['digits']}f}" for w in q['where']]
 
 
+def released():
+    """The release that the site offers: one file for the front page and /install/."""
+    text = (ROOT / 'site/amu-release.edn').read_text()
+    files = {u.rsplit('/', 1)[1]: (int(n), digest) for u, n, digest in re.findall(r':url "([^"]+)".*?:bytes (\d+)\s+:sha256 "([0-9a-f]{64})"', text, re.S)}
+    need(len(files) == 2, 'release files', sorted(files))
+    return re.search(r':tag "([^"]+)"', text)[1], files
+
+
 def check_sources(texts, page_edn, online):
     doc = json.loads((FRONT / 'sources.json').read_text())
     bars = [f'{int(n) // 100}.{int(n) % 100:02d}' for n in re.findall(r':hundredths (\d+)', page_edn)]
@@ -182,9 +190,12 @@ def check_sources(texts, page_edn, online):
             data = fetch(f"https://raw.githubusercontent.com/{source['repository']}/{source['commit']}/{source['path']}")[1]
             need(hashlib.sha256(data).hexdigest() == source['sha256'], 'published result changed', name)
         elif 'release' in source and online:
-            assets = json.loads(fetch(f"https://api.github.com/repos/{source['repository']}/releases/tags/{source['release']}")[1])['assets']
-            sizes = [a['size'] for a in assets if a['name'].endswith('.tar.gz')]
-            need(sizes and all(round(n / 1e6) == 2 for n in sizes), 'download size', sizes); reports[name] = {'bytes': sizes}
+            tag, files = released()
+            assets = json.loads(fetch(f"https://api.github.com/repos/{source['repository']}/releases/tags/{tag}")[1])['assets']
+            sizes = {a['name']: a['size'] for a in assets if a['name'].endswith('.tar.gz')}
+            sums = dict(line.split()[::-1] for line in fetch(next(a['browser_download_url'] for a in assets if a['name'] == 'SHA256SUMS'))[1].decode().splitlines() if line.strip())
+            need({n: (size, sums[n]) for n, size in sizes.items()} == files, 'site/amu-release.edn differs from the release', tag)
+            need(all(round(n / 1e6) == 2 for n in sizes.values()), 'download size', sizes); reports[name] = {'release': tag, 'bytes': sizes}
         for label, claim in source['values'].items():
             if data is not None: need(extract(claim, data) == claim['values'], 'value differs from the published result', name, label)
             for key, numbers in claim['shown'].items():
@@ -195,6 +206,7 @@ def check_sources(texts, page_edn, online):
                         for tag in TAGS: need(n in texts[tag][key].replace('\u200e', ''), 'number missing from the page', tag, key, n)
                         covered[key].update(re.findall(r'\d[\d.,]*\d|\d', n))
         reports.setdefault(name, {})['readAgain'] = data is not None or bool(reports.get(name))
+    for tag in TAGS: need(released()[0] in texts[tag]['demo-below'], 'the front page names another release', tag)
     allowed = doc['notMeasurements']['allowed']
     for key, text in texts['en'].items():
         numbers = set(re.findall(r'\d[\d.,]*\d|\d', re.sub(r'https?://\S+', '', text)))
@@ -209,6 +221,7 @@ def check_sample(page_edn, amu):
         name = command.split()[-1]; need(command == 'amu run ' + name, 'sample command'); write_bytes(Path(tmp) / name, (FRONT / 'shout.kotoba').read_bytes())
         call = lambda *args: subprocess.run([str(amu), *args], cwd=tmp, capture_output=True, timeout=60)
         version, checked, ran = call('--version'), call('check', name), call('run', name)
+    need(released()[0] in version.stdout.decode().split(), 'another release of amu', version.stdout)
     need(checked.returncode == 0, 'sample does not check', checked.stderr[-200:])
     printed = (ran.stdout + ran.stderr).decode().strip()
     need(printed == output and ran.returncode != 0, 'sample output differs from the page', printed)
@@ -275,6 +288,8 @@ def check_build(build, amu=None, online=False):
         need([shape(r) for r in fixed] == [shape(r) for r in corrections('en')], 'corrections differ from English', tag)
         need([h for r in fixed for h in re.findall(r'href="([^"]+)"', r[3])] == [bilingual(tag, 'play/'), prefix(tag)], 'correction links', tag)
         compare(old[tag], uncorrected(read(overview(tag)), tag), tag, 'overview', x['embench-note'])
+    release, archives = released()
+    for name in ('install/index.html', 'ja/install/index.html'): need(all(v in read(name) for v in (release, *(d for _, d in archives.values()))), 'installation page names another release', name)
     # Links of both kinds of pages lead somewhere, fragments included.
     names = set(files)
     for name in receipt['frontPages']:

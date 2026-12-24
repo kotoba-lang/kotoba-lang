@@ -109,7 +109,7 @@ Amu の最初の公開プレビュー版は 2 MB です。Apple Silicon の Mac 
 brew install kotoba-lang/kotoba/amu
 ```
 
-Homebrew 6 では、先に `brew tap kotoba-lang/kotoba && brew trust kotoba-lang/kotoba` を実行してください。`curl` で入れる手順、Linux x86_64 版、チェックサムは[リリースのページ](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.1)にあります。このプレビュー版には、署名も Apple の公証もありません。続けて、1,024 個の関数の鎖を作って測ってみてください。
+Homebrew 6 では、先に `brew tap kotoba-lang/kotoba && brew trust kotoba-lang/kotoba` を実行してください。`curl` で入れる手順、Linux x86_64 版、チェックサムは[リリースのページ](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.2)にあります。このプレビュー版には、署名も Apple の公証もありません。続けて、1,024 個の関数の鎖を作って測ってみてください。
 
 ```sh
 {
