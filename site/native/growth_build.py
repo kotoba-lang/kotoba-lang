@@ -279,6 +279,12 @@ def page_shell(lang: str, canonical: str, en_url: str, ja_url: str, title: str, 
     docs_href = "/ja/docs/amu/" if ja else "/docs/amu/"
     install_href = "/ja/install/" if ja else "/install/"
     blog_href = "/ja/blog/" if ja else "/blog/"
+    home_href = "/ja/" if ja else "/"
+    cur_install = ' aria-current="page"' if canonical in ("/install/", "/ja/install/") else ""
+    cur_blog = ' aria-current="page"' if "/blog/" in canonical else ""
+    cur_en = ' aria-current="page"' if not ja else ""
+    cur_ja = ' aria-current="page"' if ja else ""
+    install_label = "導入" if ja else "Install"
     return (
         f'<!DOCTYPE html>\n<html lang="{lang}"><head>'
         '<meta charset="utf-8">'
@@ -292,18 +298,18 @@ def page_shell(lang: str, canonical: str, en_url: str, ja_url: str, title: str, 
         f'<link rel="alternate" hreflang="x-default" href="https://kotoba-lang.org{en_url}">'
         '<link rel="alternate" type="application/atom+xml" title="Kotoba Blog" href="https://kotoba-lang.org/feed.xml">'
         f'<style>{PAGE_CSS}</style></head><body>'
-        f'<header><a class="brand" href="{"/ja/" if ja else "/"}">Kotoba</a>'
+        f'<header><a class="brand" href="{home_href}">Kotoba</a>'
         '<nav aria-label="Primary">'
         f'<a href="{play_href}">Play</a>'
-        f'<a href="{install_href}"{" aria-current=\"page\"" if canonical in ("/install/", "/ja/install/") else ""}>{"導入" if ja else "Install"}</a>'
+        f'<a href="{install_href}"{cur_install}>{install_label}</a>'
         f'<a href="{docs_href}">Docs</a>'
-        f'<a href="{blog_href}"{" aria-current=\"page\"" if "/blog/" in canonical else ""}>Blog</a>'
+        f'<a href="{blog_href}"{cur_blog}>Blog</a>'
         '<a href="https://github.com/kotoba-lang/amu" rel="noreferrer">GitHub</a>'
-        f'<a lang="en" hreflang="en" href="{en_url}"{" aria-current=\"page\"" if not ja else ""}>EN</a>'
-        f'<a lang="ja" hreflang="ja" href="{ja_url}"{" aria-current=\"page\"" if ja else ""}>日本語</a>'
+        f'<a lang="en" hreflang="en" href="{en_url}"{cur_en}>EN</a>'
+        f'<a lang="ja" hreflang="ja" href="{ja_url}"{cur_ja}>日本語</a>'
         '</nav></header>'
         f'<main id="main">{body_html}</main>'
-        f'<footer><a href="{"/ja/" if ja else "/"}">Kotoba</a> · '
+        f'<footer><a href="{home_href}">Kotoba</a> · '
         '<a href="/feed.xml">Atom feed</a> · '
         '<a href="https://github.com/kotoba-lang/amu" rel="noreferrer">kotoba-lang/amu</a> · '
         '<a href="https://github.com/kotoba-lang/kotoba-lang" rel="noreferrer">kotoba-lang/kotoba-lang</a> · '
