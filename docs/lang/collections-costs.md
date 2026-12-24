@@ -38,7 +38,7 @@ This is what the native compiler does for `[:map K V]` and `[:set T]`. n is the 
 - **Written out in the source** a map has at most 31 entries and a set at most 32 items (`lang/limits.edn`). The compiler
   must refuse more and say how many there are. This is a limit of the text, not of the value.
 - **A value that grows has no limit of its own.** A run still ends when its resources are used up. In Amu each changed
-  map or set is one vector, and a run can make 4,194,304 of them on Linux and macOS and 524,288 on wasm32.
+  map or set is new memory: about 2.6 to 4.1 million `assoc` on Linux and macOS, 160,000 to 510,000 on Wasm.
 - Some implementations still stop at one more (the reference interpreter, `kotoba-script` and the browser page). They
   do not follow this yet.
 
