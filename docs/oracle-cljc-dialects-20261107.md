@@ -38,8 +38,9 @@ oracle is first used, then record that evidence with the date.
   `:clj`, Squint and Cherry use `:cljs`.
 - Macros run in different environments with different APIs, so the same source
   still needs a separate test per dialect.
-- Kotoba's reader does not read `#?@`, so source meant for Kotoba and an oracle
-  should avoid it (see `AGENTS.md`).
+- Not every reader handles `#?@` the same way, so source meant for Kotoba and an
+  oracle should avoid it (see `AGENTS.md`). Amu itself reads it (measured
+  2026-12-25, `:reader-spellings` in `lang/surface-status.edn`).
 - The suggested starting set was Clojure, ClojureScript and Basilisp, with jank
   and ClojureDart added later to find incompatibilities step by step.
 
