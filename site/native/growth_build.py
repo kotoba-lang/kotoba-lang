@@ -64,6 +64,7 @@ th{background:var(--surface);font-weight:650}
 tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;white-space:nowrap}
 footer{max-width:52rem;margin:0 auto;padding:1.5rem 1rem 2.5rem;border-top:1px solid var(--border);color:var(--muted);font-size:.9rem}
+@media(max-width:600px){pre code.language-text{white-space:pre-wrap;overflow-wrap:anywhere}}
 @media(max-width:480px){header{padding:.85rem}main{padding:1.25rem .85rem 2.5rem}th,td{padding:.45rem .55rem}}
 """
 
