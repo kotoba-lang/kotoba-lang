@@ -6,8 +6,9 @@ treated as `.cljc` for oracle runs. JVM Clojure, Babashka, Basilisp and the othe
 `.cljc` readers do not read the `.cljk` extension, so this copies SRC to a new
 empty DEST and renames each `.cljk` file. It is a byte stager: file contents are
 copied unchanged, it resolves no namespace, compiles nothing and runs nothing, and
-it renders no verdict. It is a local one-off tool, not for CI, gates, builds or
-runtime paths, and the native route never depends on it.
+it renders no verdict. It serves one-off local runs and the oracle job in CI
+(KOTOBA-354), not gates, builds or runtime paths, and the native route never
+depends on it.
 
 Target extension per file, in this order:
   1. a name ending `.clj.cljk` or `.cljs.cljk` loses `.cljk` (the platform

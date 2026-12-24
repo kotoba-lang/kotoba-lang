@@ -137,7 +137,7 @@ CIDs, outputs) when porting a construct or checking cljk/edn-sugar vs pure
   them. Hosted-tooling jobs are not required checks until the owner decides.
 - `scripts/oracle-stage-cljc.py SRC DEST` stages a copy of a tree with `.cljk` renamed to `.cljc` (or the extension
   recorded in `cljk-origin.edn`) so the JVM, Babashka and Basilisp can read it. It is a byte stager for local one-off
-  oracle runs only; see `docs/oracle-stage-cljc.md`.
+  oracle runs and for the non-required oracle job `oracle-cljc.yml` (KOTOBA-354); see `docs/oracle-stage-cljc.md`.
 - Policy and plan: ADR `adr-2611071200-cljk-oracle-cljc-standard` (com-junkawasaki/root `90-docs/adr/`), tracked in
   Linear JUN-579 and JUN-967 to JUN-973. cljk sources follow standard cljc; cljc itself is not customised. Moving
   the `:kotoba/*` namespace attribute-map keys to a quoted spelling (JUN-967 to JUN-969) is a plan, not yet
