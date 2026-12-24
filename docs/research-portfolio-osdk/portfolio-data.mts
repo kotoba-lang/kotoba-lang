@@ -1,4 +1,4 @@
-// Primary-Source Research Portfolio Baseline (Wave 1 Synced 2026-12-16)
+// Primary-Source Research Portfolio Baseline (Wave 1 Synced 2026-12-24)
 // 1:1 isomorphic to lang/research-portfolio-ontology.kotoba.
 //
 // Scope: owned GitHub orgs only (kotoba-lang, network-awai, cloud-itonami,
@@ -22,9 +22,9 @@ export const RESEARCH_SITES: readonly ResearchSite[] = [
     owningOrg: "network-awai",
     researchIndexUrl: "https://awai.network/research/",
     hasResearchIndex: true,
-    asOfDate: "2026-12-16",
+    asOfDate: "2026-12-24",
     siteSummary:
-      "Has live /research/ hub with 4 sufficient storage/methodology/MCP dApps entries, 11 insufficient themes (including newly landed /research/network-protocol/ #421/#450, /research/identity-auth-web3/ #428, ADR-0011 Android 17 synced /network/{readiness,anatomy,os}/ with 0 retired-premise drift, and cross-linked /research/{runtime,languages,security}/ #450), and 7 missing core mission tracks.",
+      "Has live /research/ hub with 4 sufficient storage/methodology/MCP dApps entries, 13 insufficient themes (including /research/worktree-storage/, /research/value-chain/ #520, newly landed /research/network-protocol/ #421/#450, /research/identity-auth-web3/ #428, ADR-0011 Android 17 synced /network/{readiness,anatomy,os}/ with 0 retired-premise drift, and cross-linked /research/{runtime,languages,security}/ #450), and 7 missing core mission tracks.",
   },
   {
     siteId: "site/kotoba-lang-org",
@@ -33,9 +33,9 @@ export const RESEARCH_SITES: readonly ResearchSite[] = [
     owningOrg: "kotoba-lang",
     researchIndexUrl: "https://kotoba-lang.org/research/",
     hasResearchIndex: true,
-    asOfDate: "2026-12-16",
+    asOfDate: "2026-12-24",
     siteSummary:
-      "Publishes bilingual /research/ portfolio index (KOTOBA-1054 Wave 1) alongside /research/disk-format-filesystem-20261201/ and /ns/kotoba/ (Phase 3 lang/claims.kotoba cutover #961); 5 sufficient themes, 9 insufficient themes (Wave 6 maturity #973 & Amu SIMD #979 landed), and 8 missing foundational tracks.",
+      "Publishes bilingual /research/ portfolio index (KOTOBA-1054 Wave 1) alongside /research/disk-format-filesystem-20261201/ and /ns/kotoba/ (Phase 3 lang/claims.kotoba cutover #961); 5 sufficient themes, 11 insufficient themes (Wave 6 maturity #973, Amu SIMD #979, and the git-worktree-disk #1021 and twelve-model #1020 articles landed), and 8 missing foundational tracks.",
   },
 ];
 
@@ -459,6 +459,53 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
       "Synced to ADR-0011 Awai OS Android 17 Cuttlefish + 7735HS RC 132 in network-awai-apex#450 (0 retired-premise drift); Cell recovery and Web Bridge validation remain open.",
   },
   {
+    themeId: "theme/awai-worktree-storage-and-search",
+    themeKey: "awai:worktree-storage-and-search",
+    displayName: "Git / Worktree Storage & Agent Search",
+    siteId: "site/awai-network",
+    pillarId: "pillar/storage-and-data-layouts",
+    sufficiencyStatus: "insufficient",
+    evidenceTier: "e2",
+    hasPublicPage: true,
+    publicUrl: "https://awai.network/research/worktree-storage/",
+    retiredPremiseDrift: false,
+    vmPremise: "not-applicable",
+    owningRepos: ["network-awai/network-awai-apex"],
+    linearRefs: ["AWAI-4552", "AWAI-4545", "AWAI-4564"],
+    observedDate: "2026-12-24",
+    knownDefeats: [
+      "Measured on one Mac at load average 320-474, so the timings are not quiet-host qualified",
+      "The 100%-completion value of the sqlite-fts5 arm is a linear projection, not a measurement",
+      "APFS reflink savings across worktrees and a 3rd-party audit remain unmeasured",
+    ],
+    dependsOnTheme: ["theme/awai-benchmark-methodology"],
+    themeSummary:
+      "Published A/B comparison of sqlite-fts5 and awaifs-wal v2 path search over 400+ repositories and worktrees, with raw JSON receipts (network-awai-apex, AWAI-4552); a quiet-host repeat and a fully measured baseline arm remain open.",
+  },
+  {
+    themeId: "theme/awai-value-chain-and-supply-chain",
+    themeKey: "awai:value-chain-and-supply-chain",
+    displayName: "Value Chain: Who Receives Each $100",
+    siteId: "site/awai-network",
+    pillarId: "pillar/economy-society-and-epistemics",
+    sufficiencyStatus: "insufficient",
+    evidenceTier: "e2",
+    hasPublicPage: true,
+    publicUrl: "https://awai.network/research/value-chain/",
+    retiredPremiseDrift: false,
+    vmPremise: "not-applicable",
+    owningRepos: ["network-awai/network-awai-apex"],
+    linearRefs: ["AWAI-4546", "AWAI-4585"],
+    observedDate: "2026-12-24",
+    knownDefeats: [
+      "The awai-animeka and awai-app chains are design targets (assumed_design), not measurements",
+      "The Roblox store toll of 25.0 is an estimated blend, kept separate from the observed DevEx 22.1",
+    ],
+    dependsOnTheme: ["theme/awai-economy"],
+    themeSummary:
+      "Published comparison of six value chains normalized to $100, separating observed, estimated and assumed figures, with raw data awai.value-chain-supply-chain.osdk.v1 (network-awai-apex#520); measured capture for the Awai chains remains open.",
+  },
+  {
     themeId: "theme/awai-overlay-networking-and-privacy-transport",
     themeKey: "awai:overlay-networking-and-privacy-transport",
     displayName: "Overlay Networking & Quiet-by-Design Privacy Transport",
@@ -809,6 +856,53 @@ export const RESEARCH_THEMES: readonly ResearchTheme[] = [
     dependsOnTheme: ["theme/kotoba-ontology-as-code-v1"],
     themeSummary:
       "Wave 1 bilingual /research/ index page published on kotoba-lang.org (KOTOBA-1054), resolving the 404 index bottleneck while standalone article routes remain Wave 2 work.",
+  },
+  {
+    themeId: "theme/kotoba-git-worktree-disk-oac",
+    themeKey: "kotoba:git-worktree-disk-oac",
+    displayName: "Git / Worktree Disk Use as Ontology-as-Code",
+    siteId: "site/kotoba-lang-org",
+    pillarId: "pillar/storage-and-data-layouts",
+    sufficiencyStatus: "insufficient",
+    evidenceTier: "e2",
+    hasPublicPage: true,
+    publicUrl: "https://kotoba-lang.org/research/git-worktree-disk-oac-20261220/",
+    retiredPremiseDrift: false,
+    vmPremise: "not-applicable",
+    owningRepos: ["kotoba-lang/kotoba-lang"],
+    linearRefs: ["AWAI-4552"],
+    observedDate: "2026-12-24",
+    knownDefeats: [
+      "Same loaded single-host measurement as the awai.network page, so it is not independent evidence",
+      "The 34.2 GiB / 15 h baseline is projected and was not measured to 100%",
+      "The completion summary and the daemon log differ by 4,132 indexed files",
+    ],
+    dependsOnTheme: ["theme/kotoba-disk-format-and-ipld-layouts"],
+    themeSummary:
+      "Bilingual article on worktree disk use and path search with limits and falsification criteria (kotoba-lang#1021); a quiet-host repeat and APFS reflink measurements remain open.",
+  },
+  {
+    themeId: "theme/kotoba-oac-twelve-model-comparison",
+    themeKey: "kotoba:oac-twelve-model-comparison",
+    displayName: "Ontology-as-Code & Action Security Across Twelve Models",
+    siteId: "site/kotoba-lang-org",
+    pillarId: "pillar/ontology-and-type-systems",
+    sufficiencyStatus: "insufficient",
+    evidenceTier: "e1",
+    hasPublicPage: true,
+    publicUrl: "https://kotoba-lang.org/research/ontology-as-code-12-models-20261220/",
+    retiredPremiseDrift: false,
+    vmPremise: "not-applicable",
+    owningRepos: ["kotoba-lang/kotoba-lang"],
+    linearRefs: ["KOTOBA-1054"],
+    observedDate: "2026-12-24",
+    knownDefeats: [
+      "Qualitative comparative design (:proposed), not a score, ranking or completed proof",
+      "Lean suites were not re-run locally and no unified runtime or distributed benchmark was measured",
+    ],
+    dependsOnTheme: ["theme/kotoba-ontology-as-code-v1"],
+    themeSummary:
+      "Bilingual comparison of six practical and six derived ontology models by primitive, action and explicit limit (kotoba-lang#1020); common test vectors across the models remain open.",
   },
   {
     themeId: "theme/kotoba-compiler-and-runtime-benchmarks",
@@ -1294,6 +1388,37 @@ export const EVIDENCE_ARTIFACTS: readonly EvidenceArtifact[] = [
       "Published /research/identity-auth-web3/ comparison & computable OSDK scoring (Passkey/WebAuthn/DID/EIP-6963/ERC-1271/ERC-6492, ADR-0028 #429-#431).",
   },
   {
+    evidenceId: "ev/awai-worktree-storage-ab",
+    displayName: "Worktree Storage & Search A/B Receipts (2026-12-20)",
+    themeId: "theme/awai-worktree-storage-and-search",
+    evidenceTier: "e2",
+    qualified: false,
+    observedDate: "2026-12-20",
+    sourceRef: "network-awai/network-awai-apex#f7492ec:/research/worktree-storage/",
+    knownDefeats: [
+      "Measured on one Mac at load average 320-474, so the timings are not quiet-host qualified",
+      "The 100%-completion value of the sqlite-fts5 arm is a linear projection, not a measurement",
+      "APFS reflink savings across worktrees and a 3rd-party audit remain unmeasured",
+    ],
+    evidenceSummary:
+      "Published A/B comparison of sqlite-fts5 and awaifs-wal v2 path search over 400+ repositories and worktrees, with raw JSON receipts (network-awai-apex, AWAI-4552); a quiet-host repeat and a fully measured baseline arm remain open.",
+  },
+  {
+    evidenceId: "ev/awai-value-chain-dataset",
+    displayName: "Value Chain Dataset (2026-12-21)",
+    themeId: "theme/awai-value-chain-and-supply-chain",
+    evidenceTier: "e2",
+    qualified: false,
+    observedDate: "2026-12-21",
+    sourceRef: "network-awai/network-awai-apex#520:/research/value-chain/",
+    knownDefeats: [
+      "The awai-animeka and awai-app chains are design targets (assumed_design), not measurements",
+      "The Roblox store toll of 25.0 is an estimated blend, kept separate from the observed DevEx 22.1",
+    ],
+    evidenceSummary:
+      "Published comparison of six value chains normalized to $100, separating observed, estimated and assumed figures, with raw data awai.value-chain-supply-chain.osdk.v1 (network-awai-apex#520); measured capture for the Awai chains remains open.",
+  },
+  {
     evidenceId: "ev/kotoba-oac-v1-conformance",
     displayName: "kotoba/oac/v1 Core Ontology, Phase 3 Claims Cutover & Amu-Native Conformance",
     themeId: "theme/kotoba-ontology-as-code-v1",
@@ -1396,6 +1521,37 @@ export const EVIDENCE_ARTIFACTS: readonly EvidenceArtifact[] = [
     ],
     evidenceSummary:
       "Wave 6 consolidated Engineering Readiness Kotoba 86.54 / Amu 86.27 / AIUEOS 59.94 (#973), 24/24 native suites (#971), Gate J Cuttlefish oracle (aiueos#550, 93/93 10-gate P5 readiness), and 150-declaration OaC gap accounting; real-device P5 boot unverified.",
+  },
+  {
+    evidenceId: "ev/kotoba-git-worktree-disk-article",
+    displayName: "Git / Worktree Disk Article & Receipts (2026-12-20)",
+    themeId: "theme/kotoba-git-worktree-disk-oac",
+    evidenceTier: "e2",
+    qualified: false,
+    observedDate: "2026-12-20",
+    sourceRef: "kotoba-lang/kotoba-lang#1021:/research/git-worktree-disk-oac-20261220/",
+    knownDefeats: [
+      "Same loaded single-host measurement as the awai.network page, so it is not independent evidence",
+      "The 34.2 GiB / 15 h baseline is projected and was not measured to 100%",
+      "The completion summary and the daemon log differ by 4,132 indexed files",
+    ],
+    evidenceSummary:
+      "Bilingual article on worktree disk use and path search with limits and falsification criteria (kotoba-lang#1021); a quiet-host repeat and APFS reflink measurements remain open.",
+  },
+  {
+    evidenceId: "ev/kotoba-oac-twelve-model-article",
+    displayName: "Twelve-Model Comparison Article (2026-12-20)",
+    themeId: "theme/kotoba-oac-twelve-model-comparison",
+    evidenceTier: "e1",
+    qualified: false,
+    observedDate: "2026-12-20",
+    sourceRef: "kotoba-lang/kotoba-lang#1020:/research/ontology-as-code-12-models-20261220/",
+    knownDefeats: [
+      "Qualitative comparative design (:proposed), not a score, ranking or completed proof",
+      "Lean suites were not re-run locally and no unified runtime or distributed benchmark was measured",
+    ],
+    evidenceSummary:
+      "Bilingual comparison of six practical and six derived ontology models by primitive, action and explicit limit (kotoba-lang#1020); common test vectors across the models remain open.",
   },
 ];
 
@@ -1925,7 +2081,7 @@ export const CROSS_SITE_BRIDGES: readonly CrossSiteBridge[] = [
 
 export const RESEARCH_PORTFOLIO_DATASET: ResearchPortfolioDataset = {
   schemaVersion: "kotoba.research-portfolio-osdk/v1",
-  asOf: "2026-12-16",
+  asOf: "2026-12-24",
   sites: RESEARCH_SITES,
   pillars: RESEARCH_PILLARS,
   themes: RESEARCH_THEMES,

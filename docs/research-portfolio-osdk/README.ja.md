@@ -32,10 +32,10 @@
   - `:sufficient` = `10000`
   - `:insufficient` = `:e2` `3500` / `:e1` `2000` / `:e0` `1000`（ただし `retiredPremiseDrift=true` は上限 `1500`）
   - `:missing` = `0`
-- **2026-12-16 Wave 1 確定スナップショット（[`computed.json`](computed.json)）**:
-  - 全体 44 テーマ: `sufficient=9`, `insufficient=20`, `missing=15`, `overallMaturityBp=3182`
-  - `awai.network`（22 テーマ）: `4 / 11 / 7`, `maturityBp=3000`, `/research/` あり, `retiredPremiseDrift=0`（`network-awai-apex#421/#428/#446/#450` 反映）
-  - `kotoba-lang.org`（22 テーマ）: `5 / 9 / 8`, `maturityBp=3364`, `/research/` あり（`KOTOBA-1054` Wave 1 索引追加）, `retiredPremiseDrift=0`
+- **2026-12-24 同期スナップショット（[`computed.json`](computed.json)）**:
+  - 全体 48 テーマ: `sufficient=9`, `insufficient=24`, `missing=15`, `overallMaturityBp=3177`
+  - `awai.network`（24 テーマ）: `4 / 13 / 7`, `maturityBp=3042`, `/research/` あり, `retiredPremiseDrift=0`（`network-awai-apex#421/#428/#446/#450` 反映）
+  - `kotoba-lang.org`（24 テーマ）: `5 / 11 / 8`, `maturityBp=3313`, `/research/` あり（`KOTOBA-1054` Wave 1 索引追加）, `retiredPremiseDrift=0`
   - Cross-Site Bridge（12 本）: `linked=0`, `partial=6`, `disconnected=6`（`activeOrPartialBp=5000`）
   - ギャップ（22 件）: 自律実行可能 `19` 件 / `requiresOwner: true` `3` 件（Wave 1: 8 / Wave 2: 7 / Wave 3: 7）
 
@@ -43,9 +43,9 @@
 
 - [`ontology.mts`](ontology.mts): `OsdkObjectTypeDef` / `OsdkLinkTypeDef` / `OsdkActionTypeDef` および 7 不変条件仕様
 - [`portfolio-data.mts`](portfolio-data.mts): 2 サイト・12 ピラー・44 テーマ・13 根拠・21 ギャップ・12 ブリッジの一次観測データ
-- [`compute.mts`](compute.mts): S-form 44/44 パリティ検査、7 不変条件検証、`maturityBp` 算出、TOC/Dijkstra ランキング、`--write` / `--check` 実行器
+- [`compute.mts`](compute.mts): S-form 48/48 パリティ検査、7 不変条件検証、`maturityBp` 算出、TOC/Dijkstra ランキング、`--write` / `--check` 実行器
 - [`computed.json`](computed.json): `--write` で生成される決定論的スナップショット
-- [`research-portfolio.test.mts`](research-portfolio.test.mts): 正例・44/44 パリティ・8 種 Fail-Closed 負例テスト
+- [`research-portfolio.test.mts`](research-portfolio.test.mts): 正例・48/48 パリティ・8 種 Fail-Closed 負例テスト
 
 ```text
 # 1. 既存コア OaC 適合性検証
@@ -54,7 +54,7 @@ bb scripts/check-ontology-as-code-conformance.bb check
 # 2. Research Portfolio S-form OaC 適合性検証（正例 2 + 負例 10）
 bb scripts/check-research-portfolio-oac.bb check
 
-# 3. OSDK 決定論的評価 & computed.json ゼロドリフト検証（44/44 S-form パリティ）
+# 3. OSDK 決定論的評価 & computed.json ゼロドリフト検証（48/48 S-form パリティ）
 node docs/research-portfolio-osdk/compute.mts --check
 
 # 4. OSDK 正例・負例 Fail-Closed テストスイート

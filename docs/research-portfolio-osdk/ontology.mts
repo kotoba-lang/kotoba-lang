@@ -213,7 +213,7 @@ const reqStrArr = (description: string): OsdkPropertyDef => ({ type: "string[]",
 export const RESEARCH_PORTFOLIO_OSDK_SCHEMA: ResearchPortfolioOntologySchema = {
   schemaVersion: "kotoba.research-portfolio-osdk/v1",
   oacSourcePath: "lang/research-portfolio-ontology.kotoba",
-  asOf: "2026-12-16",
+  asOf: "2026-12-24",
   typedCidKinds: [":cid/research-theme", ":cid/research-gap", ":cid/research-snapshot"],
   objectTypes: {
     ResearchSite: {
