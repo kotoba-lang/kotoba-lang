@@ -10,7 +10,7 @@ window.KotobaPlay = (function () {
   const COMPILE_TIMEOUT_MS = 30000;
   const SLOW_COMPILE_NOTICE_MS = 3000;
   const RUN_TIMEOUT_MS = 5000;
-  const DEFAULT_FUEL = 500000;
+  const DEFAULT_FUEL = 100000000;
 
   let cachedModule = null;
   let cachedCapNames = null;
@@ -426,8 +426,8 @@ window.KotobaPlay = (function () {
 
     if (onStatus) {
       onStatus(ja
-        ? "Web Worker で Wasm を実行中（上限 5 秒、fuel 500,000）…"
-        : "Running compiled Wasm in Web Worker (5 s timeout, 500,000 fuel)…");
+        ? `Web Worker で Wasm を実行中（上限 5 秒、fuel ${fuel.toLocaleString()}）…`
+        : `Running compiled Wasm in Web Worker (5 s timeout, ${fuel.toLocaleString()} fuel)…`);
     }
     let runRes;
     try {
