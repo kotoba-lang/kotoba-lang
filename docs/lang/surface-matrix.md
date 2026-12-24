@@ -8,7 +8,7 @@ Check: `kbb -M:surface-matrix --check`
 |---|---|
 | surface-status version | 1 |
 | profile version | 6 |
-| as-of | 2026-12-18 |
+| as-of | 2026-12-25 |
 | authority ADR | `docs/adr/ADR-kotoba-language-surface-status.md` |
 
 WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source.
@@ -61,9 +61,9 @@ WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source
 | `computed-module-constant` | `implemented` | compiler |  |
 | `data-host-argument` | `implemented-partial` | compiler-host-cljs, compiler-host-jvm, kotoba-wasm |  |
 | `dataspace` | `implemented-partial` | compiler | Source forms make coordination native without making assertion data authoritative. Explicit facet enter/leave is the safe current lifecycle surface. |
-| `declaration-metadata` | `implemented-partial` | compiler | Reader skips ^meta without shifting defn/def/defrecord/defprotocol; ^:private and {:private true} on a defn are honoured: named in :export they are refused E2008, and across modules E6004. |
+| `declaration-metadata` | `implemented` | compiler | Reader skips ^meta without shifting defn/def/defrecord/defprotocol; ^:private and {:private true} on a defn are honoured: named in :export they are refused E2008, and across modules E6004. |
 | `dynamic-arity-apply` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
-| `element-type-polymorphism` | `implemented-partial` | compiler | A generic with [:set :any]-style parameters may return an :any collection, settled per call to the concrete element type (kotoba.lang.stdlib-set). A generic cannot be exported (E2183), there is no type variable, and nth / first / into refuse a [:set :keyword] (E2104). |
+| `element-type-polymorphism` | `implemented` | compiler | A generic with [:set :any]-style parameters may return an :any collection, settled per call to the concrete element type (kotoba.lang.stdlib-set). A library may export a generic (amu#1959; kotoba.lang.stdlib-set exports union / difference / intersection / subset? / superset? since 2026-12-18), an entry module may not (E2183, intentional), and there is no type variable. Nested collection element types ([:set [:map ..]]) are refused E2105 at 6c39b767 (gap node amu-nested-collection-element-types). nth / first / into refused a [:set :keyword] (E2104) at ab7bdea5; at ea6ccf52 nth and first accept it (into not probed). |
 | `filter-function` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
 | `first-class-closure-values` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm | Public [:fn [parameter-types result-type] ...] contracts cross project-module boundaries; parameters are intentionally i64-only in the first ABI-neutral profile. Computed heads remain explicit, while their result descriptor is inferred from a closed consumer or return context and stays explicit only when ambiguous. |
 | `inline-fn-callbacks` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
@@ -82,6 +82,7 @@ WBS: **T2.2**. Disposition meanings live under `:dispositions` in the EDN source
 | `portable-value-model` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm | Primary Wasm preserves literal IDs while dynamic string results use allocation-checked descriptors with canonical content IDs; primary CLJS uses native immutable strings and symbols; compiler uses a distinct typed symbol value kind and checked dynamic construction, and its string operations share the UTF-8 byte-boundary contract. |
 | `protocol-and-record-dispatch` | `implemented-partial` | compiler, kir, kotoba-cljs, kotoba-wasm, wasm32 |  |
 | `pure-s-expression-core` | `implemented-partial` | compiler | ADR-544 step 1 pure heads, admitted by the frontend as desugars onto primitives it already had, so nothing new reaches a backend. They carry no authority of their own: perform resolves through the same capability registry as cap-call, contributes the same effect row, and is refused by the same :pure-product head set; ref takes one simple symbol and evaluates to it, which is naming a definition and not dereferencing a content address. The grammar authority admits the same four (`:sugar :pure-s-expression-core`), carried to all five copies in the 2026-09-06 wave. |
+| `reader-spellings` | `intentional-semantic-simplification` |  | Shared source that a .cljc oracle also reads should still avoid #?@; see AGENTS.md. |
 | `record-schema-values` | `implemented-partial` | compiler, kotoba-kir, kotoba-wasm |  |
 | `reduce-function` | `implemented-partial` | compiler, kotoba-cljs, kotoba-wasm |  |
 | `reduce-over-typed-set` | `not-yet-implemented` |  | Frontend `reduce` over typed sets remains :not-yet-implemented; bounded library folds (reduce-doc-i64-set, reduce-doc-set-union, reduce-i64-bounded) verified natively in native/test/kotoba/lang/stdlib_map_set_algo_test.kotoba (amu 82e89490, 2026-12-15). |

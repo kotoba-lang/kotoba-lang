@@ -25,8 +25,8 @@ Target extension, per file, in this order:
 - Only the staged tree is renamed. A dependency fetched by `:git/sha` lands in `~/.gitlibs` as `.cljk` and is not
   staged, so a JVM or Babashka run works only for code whose dependencies are `:local/root` inside the staged tree
   (the monorepo `lib/` layout satisfies this).
-- Reader conditionals are untouched. `#?(:kotoba …)` is ignored by the other readers, and `#?@` is not read by
-  Kotoba, so shared source avoids it.
+- Reader conditionals are untouched. `#?(:kotoba …)` is ignored by the other readers, and shared source
+  avoids `#?@` (see `AGENTS.md`).
 - Basilisp reads `.cljc` with the `:lpy` feature key; it was not run here.
 - A passing run is reference evidence for that runtime only. It does not qualify the native route.
 
