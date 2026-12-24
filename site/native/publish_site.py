@@ -23,6 +23,9 @@ def main():
  if receipt.get('tourFiles'):
   tour=json.loads((build/'tour-validation.json').read_text())
   if tour.get('status')!='PASS_TOUR' or tour.get('buildReceiptSha256')!=sha(build/'receipt.json') or tour.get('source',{}).get('tourJsonSha256')!=receipt.get('tourJsonSha256'):raise ValueError('candidate lacks Tour qualification')
+ if receipt.get('frontFiles'):
+  front=json.loads((build/'front-validation.json').read_text())
+  if front.get('status')!='PASS_FRONT' or front.get('buildReceiptSha256')!=sha(build/'receipt.json') or front.get('sample',{}).get('ran') is not True or front.get('sources',{}).get('online') is not True:raise ValueError('candidate lacks front page qualification')
  if receipt.get('profile')=='Linux-x86_64':raise ValueError('Linux candidates are observation-only; automatic publication is not qualified')
  if receipt.get('status')!='BUILT_NATIVE_SITE_CANDIDATE' or receipt.get('cljkInvoked') is not False or files!=receipt['files']:raise ValueError('native candidate drift')
  if observation.get('status')!='PASS_NATIVE_SITE_OBSERVATION' or observation.get('buildReceiptSha256')!=sha(build/'receipt.json') or observation.get('files')!=files:raise ValueError('candidate lacks successful observation')

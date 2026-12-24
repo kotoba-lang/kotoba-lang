@@ -252,7 +252,7 @@ def main():
                   compiledComponents=sum(x['compiled'] for x in report['components']), totalComponents=len(recipes),
                   allProducerClosuresCompiled=all(x['compiled'] for x in report['components']),
                   remainingBlockers=['Current producers use macOS FD3 virtual absolute paths; Linux uses explicitly scoped real paths.',
-                    'Full-site rendering, 119 page/16 catalog checks, output parity and native controller are not yet qualified on Linux.',
+                    'Full-site rendering, 136 page/16 catalog checks, output parity and native controller are not yet qualified on Linux.',
                     'No production build/deploy trigger is enabled by this observation.'])
     save()
     if sha(compiler) != spec['compilerSha256']:

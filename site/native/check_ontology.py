@@ -529,7 +529,7 @@ def observe_ontology(build: Path):
     equiv = verify_legacy_edn_equivalence(claims_src)
     reg_equiv = verify_site_registries_equivalence((ROOT / 'lang/site-registries.kotoba').read_text())
     home_obs = OntologyHtmlObserver()
-    home_obs.feed((candidate / 'index.html').read_text())
+    home_obs.feed((candidate / 'overview/index.html').read_text())
     home_obs.close()
     home_hrefs = {a.get('href', '') for a in home_obs.anchors}
     if '/ns/kotoba/claims.kotoba' not in home_hrefs:

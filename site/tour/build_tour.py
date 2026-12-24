@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-EXPECTED_TOUR_SHA256 = "5e6043592fb8eba84900ca8989fd616594fc886edb48dec9595625f11668ef6d"
+EXPECTED_TOUR_SHA256 = "2295af6c21f0ad15d8f2353fd38aecfa21da7e70a266c586537c05b93477eca6"
 
 
 def render_inline_md(text: str) -> str:

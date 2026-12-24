@@ -1,6 +1,6 @@
 # Native static site build
 
-`build_site.py` generates the current 250-file site (174 HTML files, including
+`build_site.py` generates the current 289-file site (199 HTML files, including
 2 authored static anatomy pages) on macOS ARM64. All authority parsing,
 localization, CSS/script extraction, JSON rendering and HTML composition run
 in compiled Kotoba programs. Python stages bytes, computes digests and observes
@@ -28,6 +28,8 @@ python3 site/native/build_site.py \
 python3 site/native/qualify_site.py --build /absolute/path/new-build-directory \
   --compiler /absolute/path/amu-full-root.macho \
   --packager /absolute/path/kotoba-packager-root.macho
+python3 site/native/check_front.py --build /absolute/path/new-build-directory \
+  --online --amu /absolute/path/of/the/released/amu
 python3 site/native/verify_site.py --build /absolute/path/new-build-directory
 python3 site/native/check_release_failures.py --build /absolute/path/new-build-directory
 ```
@@ -160,7 +162,7 @@ python3 site/native/check_release_failures.py --build /new/build
 The cloud workflow performs this sequence only after its current-source
 preflight passes, retaining private failures and the candidate. The byte
 comparison covers all 190 base files against the already published Mac receipt;
-the same native page/catalog predicates cover 119 pages and 16 catalogs with
+the same native page/catalog predicates cover 136 pages and 16 catalogs with
 mutation, bad-path, missing-landmark/key and small-source controls. A partial
 native stdout is never admitted as a successful fragment. `publish_site.py`
 explicitly refuses Linux candidates while publication/controller qualification
@@ -227,8 +229,8 @@ rewrite HTML, or derive the sitemap. The new native program rewrites only exact
 Docs href attributes in existing pages; the existing native sitemap program
 then derives the complete sitemap from actual page canonicals. Shared example
 files and `docs-course.css` are copied as static assets with input hashes.
-The complete candidate has 250 files and 174 HTML pages. Existing native locale
-and page gates cover 119 pages and 16 catalogs. Docs rendering admits up to
+The complete candidate has 289 files and 199 HTML pages. Existing native locale
+and page gates cover 136 pages and 16 catalogs. Docs rendering admits up to
 1 MiB of Markdown and 4 MiB of rendered HTML per page, with at most 64 KiB
 per write.
 
@@ -247,6 +249,41 @@ source hashes, unsafe links, unterminated fences, unsupported diagrams, escaped
 HTML, UTF-8 text starting with digits, and the source-size bound. Candidate files must remain unchanged by those
 controls. `verify_site.py` includes the Docs content observation, and
 `publish_site.py` requires its successful receipt bound to the final build.
+
+## Short front page and `/overview/` (KOTOBA-1077)
+
+`/` and `/<locale>/` are short pages. The long page that used to be there is
+now `/overview/` and `/<locale>/overview/`. `front_build.py` makes both in the
+last step of the build; no later step may change the home pages.
+
+- `front_page.kotoba` reads the finished long page of a locale. It takes the
+  header, footer, `<title>`, heading, metadata and scripts from it and writes
+  the short page. The long page gets a note in front of the Embench panel and
+  its own canonical, `hreflang` and social addresses. Wrong or outdated
+  statements listed in `site/front/corrections/<locale>.edn` are replaced.
+  Nothing else changes.
+- Texts: `site/front/texts/<locale>.edn`. English and Japanese are written by
+  the project. The other 15 are machine translations; the record is next to
+  each file (`<locale>.provenance.json`). After a change of `en.edn`, change
+  the translations and their records too: the check compares the hashes.
+- Facts that are the same in every language (program, output, bar lengths,
+  links): `site/front/page.edn` and `site/front/shout.kotoba`.
+- `site/front/sources.json` names the published result behind every number,
+  with commit, SHA-256 and the pattern that finds the value.
+- `/front.css` is the shared style of the site plus `site/front/front.css`. Its
+  address has a version (`?v=` and the first 12 digits of its SHA-256).
+- Old addresses: `/#start` and `/#benchmark` are on the short page. A script in
+  the head sends any other fragment of the long page to `/overview/`, and
+  `/#play` to `/play/`. Links on the other pages are rewritten during the build.
+  `/ns/kotoba/` is hash-bound and keeps its one `/#evidence` link, which the
+  script forwards.
+
+`check_front.py` compares all of this with the pages from before the step
+(`front-base-pages/`), checks that numbers, code and names are the same in all
+languages, that every page is below 60 KB and that every link has a target.
+`--amu` runs the sample program and compares its output with the page.
+`--online` reads the published results again and asks every outside link for an
+answer. `publish_site.py` refuses a candidate without both.
 
 ## Native Ontology-as-Code Web Publication (`kotoba/oac/v1`)
 

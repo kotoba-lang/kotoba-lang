@@ -8,7 +8,7 @@ Amu は、プログラムをデータとして検査してからネイティブ�
 
 ## 最初に動かす
 
-Apple Silicon Mac に Homebrew でプレビュー版（`v0.1.0-preview.1`、SHA-256 検証のみ・未署名・未公証）を入れ、`42` を返すプログラムを実行します:
+Apple Silicon Mac に Homebrew でプレビュー版（`v0.1.0-preview.2`、SHA-256 検証のみ・未署名・未公証）を入れ、`42` を返すプログラムを実行します:
 
 ```sh
 brew install kotoba-lang/kotoba/amu
@@ -20,7 +20,7 @@ amu check /tmp/hello.kotoba
 amu run /tmp/hello.kotoba
 ```
 
-順に `ok` と `42` が出ます。`curl`（約 2.0 MB）と Linux x86_64 静的 ELF64 の手順は [v0.1.0-preview.1 Release](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.1) を参照してください。[全例の観測手順と結果](examples/README.ja.md) も用意しています。
+順に `ok` と `42` が出ます。`curl`（約 2.0 MB）と Linux x86_64 静的 ELF64 の手順は [v0.1.0-preview.2 Release](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.2) を参照してください。[全例の観測手順と結果](examples/README.ja.md) も用意しています。
 
 ## 現行の実測値（Apple M4、中央値）
 

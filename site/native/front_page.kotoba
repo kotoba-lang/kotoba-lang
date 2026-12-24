@@ -1,0 +1,313 @@
+(ns site.native.front-page (:export [locale? front overview links stylesheet]))
+;; The short front page. Its header, footer, metadata and scripts are taken
+;; from the finished long page of the same locale, so both pages keep one
+;; design. The long page itself moves to /overview/. Texts come from data
+;; files. A missing text or landmark leaves FRONT_INVALID and refuses the page.
+(defn- cat [a :string b :string c :string] :string (string-concat (string-concat a b) c))
+(defn- size [s :string] :i64 (string-byte-length s))
+(defn- width [c :i64] :i64 (cond (< c 128) 1 (< c 2048) 2 (< c 65536) 3 :else 4))
+(defn- bad [] :string "FRONT_INVALID")
+(defn- matches-at? [s :string p :string at :i64 n :i64] :bool
+ (loop [i 0]
+  (if (= i n) true
+   (if (= (string-code-point-at s (+ at i)) (string-code-point-at p i)) (recur (+ i 1)) false))))
+(defn- starts [s :string p :string] :bool
+ (let [n (size p)] (and (<= n (size s)) (matches-at? s p 0 n))))
+;; Walking code points is slow on pages with much non-ASCII text, so every
+;; search uses the native primitive. Needles start and end on ASCII bytes.
+(defn- find [s :string p :string from :i64] :i64
+ (if (or (< from 0) (> from (size s))) -1 (string-index-of-from s p from)))
+(defn- tail [s :string from :i64] :string (if (>= from (size s)) "" (string-substring s from (size s))))
+;; Slots hold 2^level fragments, oldest on the left (same scheme as docs_page).
+(defn- builder [] [:map :i64 :string] (typed-map-new [:map :i64 :string]))
+(defn- slot [slots [:map :i64 :string] i :i64] :string
+ (option-value-of [:option :string] (typed-map-get [:map :i64 :string] slots i) ""))
+(defn- append [slots [:map :i64 :string] text :string] [:map :i64 :string]
+ (if (= (size text) 0) slots
+  (loop [level 0 pending text out slots]
+   (let [older (slot out level)]
+    (if (= (size older) 0)
+     (typed-map-assoc [:map :i64 :string] out level pending)
+     (recur (+ level 1) (string-concat older pending)
+            (typed-map-assoc [:map :i64 :string] out level "")))))))
+(defn- joined [slots [:map :i64 :string]] :string
+ (loop [i 0 out ""]
+  (if (>= i (typed-map-count [:map :i64 :string] slots)) out
+   (recur (+ i 1) (string-concat (slot slots i) out)))))
+(defn- esc [s :string] :string
+ (loop [i 0 start 0 out (builder)]
+  (if (>= i (size s)) (joined (append out (tail s start)))
+   (let [c (string-code-point-at s i) next (+ i (width c))
+         entity (case c 34 "&quot;" 38 "&amp;" 60 "&lt;" 62 "&gt;" "")]
+    (if (= (size entity) 0) (recur next start out)
+     (recur next next (append (append out (string-substring s start i)) entity)))))))
+;; Text between backticks is code; an unpaired backtick is an error.
+(defn- rich [s :string] :string
+ (loop [i 0 out (builder)]
+  (let [open (find s "`" i)]
+   (if (< open 0) (joined (append out (esc (tail s i))))
+    (let [close (find s "`" (+ open 1))]
+     (if (< close 0) (bad)
+      (recur (+ close 1)
+       (append (append out (esc (string-substring s i open)))
+               (cat "<code class=\"kot-code\">" (esc (string-substring s (+ open 1) close)) "</code>")))))))))
+(defn- between [s :string from :string to :string] :string
+ (let [a (find s from 0) b (if (< a 0) -1 (find s to (+ a (size from))))]
+  (if (< b 0) (bad) (string-substring s (+ a (size from)) b))))
+
+(defn- val [x [:option :document]] :document (option-value-of [:option :document] x (document-null)))
+(defn- t [d :document k :keyword] :string
+ (let [s (option-value-of [:option :string] (document-string-value (val (document-get d k))) "")]
+  (if (= (size s) 0) (bad) s)))
+(defn- number [d :document k :keyword] :i64
+ (option-value-of [:option :i64] (document-i64-value (val (document-get d k))) -1))
+(defn- tags [] :document
+ (document-edn-read "[\"ar\" \"arz\" \"bn\" \"de\" \"es\" \"fr\" \"hi\" \"id\" \"ja\" \"ko\" \"mr\" \"pcm\" \"pt\" \"ru\" \"ur\" \"zh-Hans\"]"))
+(defn- item [d :document i :i64] :string
+ (option-value-of [:option :string] (document-string-value (val (document-vector-at d i))) ""))
+(defn locale? [tag :string] :bool
+ (let [all (tags)]
+  (loop [i 0]
+   (cond (string=? tag "en") true (>= i (document-count all)) false (string=? tag (item all i)) true :else (recur (+ i 1))))))
+(defn- prefix [tag :string] :string (if (string=? tag "en") "/" (cat "/" tag "/")))
+(defn- bilingual [tag :string path :string] :string (string-concat (if (string=? tag "ja") "/ja/" "/") path))
+
+;; Locale of a link to a home page ("/", "/ja/"), or "" for any other path.
+(defn- home-tag [path :string] :string
+ (let [n (size path)]
+  (cond (string=? path "/") "en" (< n 4) ""
+        (not (and (starts path "/") (= (string-code-point-at path (- n 1)) 47))) ""
+        :else (let [tag (string-substring path 1 (- n 1))] (if (and (locale? tag) (not (string=? tag "en"))) tag "")))))
+(defn- absolute [href :string] :string
+ (cond (or (starts href "/") (starts href "#") (>= (find href ":" 0) 0)) href
+       (starts href "./") (tail href 1) :else (string-concat "/" href)))
+;; Links to a fragment of the former home page. Only #top and #start are the
+;; same thing on the short page; the old #benchmark was the long section.
+(defn- old-link [href :string] :string
+ (let [at (find href "#" 0)]
+  (if (< at 1) href
+   (let [origin "https://kotoba-lang.org" far (starts href origin) base (if far (size origin) 0)
+         tag (if (< at base) "" (home-tag (string-substring href base at))) mark (tail href at)
+         out (cond (string=? tag "") "" (or (string=? mark "#top") (string=? mark "#start")) ""
+                   (string=? mark "#play") (bilingual tag "play/")
+                   :else (cat (prefix tag) "overview/" mark))]
+    (cond (string=? out "") href far (string-concat origin out) :else out)))))
+(defn- overview-link [href :string tag :string] :string
+ (let [at (find href "#" 0) origin "https://kotoba-lang.org" far (starts href origin)
+       path (if far (tail href (size origin)) href)]
+  (cond (string=? href "#top") (prefix tag)
+        (= at 0) href
+        (> at 0) (let [home (home-tag (string-substring href 0 at))]
+                  (if (and (not (string=? home "")) (string=? (tail href at) "#start"))
+                   (string-concat (prefix home) "overview/#start") (absolute href)))
+        (not (string=? (home-tag path) "")) (string-concat href "overview/")
+        :else (absolute href))))
+(defn- front-link [href :string tag :string] :string
+ (if (starts href "#")
+  (cond (or (string=? href "#top") (string=? href "#main") (string=? href "#start")) href
+        (string=? href "#play") (bilingual tag "play/")
+        :else (cat (prefix tag) "overview/" href))
+  (absolute href)))
+(defn- map-links [html :string tag :string mode :i64] :string
+ (loop [i 0 out (builder)]
+  (let [at (find html " href=\"" i)]
+   (if (< at 0) (joined (append out (tail html i)))
+    (let [start (+ at 7) end (find html "\"" start)]
+     (if (or (< end 0) (= end start)) (bad)
+      (let [href (string-substring html start end)
+            new (case mode 0 (old-link href) 1 (overview-link href tag) (front-link href tag))]
+       (recur end (append (append out (string-substring html i start)) new)))))))))
+(defn- own-images [html :string] :string (string-replace-all html " src=\"kotoba-" " src=\"/kotoba-"))
+
+;; Other pages: old home fragments go to the page that has them now. The
+;; language list of the start card leads to the same card in another language.
+(defn links [html :string] :string
+ (let [a (string-replace-all html "/#start\" hreflang=" "/overview/#start\" hreflang=")
+       b (string-replace-all a "\"/ta/overview/#start\"" "\"/ta/#start\"")
+       c (string-replace-all b "\"/uk/overview/#start\"" "\"/uk/#start\"")]
+  (map-links c "en" 0)))
+
+;; The October note in front of the Embench panel exists in English and Japanese
+;; only. Its text is replaced by the one of this locale, its link stays.
+(defn- last-before [s :string mark :string end :i64] :i64
+ (loop [at (find s mark 0) last -1]
+  (if (or (< at 0) (>= at end)) last (recur (find s mark (+ at 1)) at))))
+;; Wrong or outdated statements of the long page. Every one must occur exactly
+;; as often as its row says, so a changed source stops the build.
+(defn- occurrences [s :string p :string] :i64
+ (loop [at (find s p 0) n 0] (if (< at 0) n (recur (find s p (+ at (size p))) (+ n 1)))))
+(defn- corrected [html :string rows :document] :string
+ (loop [i 0 out html]
+  (if (>= i (document-count rows)) out
+   (let [row (val (document-vector-at rows i)) old (t row :old)]
+    (if (not (= (occurrences out old) (number row :times))) (bad)
+     (recur (+ i 1) (string-replace-all out old (t row :new))))))))
+(defn overview [html :string tag :string texts :document corrections :document] :string
+ (let [url (string-concat "content=\"https://kotoba-lang.org" (cat (prefix tag) "" "\" property=\"og:url\""))
+       panel "<div class=\"kot-speed\"" at (find html panel 0)
+       caption "<p class=\"kot-caption kot-muted\"" from (if (< at 0) -1 (last-before html caption at))
+       source (if (< from 0) -1 (find html "<a class=\"kot-link\" href=\"https://github.com/kotoba-lang/amu/blob/main/bench/embench/reproduce-20261015/" from))]
+  (if (or (< (find html url 0) 0) (< source 0) (> source at) (>= (find html panel (+ at 1)) 0)
+          (not (= (find html "</p>" from) (- at 4)))) (bad)
+   (let [note (cat (cat "<p class=\"kot-caption kot-muted\">" (rich (t texts :embench-note)) " ") (string-substring html source at) "")
+         noted (cat (string-substring html 0 from) note (tail html at))
+         moved (string-replace-all noted url (string-concat "content=\"https://kotoba-lang.org" (cat (prefix tag) "overview/" "\" property=\"og:url\"")))]
+    (corrected (own-images (map-links moved tag 1)) corrections)))))
+
+(defn stylesheet [html :string extra :string] :string (cat (between html "<style>" "</style>") "\n" extra))
+
+;; Program text, coloured with the site's syntax classes. The permission that
+;; the run refuses carries the same mark as the refusal line below it.
+(defn- delimiter? [c :i64] :bool (or (= c 40) (= c 41) (= c 91) (= c 93)))
+(defn- token-end [s :string from :i64] :i64
+ (if (= (string-code-point-at s from) 34) (+ (find s "\"" (+ from 1)) 1)
+  (loop [i (+ from 1)]
+   (if (>= i (size s)) i
+    (let [c (string-code-point-at s i)] (if (or (= c 32) (delimiter? c)) i (recur (+ i 1))))))))
+(defn- token [s :string asked :string] :string
+ (let [kind (cond (starts s "\"") "string" (starts s ":") "keyword"
+                  (or (string=? s "ns") (string=? s "let") (string=? s "defn") (string=? s "defn-")) "form" :else "symbol")
+       body (cat (cat "<span class=\"kot-syntax-" kind "\">") (esc s) "</span>")]
+  (if (string=? s asked) (cat "<mark class=\"front-ask\">" (esc s) "</mark>") body)))
+(defn- code-line [s :string asked :string] :string
+ (loop [i 0 out (builder)]
+  (if (>= i (size s)) (cat "<span class=\"front-line\">" (joined out) "\n</span>")
+   (let [c (string-code-point-at s i)]
+    (if (or (= c 32) (delimiter? c)) (recur (+ i 1) (append out (string-substring s i (+ i 1))))
+     (let [end (token-end s i)] (if (<= end i) (bad) (recur end (append out (token (string-substring s i end) asked))))))))))
+(defn- program [source :string asked :string] :string
+ (loop [i 0 out (builder)]
+  (if (>= i (size source)) (joined out)
+   (let [n (find source "\n" i) end (if (< n 0) (size source) n)]
+    (recur (+ end 1) (append out (code-line (string-substring source i end) asked)))))))
+
+(defn- link [href :string label :string] :string (cat (cat "<a class=\"kot-link\" href=\"" (esc href) "\">") label "</a>"))
+(defn- more [href :string label :string] :string (cat "<p class=\"front-more\">" (link href (rich label)) "</p>"))
+(defn- para [text :string] :string (cat "<p>" (rich text) "</p>"))
+(defn- note [text :string] :string (cat "<p class=\"kot-muted\">" (rich text) "</p>"))
+(defn- action [href :string type :string label :string] :string
+ (cat (cat "<a class=\"dads-button\" data-size=\"lg\" data-type=\"" type "\" href=\"") (esc href) (cat "\">" (esc label) "</a>")))
+(defn- copy [texts :document id :string] :string
+ (cat (cat "<button class=\"front-copy\" type=\"button\" hidden data-copy=\"" id "\" data-done=\"") (esc (t texts :copied)) (cat "\">" (esc (t texts :copy)) "</button>")))
+(defn- section [id :string heading :string body :string] :string
+ (cat (cat "<section class=\"front-section\" id=\"" id "\"><h2 class=\"dads-heading\" data-size=\"28\">") (rich heading) (cat "</h2><div class=\"front-body\">" body "</div></section>")))
+(defn- bar [d :document longest :i64] :string
+ (let [n (number d :hundredths) permille (quot (* n 1000) longest)]
+  (if (or (< n 1) (> n longest)) (bad)
+   (joined (-> (builder) (append (if (= (number d :own) 1) "<li data-own><span class=\"front-bar-name\">" "<li><span class=\"front-bar-name\">"))
+    (append (esc (t d :name))) (append "</span><span class=\"front-bar\"><span style=\"width:") (append (string-from-i64 (quot permille 10)))
+    (append ".") (append (string-from-i64 (rem permille 10))) (append "%\"></span></span><span class=\"front-bar-value\">")
+    (append (string-from-i64 (quot n 100))) (append (if (< (rem n 100) 10) ".0" ".")) (append (string-from-i64 (rem n 100))) (append " ms</span></li>"))))))
+(defn- bars [rows :document] :string
+ (let [n (document-count rows)
+       longest (loop [i 0 best 1] (if (>= i n) best (let [v (number (val (document-vector-at rows i)) :hundredths)] (recur (+ i 1) (if (> v best) v best)))))]
+  (loop [i 0 out (builder)]
+   (if (>= i n) (cat "<ul class=\"front-bars\" dir=\"ltr\">" (joined out) "</ul>")
+    (recur (+ i 1) (append out (bar (val (document-vector-at rows i)) longest)))))))
+(defn- demo [x :document p :document source :string tag :string] :string
+ (joined (-> (builder)
+  (append "<div class=\"front-demo\">") (append (para (t x :demo-above)))
+  (append "<div class=\"front-unit\" dir=\"ltr\">") (append (copy x "front-program"))
+  (append "<pre><code id=\"front-program\">") (append (program source (t p :asked)))
+  (append "</code></pre><pre class=\"front-run\"><code><span class=\"front-line\">$ ") (append (esc (t p :command)))
+  (append "\n</span><span class=\"front-line front-refusal\">") (append (esc (t p :output)))
+  (append "</span></code></pre></div>") (append (note (t x :demo-below)))
+  (append (more (string-concat (bilingual tag "play/#code=") (t p :share)) (t x :demo-link))) (append "</div>"))))
+(defn- hero [html :string x :document p :document source :string tag :string] :string
+ (joined (-> (builder)
+  (append "<section id=\"top\" class=\"front-hero\"><div class=\"front-intro\"><p class=\"kot-eyebrow\">Kotoba</p><h1 class=\"dads-heading\" data-size=\"48\">")
+  (append (between html "<h1 class=\"dads-heading\" data-size=\"48\">" "</h1>")) (append "</h1><p class=\"front-lead\">")
+  (append (rich (t x :lead))) (append "</p><div class=\"front-actions\">") (append (action (bilingual tag "play/") "solid-fill" (t x :run)))
+  (append (action (bilingual tag "tour/") "outline" (t x :tour))) (append (action "#start" "outline" (t x :install)))
+  (append "</div><p class=\"front-plain\">") (append (link "#embench" (esc (t x :embench-short)))) (append " · ") (append (link (t p :github) "GitHub"))
+  (append "</p></div>") (append (demo x p source tag)) (append "</section>"))))
+(defn- dot-links [a :string b :string c :string] :string
+ (cat "<ul class=\"front-links\"><li>" (cat a "</li><li>" b) (cat "</li><li>" c "</li></ul>")))
+(defn- li [text :string] :string (cat "<li>" (rich text) "</li>"))
+(defn- next-item [href :string label :string detail :string] :string
+ (cat (cat "<li><a class=\"kot-link\" href=\"" (esc href) "\">") (cat "<strong>" (rich label) "</strong></a>")
+      (if (string=? detail "") "</li>" (cat "<span>" (rich detail) "</span></li>"))))
+;; Commands to paste, one per line, without a line end after the last one.
+(defn- lines [rows :document] :string
+ (let [n (document-count rows)]
+  (if (< n 1) (bad)
+   (loop [i 0 out (builder)]
+    (if (>= i n) (joined out)
+     (let [row (item rows i)]
+      (recur (+ i 1) (append (append out (if (= (size row) 0) (bad) (esc row))) (if (= (+ i 1) n) "" "\n")))))))))
+(defn- main-html [html :string x :document p :document source :string tag :string] :string
+ (joined (-> (builder)
+  (append "<main id=\"main\" class=\"dds-ext-container\">") (append (hero html x p source tag))
+  (append (section "benchmark" (t x :bench-h)
+   (joined (-> (builder) (append (para (t x :bench-p))) (append (note (t x :bench-axis))) (append (bars (val (document-get p :bars))))
+    (append (note (t x :bench-note))) (append (more (bilingual tag "docs/amu/") (t x :bench-link)))))))
+  (append (section "embench" (t x :embench-h)
+   (joined (-> (builder) (append (para (t x :embench-now))) (append (para (t x :embench-then)))
+    (append (dot-links (link (bilingual tag "blog/embench-c-parity-20261015/") (rich (t x :embench-article)))
+     (link (t p :embench-corrected) (rich (t x :embench-corrected))) (link (t p :embench-december) (rich (t x :embench-december)))))))))
+  (append (section "proofs" (t x :proof-h) (string-concat (para (t x :proof-p)) (more (t p :proofs) (t x :proof-link)))))
+  (append (section "agents" (t x :agent-h)
+   (joined (-> (builder) (append (para (t x :agent-p))) (append (note (t x :agent-note)))
+    (append "<div class=\"front-unit\">") (append (copy x "front-prompt")) (append "<p class=\"front-prompt\" id=\"front-prompt\">")
+    (append (esc (t x :agent-prompt))) (append "</p></div>") (append (more (t p :agent-guide) (t x :agent-link)))))))
+  (append (section "start" (t x :install)
+   (joined (-> (builder) (append "<div class=\"front-unit\" dir=\"ltr\">") (append (copy x "front-install"))
+    (append "<pre tabindex=\"0\"><code id=\"front-install\">") (append (lines (val (document-get p :install)))) (append "</code></pre></div>")
+    (append (para (t x :install-result)))
+    (append (more (bilingual tag "install/") (t x :install-link)))))))
+  (append (section "missing" (t x :missing-h)
+   (joined (-> (builder) (append "<ul class=\"front-list\">") (append (li (t x :missing-1))) (append (li (t x :missing-2)))
+    (append (li (t x :missing-3)))
+    (append (cat "<li>" (link (t p :map-limit) (rich (t x :missing-map))) "</li>")) (append (li (t x :missing-4)))
+    (append (cat "<li>" (link (t p :linux-options) (rich (t x :missing-linux))) "</li>")) (append (li (t x :missing-5))) (append "</ul>")))))
+  (append (section "next" (t x :next-h)
+   (joined (-> (builder) (append "<ul class=\"front-next\">") (append (next-item (bilingual tag "tour/") (t x :tour-name) (t x :tour-about)))
+    (append (next-item (bilingual tag "docs/amu/") (t x :docs-name) (t x :docs-about)))
+    (append (next-item (string-concat (prefix tag) "blog/") (t x :blog-name) ""))
+    (append (next-item (t p :contribute) (t x :contribute-name) (t x :contribute-about)))
+    (append (next-item (string-concat (prefix tag) "overview/") (t x :overview-name) (t x :overview-about))) (append "</ul>")))))
+  (append "</main>"))))
+
+;; The header is the site's own. Its "On this page" list names this page.
+(defn- contents-row [n :string id :string label :string] :string
+ (cat (cat "<li><a class=\"kot-menu-link\" href=\"" id "\"><span class=\"kot-menu-n\">") n (cat "</span>" (rich label) "</a></li>")))
+;; Old fragments are rewritten before the rows of this page are inserted.
+(defn- header [html :string x :document tag :string] :string
+ (let [raw (own-images (map-links (cat "<body>" (between html "<body>" "</header>") "</header>") tag 2)) open "<ul class=\"kot-menu-list\">"
+       at (find raw open 0) end (if (< at 0) -1 (find raw "</ul>" at))]
+  (if (< end 0) (bad)
+   (joined (-> (builder) (append (string-substring raw 0 (+ at (size open))))
+    (append (contents-row "01" "#benchmark" (t x :bench-h))) (append (contents-row "02" "#embench" (t x :embench-h)))
+    (append (contents-row "03" "#proofs" (t x :proof-h))) (append (contents-row "04" "#agents" (t x :agent-h)))
+    (append (contents-row "05" "#start" (t x :install))) (append (contents-row "06" "#missing" (t x :missing-h)))
+    (append (contents-row "07" "#next" (t x :next-h))) (append (tail raw end)))))))
+(defn- footer [html :string] :string
+ (let [raw (cat "<footer" (between html "<footer" "</footer>") "</footer>") open "<code class=\"kot-code\">" a (find raw open 0)
+       b (if (< a 0) -1 (find raw "</code>" a)) c (if (< b 0) -1 (find raw open b)) d (if (< c 0) -1 (find raw "</code>" c))]
+  (if (< d 0) (bad)
+   (map-links (joined (-> (builder) (append (string-substring raw 0 (+ a (size open)))) (append "site/native/front_page.kotoba")
+    (append (string-substring raw b (+ c (size open)))) (append "site/front") (append (tail raw d)))) "en" 2))))
+;; Fragments that only the long page has, read from that page itself.
+(defn- old-fragments [html :string page :string] :string
+ (loop [i 0 out (builder)]
+  (let [at (find html " id=\"" i)]
+   (if (< at 0) (joined out)
+    (let [end (find html "\"" (+ at 5)) id (string-substring html (+ at 5) end)
+          known (or (string=? id "play") (>= (string-index-of page (cat " id=\"" id "\"")) 0) (starts id "kot-") (>= (find id "'" 0) 0))]
+     (recur end (if known out (append out (cat "\"" id "\",")))))))))
+(defn- forward [html :string page :string tag :string] :string
+ (cat (cat "<script>(function(){var old=[" (old-fragments html page) "\"\"];function go(){var h=location.hash.slice(1);if(h==='play')location.replace('")
+      (bilingual tag "play/")
+      (cat "');else if(h&&old.indexOf(h)>=0)location.replace('" (prefix tag) "overview/#'+h);}go();addEventListener('hashchange',go);})();</script>")))
+(defn- copy-script [] :string
+ "<script>(function(){if(!navigator.clipboard)return;[].forEach.call(document.querySelectorAll('[data-copy]'),function(b){var label=b.textContent;b.hidden=false;b.addEventListener('click',function(){navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent).then(function(){b.textContent=b.dataset.done;setTimeout(function(){b.textContent=label;},1600);});});});})();</script>")
+(defn front [html :string tag :string texts :document page :document source :string css :string] :string
+ (let [style (find html "<style>" 0) style-end (find html "</style>" 0) head-end (find html "</head>" 0)
+       description (between html "<meta content=\"" "\" name=\"description\">") lead (esc (string-replace-all (t texts :lead) "`" ""))]
+  (if (or (< style 0) (< style-end style) (< head-end style-end) (string=? description (bad))) (bad)
+   (let [body (joined (-> (builder) (append (header html texts tag)) (append (main-html html texts page source tag))
+                (append (footer html)) (append (copy-script)) (append "</div></body></html>")))
+         head (joined (-> (builder) (append (string-substring html 0 style)) (append (forward html body tag))
+                (append "<link rel=\"stylesheet\" href=\"/front.css?v=") (append css) (append "\">")
+                (append (string-substring html (+ style-end 8) (+ head-end 7)))))]
+    (string-concat (string-replace-all head (cat "content=\"" description "\"") (cat "content=\"" lead "\"")) body)))))

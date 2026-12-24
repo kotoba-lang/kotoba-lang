@@ -63,12 +63,12 @@ def main():
             observations.append(dict(tag=tag,route=route,result=42))
     run('page-file','../ja','/',expected=7)
     run('page-file','ja','/../',expected=7)
-    target = pages/'site/dist/ja/index.html'
+    target = pages/'site/dist/ja/overview/index.html'
     original = target.read_bytes()
     if b'id="architecture"' not in original:
         raise ValueError('missing landmark mutation anchor')
     target.write_bytes(original.replace(b'id="architecture"',b'id="removed-architecture"'))
-    run('page-file','ja','/',expected=7)
+    run('page-file','ja','/overview/',expected=7)
     target.write_bytes(original)
     catalogs = compile('catalog-file')
     for tag in TAGS[1:]:
