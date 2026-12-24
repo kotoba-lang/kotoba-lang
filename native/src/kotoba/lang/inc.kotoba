@@ -1,0 +1,502 @@
+;; Inc over finite models, native typed port (KOTOBA-1017). The reference is
+;; oracle/src/kotoba/lang/inc.cljc; the normative shape is lang/inc.edn.
+;;
+;; A model is a :document map with the five fields of lang/inc.edn. Objects are
+;; any documents. Differences from the reference, all in the calling form:
+;;   * optional arguments are separate names (point / endpoint, model /
+;;     empty-model with document-assoc);
+;;   * translation-report takes the map F as a :document map, not a function;
+;;   * a relation is a map object -> set of related objects, not a set of pairs:
+;;     a :document container holds at most 32 items (lang/limits.edn
+;;     :document-container-items), which pairs reach at six objects;
+;;   * witnesses are listed in canonical set order.
+;; The same limit bounds a model here to 32 objects and 32 resonant triples, and a
+;; witness list to 32 entries; beyond it the program traps and gives no answer.
+;; Nothing here is authority: a model, a bisimulation or a quotient is data.
+(ns kotoba.lang.inc
+  (:export [version point endpoint model empty-model boundary-of type-of
+            canonical-boundary model-error incidence-endpoints from-incidences
+            approx-eq? boundary-matched? bisimulation bisimilar? classes
+            bisimulation-classes resonates? modes selected-mode unsound-selections
+            functional? non-associative-witnesses associative? congruence-witnesses
+            congruent? descend translation-report identity-relation])
+  (:require [kotoba.lang.document-canonical :as c] [kotoba.lang.document-kit :as d] [kotoba.lang.incidence :as incidence]))
+
+(defn version [] :i64 1)
+
+(defn- pair [a :document b :document] :document (document-vector a b))
+
+(defn- triple [a :document b :document c :document] :document (document-vector a b c))
+
+;; ── model ──────────────────────────────────────────────────────────────────
+
+(defn endpoint [i :document role :keyword sign :i64 mult :i64] :document
+  (document-map (d/kw :inc/i) i (d/kw :inc/role) (d/kw role)
+                (d/kw :inc/sign) (document-i64 sign) (d/kw :inc/mult) (document-i64 mult)))
+
+(defn point [i :document role :keyword] :document (endpoint i role 0 1))
+
+;; A set or a vector, as a set; any other value stays as it is and is refused by
+;; model-error.
+(defn- as-set [x :document] :document
+  (let [y (c/canonical x)]
+    (if (d/is? y :vector) (d/set-of y) y)))
+
+(defn model [carrier :document type :document boundary :document resonance :document
+             selected :document] :document
+  (document-map (d/kw :inc/carrier) (as-set carrier) (d/kw :inc/type) (c/canonical type)
+                (d/kw :inc/boundary) (c/canonical boundary) (d/kw :inc/resonance) (as-set resonance)
+                (d/kw :inc/selected) (c/canonical selected)))
+
+(defn empty-model [] :document
+  (model (document-set) (document-map) (document-map) (document-set) (document-map)))
+
+(defn boundary-of [m :document i :document] :document
+  (let [b (d/look (d/at m :inc/boundary) i)]
+    (if (d/null? b) (document-vector) b)))
+
+(defn type-of [m :document i :document] :document (d/look (d/at m :inc/type) i))
+
+(defn- label [e :document] :document
+  (triple (d/at e :inc/role) (d/at e :inc/sign) (d/at e :inc/mult)))
+
+;; The reference sorts by the printed [role sign mult i].
+(defn- keyed-from [es :document i :i64 acc :document] :document
+  (if (>= i (d/size es))
+    acc
+    (let [e (d/nth-of es i)
+          k (d/push (label e) (d/at e :inc/i))]
+      (keyed-from es (+ i 1) (d/push acc (pair (document-string (document-edn-print k)) e))))))
+
+(defn- seconds-from [v :document i :i64 acc :document] :document
+  (if (>= i (d/size v))
+    acc
+    (seconds-from v (+ i 1) (d/push acc (d/nth-of (d/nth-of v i) 1)))))
+
+;; The sort is bound by a let on purpose: as a nested argument whose own operand
+;; is a call, document-vector-sort traps at run time at the pinned amu
+;; (KOTOBA-1017, 2026-12-25).
+(defn canonical-boundary [endpoints :document] :document
+  (let [keyed (keyed-from endpoints 0 (document-vector))
+        sorted (document-vector-sort keyed)]
+    (seconds-from sorted 0 (document-vector))))
+
+(defn- about [p :keyword k :keyword x :document] :document
+  (document-map (d/kw :problem) (d/kw p) (d/kw k) x))
+
+(defn- sign? [s :document] :bool
+  (and (d/is? s :i64) (<= -1 (d/int-of s)) (<= (d/int-of s) 1)))
+
+(defn- endpoint-fields? [e :document] :bool
+  (and (d/is? e :map) (= 4 (d/size e))
+       (d/has? e (d/kw :inc/i)) (d/has? e (d/kw :inc/role))
+       (d/has? e (d/kw :inc/sign)) (d/has? e (d/kw :inc/mult))))
+
+(defn- endpoint-error [m :document e :document] :document
+  (cond (not (endpoint-fields? e)) (about :inc/endpoint-fields :endpoint e)
+        (not (d/has? (d/at m :inc/carrier) (d/at e :inc/i)))
+        (about :inc/endpoint-outside-carrier :endpoint e)
+        (not (d/is? (d/at e :inc/role) :keyword)) (about :inc/endpoint-role :endpoint e)
+        (not (sign? (d/at e :inc/sign))) (about :inc/endpoint-sign :endpoint e)
+        (not (and (d/is? (d/at e :inc/mult) :i64) (> (d/int-of (d/at e :inc/mult)) 0)))
+        (about :inc/endpoint-mult :endpoint e)
+        :else (document-null)))
+
+(defn- endpoints-error [m :document i :document es :document n :i64] :document
+  (if (>= n (d/size es))
+    (document-null)
+    (let [p (endpoint-error m (d/nth-of es n))]
+      (if (d/null? p) (endpoints-error m i es (+ n 1)) p))))
+
+(defn- refers-to? [i :document es :document n :i64] :bool
+  (if (>= n (d/size es))
+    false
+    (if (document-equal? i (d/at (d/nth-of es n) :inc/i)) true (refers-to? i es (+ n 1)))))
+
+(defn- object-boundary-error [m :document i :document es :document] :document
+  (cond (not (d/has? (d/at m :inc/carrier) i)) (about :inc/boundary-outside-carrier :object i)
+        (not (d/is? es :vector)) (about :inc/boundary-not-sequential :object i)
+        :else (let [p (endpoints-error m i es 0)]
+                (cond (not (d/null? p)) p
+                      (refers-to? i es 0) (about :inc/direct-self-reference :object i)
+                      :else (document-null)))))
+
+(defn- boundary-error [m :document n :i64] :document
+  (let [b (d/at m :inc/boundary)]
+    (if (>= n (d/size b))
+      (document-null)
+      (let [p (object-boundary-error m (d/entry-key b n) (d/entry-val b n))]
+        (if (d/null? p) (boundary-error m (+ n 1)) p)))))
+
+(defn- untyped-error [m :document objects :document n :i64] :document
+  (if (>= n (d/size objects))
+    (document-null)
+    (if (d/has? (d/at m :inc/type) (d/nth-of objects n))
+      (untyped-error m objects (+ n 1))
+      (about :inc/untyped-object :object (d/nth-of objects n)))))
+
+(defn- resonance-error [m :document triples :document n :i64] :document
+  (if (>= n (d/size triples))
+    (document-null)
+    (let [t (d/nth-of triples n)]
+      (if (and (d/is? t :vector) (= 3 (d/size t)) (d/all-in? t (d/at m :inc/carrier)))
+        (resonance-error m triples (+ n 1))
+        (about :inc/resonance-triple :triple t)))))
+
+(defn resonates? [m :document i :document j :document k :document] :bool
+  (d/has? (d/at m :inc/resonance) (triple i j k)))
+
+(defn- unsound-from [m :document n :i64 acc :document] :document
+  (let [s (d/at m :inc/selected)]
+    (if (>= n (d/size s))
+      acc
+      (let [p (d/entry-key s n) k (d/entry-val s n)]
+        (unsound-from m (+ n 1)
+                      (if (resonates? m (d/nth-of p 0) (d/nth-of p 1) k)
+                        acc
+                        (d/push acc (document-map (d/kw :pair) p (d/kw :mode) k))))))))
+
+(defn unsound-selections [m :document] :document (unsound-from m 0 (document-vector)))
+
+(defn- selection-error [m :document] :document
+  (let [u (unsound-selections m)]
+    (if (= 0 (d/size u))
+      (document-null)
+      (document-assoc (d/nth-of u 0) (d/kw :problem) (d/kw :inc/selected-mode-not-resonant)))))
+
+(defn- model-fields? [m :document] :bool
+  (and (d/is? m :map) (= 5 (d/size m))
+       (d/has? m (d/kw :inc/carrier)) (d/has? m (d/kw :inc/type))
+       (d/has? m (d/kw :inc/boundary)) (d/has? m (d/kw :inc/resonance))
+       (d/has? m (d/kw :inc/selected))))
+
+(defn- or-else [a :document b :document] :document (if (d/null? a) b a))
+
+;; A fail-closed diagnostic, or null.
+(defn model-error [m :document] :document
+  (cond (not (model-fields? m)) (d/refusal :inc/model-fields)
+        (not (d/is? (d/at m :inc/carrier) :set)) (d/refusal :inc/carrier)
+        :else (or-else (untyped-error m (d/members (d/at m :inc/carrier)) 0)
+                       (or-else (boundary-error m 0)
+                                (or-else (resonance-error m (d/members (d/at m :inc/resonance)) 0)
+                                         (selection-error m))))))
+
+;; ── incidences as a model ──────────────────────────────────────────────────
+
+;; The number facts give ROLE under KEY (:inc/signs, :inc/mults), or DEFAULT.
+(defn- role-number [block :document key :keyword role :document default :i64] :document
+  (let [v (d/look (d/field block :incidence/facts key) role)]
+    (if (d/null? v) (document-i64 default) v)))
+
+(defn- role-endpoints [block :document role :document refs :document n :i64 acc :document] :document
+  (if (>= n (d/size refs))
+    acc
+    (role-endpoints block role refs (+ n 1)
+                    (d/push acc (document-map (d/kw :inc/i) (d/nth-of refs n) (d/kw :inc/role) role
+                                              (d/kw :inc/sign) (role-number block :inc/signs role 0)
+                                              (d/kw :inc/mult) (role-number block :inc/mults role 1))))))
+
+(defn- endpoints-from [block :document n :i64 acc :document] :document
+  (let [roles (d/at block :incidence/roles)]
+    (if (>= n (d/size roles))
+      acc
+      (endpoints-from block (+ n 1)
+                      (role-endpoints block (d/entry-key roles n)
+                                      (d/members (d/entry-val roles n)) 0 acc)))))
+
+(defn incidence-endpoints [block :document] :document
+  (canonical-boundary (endpoints-from block 0 (document-vector))))
+
+(defn- typed-refs [types :document es :document n :i64] :document
+  (if (>= n (d/size es))
+    types
+    (let [r (d/at (d/nth-of es n) :inc/i)]
+      (typed-refs (document-assoc types r (d/at r :ref/type)) es (+ n 1)))))
+
+;; ACC is [types boundary]; participants are typed first, so a block's own kind
+;; is never replaced.
+(defn- read-blocks [blocks :document n :i64 types :document boundary :document] :document
+  (if (>= n (d/size blocks))
+    (pair types boundary)
+    (let [b (d/nth-of blocks n)
+          cid (document-string (incidence/incidence-cid b))
+          es (incidence-endpoints b)]
+      (read-blocks blocks (+ n 1)
+                   (document-assoc (typed-refs types es 0) cid (d/at b :incidence/kind))
+                   (document-assoc boundary cid es)))))
+
+;; BLOCKS is a vector. Throws :incidence/invalid as incidence-cid does.
+(defn from-incidences [blocks :document resonance :document selected :document] :document
+  (let [r (read-blocks blocks 0 (document-map) (document-map))]
+    (model (d/keys-of (d/nth-of r 0)) (d/nth-of r 0) (d/nth-of r 1) resonance selected)))
+
+;; ── observation: approxEq and bisimulation ─────────────────────────────────
+
+(defn- same-type? [m :document i :document j :document] :bool
+  (document-equal? (type-of m i) (type-of m j)))
+
+(defn approx-eq? [m :document i :document j :document] :bool
+  (and (same-type? m i j)
+       (document-equal? (canonical-boundary (boundary-of m i))
+                        (canonical-boundary (boundary-of m j)))))
+
+(defn- related? [rel :document i :document j :document] :bool (d/has? (d/look rel i) j))
+
+(defn- endpoint-matched? [rel :document e :document to :document n :i64] :bool
+  (if (>= n (d/size to))
+    false
+    (let [x (d/nth-of to n)]
+      (if (and (document-equal? (label e) (label x))
+               (related? rel (d/at e :inc/i) (d/at x :inc/i)))
+        true
+        (endpoint-matched? rel e to (+ n 1))))))
+
+(defn- matched-one-way? [rel :document from :document to :document n :i64] :bool
+  (if (>= n (d/size from))
+    true
+    (if (endpoint-matched? rel (d/nth-of from n) to 0)
+      (matched-one-way? rel from to (+ n 1))
+      false)))
+
+(defn boundary-matched? [m :document rel :document i :document j :document] :bool
+  (let [bi (boundary-of m i) bj (boundary-of m j)]
+    (and (matched-one-way? rel bi bj 0) (matched-one-way? rel bj bi 0))))
+
+(defn- of-same-type [m :document i :document c :document n :i64 acc :document] :document
+  (if (>= n (d/size c))
+    acc
+    (let [j (d/nth-of c n)]
+      (of-same-type m i c (+ n 1) (if (same-type? m i j) (d/push acc j) acc)))))
+
+(defn- still-matched [m :document rel :document i :document xs :document n :i64 acc :document] :document
+  (if (>= n (d/size xs))
+    acc
+    (let [j (d/nth-of xs n)]
+      (still-matched m rel i xs (+ n 1) (if (boundary-matched? m rel i j) (d/push acc j) acc)))))
+
+(defn- by-type [m :document c :document n :i64 acc :document] :document
+  (if (>= n (d/size c))
+    acc
+    (let [i (d/nth-of c n)
+          same (of-same-type m i c 0 (document-vector))
+          same-set (d/set-of same)]
+      (by-type m c (+ n 1) (document-assoc acc i same-set)))))
+
+(defn- refined [m :document rel :document c :document n :i64 acc :document] :document
+  (if (>= n (d/size c))
+    acc
+    (let [i (d/nth-of c n)
+          related (d/look rel i)
+          xs (d/members related)
+          kept (still-matched m rel i xs 0 (document-vector))
+          kept-set (d/set-of kept)]
+      (refined m rel c (+ n 1) (document-assoc acc i kept-set)))))
+
+;; `none` is named on purpose; see canonical-boundary.
+(defn- until-stable [m :document rel :document c :document] :document
+  (let [none (document-map) smaller (refined m rel c 0 none)]
+    (if (document-equal? smaller rel) rel (until-stable m smaller c))))
+
+;; The greatest bisimulation: start from all pairs of one type and remove pairs
+;; whose boundaries do not match until nothing changes.
+(defn bisimulation [m :document] :document
+  (let [c (d/members (d/at m :inc/carrier))
+        start (by-type m c 0 (document-map))]
+    (until-stable m start c)))
+
+(defn bisimilar? [m :document i :document j :document] :bool
+  (let [rel (bisimulation m)] (related? rel i j)))
+
+(defn- identity-from [c :document n :i64 acc :document] :document
+  (if (>= n (d/size c))
+    acc
+    (let [x (d/nth-of c n)] (identity-from c (+ n 1) (document-assoc acc x (document-set x))))))
+
+(defn identity-relation [m :document] :document
+  (identity-from (d/members (d/at m :inc/carrier)) 0 (document-map)))
+
+(defn- within [xs :document carrier :document n :i64 acc :document] :document
+  (if (>= n (d/size xs))
+    acc
+    (let [x (d/nth-of xs n)]
+      (within xs carrier (+ n 1) (if (d/has? carrier x) (d/push acc x) acc)))))
+
+(defn- classes-from [rel :document carrier :document c :document n :i64 acc :document] :document
+  (if (>= n (d/size c))
+    acc
+    (let [i (d/nth-of c n) xs (d/members (d/look rel i))
+          kept (within xs carrier 0 (document-vector)) kept-set (d/set-of kept)]
+      (classes-from rel carrier c (+ n 1) (document-assoc acc i kept-set)))))
+
+;; Object -> class over the carrier, for an equivalence REL.
+(defn classes [m :document rel :document] :document
+  (let [carrier (d/at m :inc/carrier)]
+    (classes-from rel carrier (d/members carrier) 0 (document-map))))
+
+(defn bisimulation-classes [m :document] :document (classes m (bisimulation m)))
+
+;; ── interaction: resonance and selection ───────────────────────────────────
+
+(defn- modes-from [ts :document i :document j :document n :i64 acc :document] :document
+  (if (>= n (d/size ts))
+    acc
+    (let [t (d/nth-of ts n)]
+      (modes-from ts i j (+ n 1)
+                  (if (and (document-equal? i (d/nth-of t 0)) (document-equal? j (d/nth-of t 1)))
+                    (d/push acc (d/nth-of t 2))
+                    acc)))))
+
+(defn- modes-in [ts :document i :document j :document] :document
+  (modes-from ts i j 0 (document-vector)))
+
+(defn modes [m :document i :document j :document] :document
+  (d/set-of (modes-in (d/members (d/at m :inc/resonance)) i j)))
+
+(defn selected-mode [m :document i :document j :document] :document
+  (d/look (d/at m :inc/selected) (pair i j)))
+
+;; Two different triples never share an input pair.
+(defn- functional-from? [ts :document n :i64 seen :document] :bool
+  (if (>= n (d/size ts))
+    true
+    (let [t (d/nth-of ts n) p (pair (d/nth-of t 0) (d/nth-of t 1))]
+      (if (d/has? seen p) false (functional-from? ts (+ n 1) (document-assoc seen p (document-null)))))))
+
+(defn functional? [m :document] :bool
+  (functional-from? (d/members (d/at m :inc/resonance)) 0 (document-map)))
+
+(defn- left-reaches? [m :document us :document k :document o :document n :i64] :bool
+  (if (>= n (d/size us))
+    false
+    (if (resonates? m (d/nth-of us n) k o) true (left-reaches? m us k o (+ n 1)))))
+
+(defn- right-reaches? [m :document i :document vs :document o :document n :i64] :bool
+  (if (>= n (d/size vs))
+    false
+    (if (resonates? m i (d/nth-of vs n) o) true (right-reaches? m i vs o (+ n 1)))))
+
+(defn- outcomes-from [m :document c :document inputs :document us :document vs :document
+                      n :i64 acc :document] :document
+  (if (>= n (d/size c))
+    acc
+    (let [o (d/nth-of c n)
+          l (left-reaches? m us (d/nth-of inputs 2) o 0)
+          r (right-reaches? m (d/nth-of inputs 0) vs o 0)]
+      (outcomes-from m c inputs us vs (+ n 1)
+                     (if (= l r)
+                       acc
+                       (d/push acc (document-map (d/kw :inputs) inputs (d/kw :outcome) o
+                                                 (d/kw :left) (document-bool l)
+                                                 (d/kw :right) (document-bool r))))))))
+
+(defn- associativity-from [m :document c :document ts :document n :i64 acc :document] :document
+  (let [s (d/size c)]
+    (if (>= n (* s (* s s)))
+      acc
+      (let [i (d/nth-of c (quot n (* s s)))
+            j (d/nth-of c (rem (quot n s) s))
+            k (d/nth-of c (rem n s))]
+        (associativity-from m c ts (+ n 1)
+                            (outcomes-from m c (triple i j k) (modes-in ts i j) (modes-in ts j k) 0 acc))))))
+
+(defn non-associative-witnesses [m :document] :document
+  (associativity-from m (d/members (d/at m :inc/carrier)) (d/members (d/at m :inc/resonance))
+                      0 (document-vector)))
+
+(defn associative? [m :document] :bool (= 0 (d/size (non-associative-witnesses m))))
+
+;; ── identification: congruence and exact descent ───────────────────────────
+
+;; The first triple over the classes A, B and C whose resonance is WANTED, or
+;; null; the classes are vectors.
+(defn- representative [m :document a :document b :document c :document wanted :bool n :i64] :document
+  (let [sb (d/size b) sc (d/size c)]
+    (if (>= n (* (d/size a) (* sb sc)))
+      (document-null)
+      (let [t (triple (d/nth-of a (quot n (* sb sc)))
+                      (d/nth-of b (rem (quot n sc) sb))
+                      (d/nth-of c (rem n sc)))]
+        (if (= wanted (d/has? (d/at m :inc/resonance) t))
+          t
+          (representative m a b c wanted (+ n 1)))))))
+
+(defn- congruence-from [m :document reps :document n :i64 acc :document] :document
+  (let [s (d/size reps)]
+    (if (>= n (* s (* s s)))
+      acc
+      (let [ci (d/nth-of reps (quot n (* s s)))
+            cj (d/nth-of reps (rem (quot n s) s))
+            ck (d/nth-of reps (rem n s))
+            a (d/members ci) b (d/members cj) c (d/members ck)
+            yes (representative m a b c true 0)]
+        (congruence-from
+         m reps (+ n 1)
+         (if (d/null? yes)
+           acc
+           (let [no (representative m a b c false 0)]
+             (if (d/null? no)
+               acc
+               (d/push acc (document-map (d/kw :classes) (triple ci cj ck) (d/kw :resonant) yes
+                                         (d/kw :not-resonant) no))))))))))
+
+(defn congruence-witnesses [m :document rel :document] :document
+  (congruence-from m (d/members (d/set-of (d/vals-of (classes m rel)))) 0 (document-vector)))
+
+(defn congruent? [m :document rel :document] :bool (= 0 (d/size (congruence-witnesses m rel))))
+
+(defn- image [f :document t :document] :document
+  (triple (d/look f (d/nth-of t 0)) (d/look f (d/nth-of t 1)) (d/look f (d/nth-of t 2))))
+
+(defn- images-from [f :document ts :document n :i64 acc :document] :document
+  (if (>= n (d/size ts)) acc (images-from f ts (+ n 1) (d/push acc (image f (d/nth-of ts n))))))
+
+(defn descend [m :document rel :document] :document
+  (let [witnesses (congruence-witnesses m rel)]
+    (if (> (d/size witnesses) 0)
+      (document-map (d/kw :inc/exact) (document-bool false) (d/kw :inc/witnesses) witnesses)
+      (let [cls (classes m rel)]
+        (document-map (d/kw :inc/exact) (document-bool true)
+                      (d/kw :inc/classes) (d/set-of (d/vals-of cls))
+                      (d/kw :inc/resonance)
+                      (d/set-of (images-from cls (d/members (d/at m :inc/resonance)) 0
+                                             (document-vector))))))))
+
+;; ── translation: preservation and reflection ───────────────────────────────
+
+(defn- lost-triples [f :document ts :document target :document n :i64 acc :document] :document
+  (if (>= n (d/size ts))
+    acc
+    (let [t (d/nth-of ts n)]
+      (lost-triples f ts target (+ n 1) (if (d/has? target (image f t)) acc (d/push acc t))))))
+
+(defn- unreflected [f :document c :document source :document target :document n :i64 acc :document] :document
+  (let [s (d/size c)]
+    (if (>= n (* s (* s s)))
+      acc
+      (let [t (triple (d/nth-of c (quot n (* s s))) (d/nth-of c (rem (quot n s) s)) (d/nth-of c (rem n s)))]
+        (unreflected f c source target (+ n 1)
+                     (if (and (d/has? target (image f t)) (not (d/has? source t))) (d/push acc t) acc))))))
+
+(defn- added-from [ts :document image-set :document mapped :document n :i64 acc :document] :document
+  (if (>= n (d/size ts))
+    acc
+    (let [t (d/nth-of ts n)]
+      (added-from ts image-set mapped (+ n 1)
+                  (if (and (d/all-in? t image-set) (not (d/has? mapped t))) (d/push acc t) acc)))))
+
+(defn- looked-up [f :document c :document n :i64 acc :document] :document
+  (if (>= n (d/size c)) acc (looked-up f c (+ n 1) (d/push acc (d/look f (d/nth-of c n))))))
+
+;; F maps every source object to a target object.
+(defn translation-report [source :document target :document f :document] :document
+  (let [rs (d/at source :inc/resonance) rt (d/at target :inc/resonance)
+        ts (d/members rs) c (d/members (d/at source :inc/carrier))
+        lost (lost-triples f ts rt 0 (document-vector))
+        unref (unreflected f c rs rt 0 (document-vector))
+        added (added-from (d/members rt) (d/set-of (looked-up f c 0 (document-vector)))
+                          (d/set-of (images-from f ts 0 (document-vector))) 0 (document-vector))]
+    (document-map (d/kw :inc/preserves) (document-bool (= 0 (d/size lost)))
+                  (d/kw :inc/reflects) (document-bool (= 0 (d/size unref)))
+                  (d/kw :inc/preservation-failures) lost
+                  (d/kw :inc/reflection-failures) unref
+                  (d/kw :inc/added) added)))

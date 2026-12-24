@@ -1,0 +1,443 @@
+;; Incidence constructors, the active dataspace, facets and membership, native
+;; typed port (KOTOBA-1017). The reference is the part of
+;; src/kotoba/lang/incidence.cljk after `project`; everything up to `project`
+;; is native/src/kotoba/lang/incidence.kotoba.
+;;
+;; Differences from the reference, all of them spelling:
+;;   - a throw is a value {:problem KEYWORD ...}, the same map the reference
+;;     puts in ex-data; `refused?` tells it from a block;
+;;   - OPTS is a :document map with :facts, :parents, :evidence and :policies,
+;;     each optional; an empty map is the reference's {};
+;;   - an :emit list is a vector, and an absent value is null.
+;;
+;; Nothing here publishes, stores or grants anything: a facet is inert state and
+;; an :emit list is a plan.
+(ns kotoba.lang.incidence-dataspace
+  (:export [block refused? constitute member-added member-removed project-membership
+            assertion retract active-projection observe
+            append-durable-receipt signed-readback-statement
+            facet facet-error facet-assert facet-stop facet-stop-with])
+  (:require [kotoba.lang.incidence :as i] [kotoba.lang.document-kit :as d]))
+
+(defn- yes [] :document (document-bool true))
+
+(defn- ok-is? [r :document] :bool (document-equal? (yes) (d/at r :ok?)))
+
+(defn- refusal [reason :keyword] :document
+  (document-map (d/kw :ok?) (document-bool false) (d/kw :reason) (d/kw reason)))
+
+(defn- one [x :document] :document (document-set x))
+
+(defn- set-or-empty [m :document k :keyword] :document
+  (if (document-contains m (d/kw k)) (d/at m k) (document-set)))
+
+(defn- facts-of [opts :document] :document
+  (if (document-contains opts (d/kw :facts)) (d/at opts :facts) (document-map)))
+
+(defn- same-set? [a :document b :document] :bool
+  (and (d/is? a :set) (d/is? b :set)
+       (= (document-count a) (document-count b))
+       (d/all-in? a b)))
+
+(defn- union [a :document b :document] :document
+  (let [xs (d/members a) ys (d/members b)] (d/set-of (d/concat-of xs ys))))
+
+;; ── constructors ───────────────────────────────────────────────────────────
+
+;; The closed v1 block; a field that OPTS omits is empty.
+(defn block [kind :keyword roles :document opts :document] :document
+  (i/incidence kind roles (facts-of opts) (set-or-empty opts :parents)
+               (set-or-empty opts :evidence) (set-or-empty opts :policies)))
+
+;; Is X a refusal of this module (and not a block)?
+(defn refused? [x :document] :bool
+  (and (d/is? x :map) (document-contains x (d/kw :problem))))
+
+(defn- with-fact [opts :document k :keyword v :document] :document
+  (let [facts (facts-of opts)]
+    (document-assoc opts (d/kw :facts) (document-assoc facts (d/kw k) v))))
+
+(defn- with-parents [opts :document cids :document] :document
+  (let [ps (set-or-empty opts :parents)]
+    (document-assoc opts (d/kw :parents) (union ps cids))))
+
+(defn- organization-kind? [k :keyword] :bool
+  (or (= k :person) (= k :agent) (= k :organization) (= k :system)))
+
+(defn constitute [kind :keyword constituents :document opts :document] :document
+  (if (not (organization-kind? kind))
+    (document-assoc (d/refusal :organization/kind) (d/kw :kind) (d/kw kind))
+    (let [who (d/set-of (d/members constituents))]
+      (block :organization/constitution
+             (document-map (d/kw :organization/constituent) who)
+             (with-fact opts :organization/kind (d/kw kind))))))
+
+(defn- member-roles [organization :document member :document] :document
+  (document-map (d/kw :organization) (one organization) (d/kw :member) (one member)))
+
+(defn member-added [organization :document member :document membership-roles :document
+                    opts :document] :document
+  (let [rs (d/set-of (d/members membership-roles))]
+    (block :organization/member-added (member-roles organization member)
+           (with-fact opts :membership/roles rs))))
+
+(defn- cids-from? [v :document n :i64] :bool
+  (if (>= n (d/size v))
+    true
+    (if (i/cid? (d/nth-of v n)) (cids-from? v (+ n 1)) false)))
+
+(defn- cid-set? [s :document] :bool
+  (and (d/is? s :set) (> (document-count s) 0) (cids-from? (d/members s) 0)))
+
+(defn member-removed [organization :document member :document add-cids :document
+                      opts :document] :document
+  (if (not (cid-set? add-cids))
+    (d/refusal :membership/removes)
+    (let [with-ps (with-parents opts add-cids)]
+      (block :organization/member-removed (member-roles organization member)
+             (with-fact with-ps :membership/removes add-cids)))))
+
+;; Address an inert block; a block with no canonical bytes is refused with the
+;; keyword incidence-cid throws.
+(defn assertion [b :document] :document
+  (let [e (i/incidence-error b)]
+    (if (i/ok? e)
+      (try (i/addressed b) (catch :keyword c (d/refusal c)))
+      e)))
+
+(defn retract [retractor :document targets :document opts :document] :document
+  (if (not (cid-set? targets))
+    (d/refusal :dataspace/retracts)
+    (let [with-ps (with-parents opts targets)]
+      (block :dataspace/retracted
+             (document-map (d/kw :dataspace/retractor) (one retractor))
+             (with-fact with-ps :dataspace/retracts targets)))))
+
+;; ── receipts ───────────────────────────────────────────────────────────────
+
+(defn- blank-from? [s :string n :i64] :bool
+  (if (>= n (string-byte-length s))
+    true
+    (let [c (string-code-point-at s n)]
+      (if (or (= c 32) (and (>= c 9) (<= c 13))) (blank-from? s (+ n 1)) false))))
+
+(defn- cid-ref [cid :document] :document (i/typed-ref :cid (d/text-of cid)))
+
+(defn append-durable-receipt [dataspace :string entry :document] :document
+  (if (blank-from? dataspace 0)
+    (d/refusal :dataspace/resource-invalid)
+    (let [v (i/verify-addressed entry)]
+      (if (not (ok-is? v))
+        (document-assoc (d/refusal :dataspace/emission-invalid) (d/kw :verification) v)
+        (let [subject (d/at v :cid)]
+          (assertion
+           (block :dataspace/append-durable
+                  (document-map (d/kw :receipt/subject) (one (cid-ref subject)))
+                  (document-map
+                   (d/kw :parents) (one subject)
+                   (d/kw :facts) (document-map
+                                  (d/kw :receipt/version) (document-i64 1)
+                                  (d/kw :receipt/status) (d/kw :durable)
+                                  (d/kw :receipt/dataspace) (document-string dataspace))))))))))
+
+(defn- did-ref [did :document] :document (i/typed-ref :did (d/text-of did)))
+
+(defn- copy-fact [facts :document s :document k :keyword from :keyword] :document
+  (document-assoc facts (d/kw k) (d/at s from)))
+
+(defn- readback-facts [s :document] :document
+  (let [f0 (document-map (d/kw :receipt/version) (document-i64 1)
+                         (d/kw :receipt/status) (d/kw :durable))
+        f1 (copy-fact f0 s :receipt/dataspace :dataspace)
+        f2 (copy-fact f1 s :receipt/readback-cid :readback-cid)
+        f3 (copy-fact f2 s :receipt/challenge :challenge)
+        f4 (copy-fact f3 s :receipt/issued-at-ms :issued-at-ms)
+        f5 (copy-fact f4 s :receipt/expires-at-ms :expires-at-ms)
+        f6 (copy-fact f5 s :receipt/session-transcript-cid :session-transcript-cid)]
+    (copy-fact f6 s :receipt/verification-method :verification-method)))
+
+;; S has the reference's keys: :dataspace :subject-cid :readback-cid
+;; :constitution-cid :issuer :peer :challenge :issued-at-ms :expires-at-ms
+;; :session-transcript-cid :verification-method :binding-evidence-cid.
+(defn signed-readback-statement [s :document] :document
+  (let [subject (d/at s :subject-cid)
+        constitution (d/at s :constitution-cid)
+        parents (d/set-of (document-vector subject constitution))
+        facts (readback-facts s)]
+    (assertion
+     (block :dataspace/signed-readback
+            (document-map
+             (d/kw :receipt/subject) (one (cid-ref subject))
+             (d/kw :receipt/organization) (one (cid-ref constitution))
+             (d/kw :receipt/issuer) (one (did-ref (d/at s :issuer)))
+             (d/kw :receipt/peer) (one (d/at s :peer)))
+            (document-map (d/kw :parents) parents
+                          (d/kw :evidence) (one (d/at s :binding-evidence-cid))
+                          (d/kw :facts) facts)))))
+
+;; ── the active dataspace ───────────────────────────────────────────────────
+
+(defn- kind-of [b :document] :keyword (d/keyword-of (d/at b :incidence/kind)))
+
+(defn- retraction? [b :document] :bool (= :dataspace/retracted (kind-of b)))
+
+;; Targets that are themselves retractions stay: a tombstone cannot resurrect.
+(defn- targets-from [blocks :document ts :document n :i64 acc :document] :document
+  (if (>= n (d/size ts))
+    acc
+    (let [t (d/nth-of ts n)
+          target (d/look blocks t)
+          next (if (retraction? target) acc (d/push acc t))]
+      (targets-from blocks ts (+ n 1) next))))
+
+(defn- retracted-from [blocks :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [b (d/entry-val blocks n)
+          ts (if (retraction? b)
+               (d/members (d/field b :incidence/facts :dataspace/retracts))
+               (document-vector))
+          next (targets-from blocks ts 0 acc)]
+      (retracted-from blocks (+ n 1) next))))
+
+;; The entries of M whose key is not in the set GONE.
+(defn- without-from [m :document gone :document n :i64 acc :document] :document
+  (if (>= n (d/size m))
+    acc
+    (let [k (d/entry-key m n)
+          v (d/entry-val m n)
+          next (if (d/has? gone k) acc (document-assoc acc k v))]
+      (without-from m gone (+ n 1) next))))
+
+(defn active-projection [entries :document] :document
+  (let [p (i/project entries)]
+    (if (not (ok-is? p))
+      p
+      (let [blocks (d/at p :blocks)
+            retracted (d/set-of (retracted-from blocks 0 (document-vector)))
+            active (without-from blocks retracted 0 (document-map))]
+        (document-map (d/kw :ok?) (yes) (d/kw :blocks) blocks
+                      (d/kw :active-blocks) active (d/kw :retracted) retracted)))))
+
+(defn- selector-roles? [roles :document n :i64] :bool
+  (if (>= n (d/size roles))
+    true
+    (if (and (d/is? (d/entry-key roles n) :keyword) (i/ref? (d/entry-val roles n)))
+      (selector-roles? roles (+ n 1))
+      false)))
+
+(defn- plays-from? [b :document roles :document n :i64] :bool
+  (if (>= n (d/size roles))
+    true
+    (let [players (d/look (d/at b :incidence/roles) (d/entry-key roles n))]
+      (if (d/has? players (d/entry-val roles n)) (plays-from? b roles (+ n 1)) false))))
+
+(defn- matches-from [blocks :document kind :document roles :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [k (d/entry-key blocks n)
+          b (d/entry-val blocks n)
+          hit (and (or (d/null? kind) (document-equal? kind (d/at b :incidence/kind)))
+                   (plays-from? b roles 0))
+          next (if hit (document-assoc acc k b) acc)]
+      (matches-from blocks kind roles (+ n 1) next))))
+
+;; QUERY is {:kind KEYWORD :roles {ROLE REF}}; an omitted field matches all.
+(defn observe [projection :document query :document] :document
+  (if (not (ok-is? projection))
+    projection
+    (let [kind (d/at query :kind)
+          roles (d/at query :roles)]
+      (if (not (and (or (d/null? kind) (d/is? kind :keyword))
+                    (or (d/null? roles)
+                        (and (d/is? roles :map) (selector-roles? roles 0)))))
+        (refusal :dataspace/query-invalid)
+        (let [hits (matches-from (d/at projection :active-blocks) kind roles 0 (document-map))]
+          (document-map (d/kw :ok?) (yes) (d/kw :matches) hits))))))
+
+;; ── facets ─────────────────────────────────────────────────────────────────
+
+(defn- facet-fields [] :document
+  (document-set (d/kw :facet/status) (d/kw :facet/owner)
+                (d/kw :facet/assertions) (d/kw :facet/withdrawal)))
+
+(defn- minus-from [v :document s :document n :i64 acc :document] :document
+  (if (>= n (d/size v))
+    acc
+    (let [x (d/nth-of v n)
+          next (if (d/has? s x) acc (d/push acc x))]
+      (minus-from v s (+ n 1) next))))
+
+(defn- minus [a :document b :document] :document
+  (d/set-of (minus-from (d/members a) b 0 (document-vector))))
+
+(defn- fields-problem [f :document] :document
+  (let [actual (d/set-of (d/keys-of f))
+        want (facet-fields)]
+    (if (same-set? want actual)
+      (document-null)
+      (let [missing (minus want actual)
+            unknown (minus actual want)]
+        (document-map (d/kw :problem) (d/kw :facet/fields)
+                      (d/kw :missing) missing (d/kw :unknown) unknown)))))
+
+(defn- owned-from? [as :document n :i64] :bool
+  (if (>= n (d/size as))
+    true
+    (let [k (d/entry-key as n)
+          entry (d/entry-val as n)]
+      (if (and (i/cid? k)
+               (document-equal? k (d/at entry :incidence/cid))
+               (ok-is? (i/verify-addressed entry))
+               (not (retraction? (d/at entry :incidence/block))))
+        (owned-from? as (+ n 1))
+        false))))
+
+;; The withdrawal of a stopped facet names its owner and exactly its assertions.
+(defn- withdraws? [w :document owner :document as :document] :bool
+  (if (not (and (d/is? w :map) (ok-is? (i/verify-addressed w))))
+    false
+    (let [b (d/at w :incidence/block)
+          owned (d/set-of (d/keys-of as))]
+      (and (retraction? b)
+           (same-set? (one owner) (d/field b :incidence/roles :dataspace/retractor))
+           (same-set? owned (d/field b :incidence/facts :dataspace/retracts))))))
+
+(defn- lifecycle-problem [f :document] :document
+  (let [w (d/at f :facet/withdrawal)
+        as (d/at f :facet/assertions)]
+    (if (= :open (d/keyword-of (d/at f :facet/status)))
+      (if (d/null? w) (document-null) (d/refusal :facet/open-with-withdrawal))
+      (if (or (and (= 0 (document-count as)) (d/null? w))
+              (withdraws? w (d/at f :facet/owner) as))
+        (document-null)
+        (d/refusal :facet/withdrawal)))))
+
+(defn- status? [s :document] :bool
+  (or (= :open (d/keyword-of s)) (= :stopped (d/keyword-of s))))
+
+;; A fail-closed diagnostic of a facet value, or null.
+(defn facet-error [f :document] :document
+  (if (not (d/is? f :map))
+    (d/refusal :facet/not-a-map)
+    (let [e (fields-problem f)
+          as (d/at f :facet/assertions)]
+      (cond (not (d/null? e)) e
+            (not (status? (d/at f :facet/status))) (d/refusal :facet/status)
+            (not (i/ref? (d/at f :facet/owner))) (d/refusal :facet/owner)
+            (not (d/is? as :map)) (d/refusal :facet/assertions)
+            (not (owned-from? as 0)) (d/refusal :facet/assertions)
+            :else (lifecycle-problem f)))))
+
+;; An open facet, or the facet-error of an owner that is not a reference.
+(defn facet [owner :document] :document
+  (let [state (document-map (d/kw :facet/status) (d/kw :open)
+                            (d/kw :facet/owner) owner
+                            (d/kw :facet/assertions) (document-map)
+                            (d/kw :facet/withdrawal) (document-null))
+        e (facet-error state)]
+    (if (d/null? e) state e)))
+
+(defn- planned [state :document emit :document] :document
+  (document-map (d/kw :ok?) (yes) (d/kw :facet) state (d/kw :emit) emit))
+
+(defn- state-invalid [e :document] :document
+  (document-assoc (refusal :facet/state-invalid) (d/kw :error) e))
+
+(defn- assert-entry [state :document entry :document] :document
+  (let [cid (d/at entry :incidence/cid)
+        as (d/at state :facet/assertions)]
+    (if (document-contains as cid)
+      (planned state (document-vector))
+      (let [more (document-assoc as cid entry)]
+        (planned (document-assoc state (d/kw :facet/assertions) more)
+                 (document-vector entry))))))
+
+(defn facet-assert [state :document b :document] :document
+  (let [e (facet-error state)]
+    (cond (not (d/null? e)) (state-invalid e)
+          (not (= :open (d/keyword-of (d/at state :facet/status)))) (refusal :facet/stopped)
+          (retraction? b) (refusal :facet/retraction-not-owned)
+          :else
+          (let [entry (assertion b)]
+            (if (refused? entry)
+              (document-assoc (refusal :facet/assertion-invalid) (d/kw :error) entry)
+              (assert-entry state entry))))))
+
+(defn- stopped-with [state :document w :document emit :document] :document
+  (let [s (document-assoc state (d/kw :facet/status) (d/kw :stopped))]
+    (planned (document-assoc s (d/kw :facet/withdrawal) w) emit)))
+
+;; The first stop plans one retraction of every assertion the facet owns, or
+;; nothing for an empty facet; a repeated stop plans nothing.
+(defn facet-stop-with [state :document opts :document] :document
+  (let [e (facet-error state)]
+    (cond (not (d/null? e)) (state-invalid e)
+          (= :stopped (d/keyword-of (d/at state :facet/status))) (planned state (document-vector))
+          (= 0 (document-count (d/at state :facet/assertions)))
+          (stopped-with state (document-null) (document-vector))
+          :else
+          (let [targets (d/set-of (d/keys-of (d/at state :facet/assertions)))
+                w (assertion (retract (d/at state :facet/owner) targets opts))]
+            (if (refused? w) w (stopped-with state w (document-vector w)))))))
+
+(defn facet-stop [state :document] :document (facet-stop-with state (document-map)))
+
+;; ── membership ─────────────────────────────────────────────────────────────
+
+(defn- of-organization? [b :document kind :keyword organization :document] :bool
+  (and (= kind (kind-of b))
+       (same-set? (one organization) (d/field b :incidence/roles :organization))))
+
+(defn- adds-from [blocks :document organization :document n :i64 acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [k (d/entry-key blocks n)
+          b (d/entry-val blocks n)
+          next (if (of-organization? b :organization/member-added organization)
+                 (document-assoc acc k b)
+                 acc)]
+      (adds-from blocks organization (+ n 1) next))))
+
+(defn- member-of [b :document] :document (d/field b :incidence/roles :member))
+
+;; Only an add of the same member is removed.
+(defn- same-member-from [adds :document member :document ts :document n :i64 acc :document] :document
+  (if (>= n (d/size ts))
+    acc
+    (let [t (d/nth-of ts n)
+          hit (same-set? member (member-of (d/look adds t)))
+          next (if hit (d/push acc t) acc)]
+      (same-member-from adds member ts (+ n 1) next))))
+
+(defn- removed-from [blocks :document adds :document organization :document n :i64
+                     acc :document] :document
+  (if (>= n (d/size blocks))
+    acc
+    (let [b (d/entry-val blocks n)
+          ts (if (of-organization? b :organization/member-removed organization)
+               (d/members (d/field b :incidence/facts :membership/removes))
+               (document-vector))
+          next (same-member-from adds (member-of b) ts 0 acc)]
+      (removed-from blocks adds organization (+ n 1) next))))
+
+(defn- all-members-from [adds :document n :i64 acc :document] :document
+  (if (>= n (d/size adds))
+    acc
+    (let [ms (d/members (member-of (d/entry-val adds n)))
+          next (d/concat-of acc ms)]
+      (all-members-from adds (+ n 1) next))))
+
+;; An observed-remove set: a removal of another organization, or one that names
+;; an add of another member, has no effect.
+(defn project-membership [entries :document organization :document] :document
+  (let [p (i/project entries)]
+    (if (not (ok-is? p))
+      p
+      (let [blocks (d/at p :blocks)
+            adds (adds-from blocks organization 0 (document-map))
+            removed (d/set-of (removed-from blocks adds organization 0 (document-vector)))
+            active (without-from adds removed 0 (document-map))
+            who (d/set-of (all-members-from active 0 (document-vector)))]
+        (document-map (d/kw :ok?) (yes) (d/kw :organization) organization
+                      (d/kw :active-adds) active (d/kw :members) who)))))
