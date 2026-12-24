@@ -69,17 +69,18 @@ The last `0` is the value of `main`. There is no `println`. Copy `say` into your
 
 ## Rules
 
-1. A file starts with `(ns name (:export [main]))`. Everything else is `def`, `defn`, `defn-`, `defrecord`, `defprotocol` or `extend-protocol`.
+1. A file starts with `(ns name (:export [main]))`. Everything else is `def`, `defn`, `defn-`, `defrecord`, `defprotocol` or `extend-protocol`. A `def` has no type: `(def limit 100)`. Its value is a literal: an integer, a string, a keyword or a vector.
 2. `main` takes no parameters and returns `:i64`.
 3. Write a type after every parameter, and the result type after the parameter list: `(defn- add [a :i64 b :i64] :i64 (+ a b))`. Functions made with `fn` take no types: `(fn [x] (* x x))`.
 4. The types must match exactly. Nothing is converted for you.
 5. `if` takes a test and two branches. The test must be a `:bool`, not a number. Both branches have the same type. Without an else branch, use `when`.
 6. `cond` ends with `:else`.
 7. There is no `nil`. A value that may be missing has an option type.
-8. A name can be bound only once inside a function. `(let [x 1 x 2] …)` is an error. Use a new name.
-9. Values do not change. `conj` and `assoc` return a new value. Use `loop` and `recur` to carry values from one round to the next.
+8. One `let` cannot bind the same name twice: `(let [x 1 x (+ x 1)] …)` is an error. An inner `let`, `loop` or `fn` can use a name again.
+9. Values do not change. `conj` and `assoc` return a new value. Use `loop` and `recur` to carry values from one round to the next. The one exception is `vector-assoc!`: see "Thousands of elements".
 10. Functions can be written in any order and can call each other. A file cannot define the same name twice.
 11. A function body, a `let` and a `do` can hold several expressions. The last one is the result.
+12. A function can call itself. A call in the last position uses no stack, however often it repeats. Keep other nested calls below 5,000: more stops a program on Linux.
 
 ## Types
 
@@ -100,9 +101,9 @@ The last `0` is the value of `main`. There is no `println`. Copy `say` into your
 
 ## Operations
 
-Integers: `+` `-` `*` `quot` `rem` `mod` `inc` `dec` `=` `not=` `<` `<=` `>` `>=` `zero?` `pos?` `neg?` `bit-and` `bit-or` `bit-xor` `bit-not` `i64-shift-left` `i64-shift-right`. `min` and `max` take exactly two numbers.
+Integers: `+` `-` `*` `quot` `rem` `mod` `inc` `dec` `=` `not=` `<` `<=` `>` `>=` `zero?` `pos?` `neg?` `bit-and` `bit-or` `bit-xor` `bit-not` `i64-shift-left` `i64-shift-right`. `min` and `max` take exactly two numbers; `+`, `-`, `*` and the comparisons take two or more. `quot` and `rem` round toward zero, `mod` has the sign of the divisor: for -7 and 2 they give -3, -1 and 1.
 
-Logic: `and` `or` `not` `if` `when` `when-not` `cond` `case` (integers and keywords) `do` `let` `loop` `recur`. `(dotimes [i n] …)` runs with `i` from 0 to `n` - 1; it takes one name and one count.
+Logic: `and` `or` `not` `if` `when` `when-not` `cond` `case` (integers and keywords) `do` `let` `loop` `recur`. `(dotimes [i n] …)` runs with `i` from 0 to `n` - 1; it takes one name and one count. `and` and `or` take two or more values and stop at the first one that decides. The result of `when` is a number or a `:bool`: 0 or `false` if the test is false. `->` and `->>` hand a value through several calls: `(->> xs (map f) (reduce + 0))`.
 
 Text (`s` is a string, `i` and `j` are byte positions):
 
@@ -120,9 +121,9 @@ Text (`s` is a string, `i` and `j` are byte positions):
 | `(string-replace-all s old new)` | A new string |
 | `(parse-long s)` | `[:option :i64]` |
 
-Collections: `count`, `nth` and `conj` work on `:vector-i64` and `[:list T]`. For a string use `string-length`, not `count`. `(vector-assoc v i x)` returns a vector with position `i` replaced. `map`, `filter` and `doseq` work only on `:vector-i64`, and their results are integers too. `(reduce f start xs)` needs a start value.
+Collections: `count`, `nth` and `conj` work on `:vector-i64` and `[:list T]`. For a string use `string-length`, not `count`. `(vector-assoc v i x)` returns a copy of the vector with position `i` replaced. `map`, `filter` and `doseq` work only on `:vector-i64`, and their results are integers too. `(reduce f start xs)` needs a start value.
 
-Maps: `(get m key default)`, `(assoc m key value)`, `(contains? m key)`, `(dissoc m key)`, `(count m)`, `(keys m)`. `keys` gives a list in ascending order.
+Maps: `(get m key default)`, `(assoc m key value)`, `(contains? m key)`, `(dissoc m key)`, `(count m)`, `(keys m)`. `keys` gives a list in ascending order. In this version a map holds at most 31 entries and a set 32. One more stops the program, so do not use a map for data of unknown size.
 
 Floating point: `f64-add` `f64-sub` `f64-mul` `f64-div` `f64-sqrt` `f64-abs`; comparisons `f64-lt` `f64-le` `f64-gt` `f64-ge` `f64-eq`; conversions `(i64-to-f64-rounded n)` and `(f64-to-i64-truncating x)`. `str` does not accept an `:f64`: scale it and print the integer.
 
@@ -200,6 +201,41 @@ Floating point: `f64-add` `f64-sub` `f64-mul` `f64-div` `f64-sqrt` `f64-abs`; co
 
 ```text
 15
+```
+
+### Thousands of elements
+
+`vector-assoc` copies the whole vector each time, and on macOS `conj` does too. Up to a few hundred elements this does not matter. With 20,000 elements a loop runs out of memory. Then make the vector at its full size with `(vector-alloc n)`, which holds zeros, and use `vector-assoc!`, which changes the vector in place.
+
+Pass the result of `vector-assoc!` on, and never use the old name again. The same holds for a function that changes its vector and returns it, such as `cross-out` below: the vector you gave it is used up. The compiler does not check this yet.
+
+```kotoba
+(ns primes (:export [main]))
+
+(defn- ones [n :i64] :vector-i64
+  (loop [i 0
+         v (vector-alloc n)]
+    (if (= i n)
+      v
+      (recur (+ i 1) (vector-assoc! v i 1)))))
+
+(defn- cross-out [marks :vector-i64 step :i64] :vector-i64
+  (loop [i (* step step)
+         v marks]
+    (if (>= i (count v))
+      v
+      (recur (+ i step) (vector-assoc! v i 0)))))
+
+(defn main [] :i64
+  (loop [step 2
+         marks (ones 1000000)]
+    (if (> (* step step) 1000000)
+      (- (reduce + 0 marks) 2)
+      (recur (+ step 1) (cross-out marks step)))))
+```
+
+```text
+78498
 ```
 
 ### Records, lists and values that may be missing
@@ -305,10 +341,10 @@ Standard input does not work on macOS in this preview.
 | `E2102 unknown symbol` | `nil`, a misspelled name, or an operator passed as a value to something other than `map` and `reduce`. |
 | `E2104 type mismatch in 'f'` | An argument of `f` has another type: a number in a string operation, `["a"]` instead of a list, a number as a test. |
 | `E2109`, `E2110` | `cond` without `:else`; `if` without an else branch. |
-| `E2112 duplicate local` | The same name bound twice in one function. |
+| `E2112 duplicate local` | The same name bound twice in one `let`. |
 | `E2121 result of 'f' does not match` | The body returns another type than the one you declared. |
 | `E1005 unsupported reader syntax` | `#(…)`, `\a`, `'x` or `#_`. |
-| `program stopped (signal 4)` or `(signal 5)`, `KEXE_TRAP` | A position outside a vector, list or string; division by zero; a false `assert`; or a loop that never ends and fills the memory. |
+| `program stopped (signal 4)` or `(signal 5)`, `KEXE_TRAP` | A position outside a vector, list or string; division by zero; a false `assert`; a map with more than 31 entries or a set with more than 32; or no memory left, for example because of a loop that never ends or that copies a large vector. |
 
 ## Share a running program
 
