@@ -495,6 +495,13 @@ window.KotobaPlay = (function () {
     };
   }
 
+  function autoSizeEditor(el) {
+    if (!el || el.dataset.userResized === "1") return;
+    const lines = Math.max(5, Math.min(24, el.value.split("\n").length));
+    el.rows = lines;
+    el.style.height = "";
+  }
+
   function setupThemeToggle(btn, lang) {
     if (!btn) return;
     const ja = lang === "ja";
@@ -525,6 +532,7 @@ window.KotobaPlay = (function () {
     renderResult,
     markStale,
     cancelActive,
+    autoSizeEditor,
     setupThemeToggle,
   };
 })();

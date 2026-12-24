@@ -18,7 +18,6 @@
   const slugs = sections.map((s) => s.id);
   const tocLinks = Array.from(document.querySelectorAll(".tour-toc a"));
   const tocDetails = document.querySelector(".tour-toc");
-  const progressEl = document.getElementById("tour-progress");
   const prevBtn = document.getElementById("tour-prev");
   const nextBtn = document.getElementById("tour-next");
   const themeBtn = document.getElementById("theme-toggle");
@@ -81,13 +80,9 @@
     const codeEl = sec.querySelector(".tour-static-code code");
     baselineCode = codeEl ? codeEl.textContent : "";
     editor.value = baselineCode;
+    KP.autoSizeEditor(editor);
     updateOpenPlayHref();
     resetOutput();
-    if (progressEl) {
-      progressEl.textContent = ja
-        ? `${activeIdx + 1} / ${sections.length} 課`
-        : `Lesson ${activeIdx + 1} of ${sections.length}`;
-    }
     if (prevBtn) prevBtn.disabled = activeIdx === 0;
     if (nextBtn) nextBtn.disabled = activeIdx === sections.length - 1;
     if (updateHash && slugs[activeIdx]) {
@@ -137,7 +132,10 @@
     if (idx >= 0) showLesson(idx, false);
   });
 
+  editor.addEventListener("pointerdown", () => { editor.dataset.prevH = editor.style.height; });
+  editor.addEventListener("pointerup", () => { if (editor.style.height && editor.style.height !== editor.dataset.prevH) editor.dataset.userResized = "1"; });
   editor.addEventListener("input", () => {
+    KP.autoSizeEditor(editor);
     updateOpenPlayHref();
     KP.markStale(outEls, lang);
   });
@@ -150,6 +148,7 @@
   runBtn.addEventListener("click", execute);
   resetBtn.addEventListener("click", () => {
     editor.value = baselineCode;
+    KP.autoSizeEditor(editor);
     updateOpenPlayHref();
     resetOutput();
     editor.focus();

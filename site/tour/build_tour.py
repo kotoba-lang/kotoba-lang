@@ -174,7 +174,6 @@ def render_page(lessons: list, lang: str) -> str:
         <h1>{h1_label}</h1>
         <p class="lead">{lead_label}</p>
       </div>
-      <span id="tour-progress" class="tour-progress"></span>
     </div>
 
     <details class="tour-toc">

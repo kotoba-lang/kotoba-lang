@@ -144,7 +144,10 @@
     return false;
   }
   if (!loadFromHash()) editor.value = baselineCode;
-  window.addEventListener("hashchange", loadFromHash);
+  KP.autoSizeEditor(editor);
+  editor.addEventListener("pointerdown", () => { editor.dataset.prevH = editor.style.height; });
+  editor.addEventListener("pointerup", () => { if (editor.style.height && editor.style.height !== editor.dataset.prevH) editor.dataset.userResized = "1"; });
+  window.addEventListener("hashchange", () => { if (loadFromHash()) KP.autoSizeEditor(editor); });
 
   async function execute() {
     shareMsg.textContent = "";
@@ -173,7 +176,10 @@
     }
   }
 
-  editor.addEventListener("input", () => KP.markStale(outEls, lang));
+  editor.addEventListener("input", () => {
+    KP.autoSizeEditor(editor);
+    KP.markStale(outEls, lang);
+  });
 
   exampleSel.addEventListener("change", () => {
     const found = t.examples.find((x) => x.id === exampleSel.value);
@@ -181,6 +187,7 @@
       editor.value = found.code;
       baselineCode = found.code;
       shareMsg.textContent = "";
+      KP.autoSizeEditor(editor);
       KP.markStale(outEls, lang);
     }
   });
@@ -189,6 +196,7 @@
   resetBtn.addEventListener("click", () => {
     editor.value = baselineCode;
     shareMsg.textContent = "";
+    KP.autoSizeEditor(editor);
     KP.markStale(outEls, lang);
     editor.focus();
   });
