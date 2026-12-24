@@ -55,6 +55,7 @@ def locale_job(build, tag, css_version):
     build = Path(build); folder = build / 'front-jobs' / tag; folder.mkdir(parents=True)
     for name in DATA: write_bytes(folder / name, (ROOT / 'site/front' / name).read_bytes())
     write_bytes(folder / 'texts.edn', (ROOT / 'site/front/texts' / (tag + '.edn')).read_bytes())
+    write_bytes(folder / 'corrections.edn', (ROOT / 'site/front/corrections' / (tag + '.edn')).read_bytes())
     page = (build / 'front-base-pages' / home(tag)).read_bytes()
     write_bytes(build / 'candidate' / overview(tag), run(build, folder, page, 'overview', tag))
     write_bytes(build / 'candidate' / home(tag), run(build, folder, page, 'front', tag, css_version))

@@ -259,7 +259,9 @@ last step of the build; no later step may change the home pages.
 - `front_page.kotoba` reads the finished long page of a locale. It takes the
   header, footer, `<title>`, heading, metadata and scripts from it and writes
   the short page. The long page gets a note in front of the Embench panel and
-  its own canonical, `hreflang` and social addresses. Nothing else changes.
+  its own canonical, `hreflang` and social addresses. Wrong or outdated
+  statements listed in `site/front/corrections/<locale>.edn` are replaced.
+  Nothing else changes.
 - Texts: `site/front/texts/<locale>.edn`. English and Japanese are written by
   the project. The other 15 are machine translations; the record is next to
   each file (`<locale>.provenance.json`). After a change of `en.edn`, change

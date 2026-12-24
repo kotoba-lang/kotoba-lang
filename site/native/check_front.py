@@ -86,6 +86,22 @@ def expected_link(href, tag, page, hreflang=None):
     return '/' + href
 
 
+def corrections(tag):
+    """[(name, times, old, new)] of the statements corrected on the long page."""
+    text = (FRONT / 'corrections' / (tag + '.edn')).read_text()
+    rows = re.findall(r'\{:name ("[^"]+") :times (\d+)\n  :old ("(?:[^"\\]|\\.)*")\n  :new ("(?:[^"\\]|\\.)*")\}', text)
+    need(len(rows) == text.count(':name '), 'corrections format', tag)
+    return [(json.loads(n), int(c), json.loads(o), json.loads(w)) for n, c, o, w in rows]
+
+
+def uncorrected(html, tag):
+    """The corrected page with the old statements put back: nothing else may differ."""
+    for name, times, old, new in corrections(tag):
+        need(old not in html and html.count(new) == times, 'correction', tag, name)
+        html = html.replace(new, old)
+    return html
+
+
 def compare(before, after, tag, page, note=None):
     a, b = Page(before).events, Page(after).events
     if page == 'overview':
@@ -255,7 +271,10 @@ def check_build(build, amu=None, online=False):
         lost = set(Page(old[tag]).ids) - set(page.ids) - forwarded - {'play'}
         need(all(i.startswith('kot-') or "'" in i for i in lost) and not forwarded - set(long.ids) and not forwarded & set(page.ids), 'old fragments', tag, sorted(lost)[:8])
         for i in ('architecture', 'roadmap', 'libraries', 'community', 'cloud', 'why', 'proof', 'evidence'): need(i in forwarded, 'old fragment not forwarded', tag, i)
-        compare(old[tag], read(overview(tag)), tag, 'overview', x['embench-note'])
+        fixed = corrections(tag); shape = lambda r: (r[0], r[1], set(re.findall(r'\d+', re.sub(r'<[^>]+>|\d+ ?[月월]', '', r[3]))))  # some languages write the month as a number
+        need([shape(r) for r in fixed] == [shape(r) for r in corrections('en')], 'corrections differ from English', tag)
+        need([h for r in fixed for h in re.findall(r'href="([^"]+)"', r[3])] == [bilingual(tag, 'play/'), prefix(tag)], 'correction links', tag)
+        compare(old[tag], uncorrected(read(overview(tag)), tag), tag, 'overview', x['embench-note'])
     # Links of both kinds of pages lead somewhere, fragments included.
     names = set(files)
     for name in receipt['frontPages']:
@@ -291,7 +310,7 @@ def check_build(build, amu=None, online=False):
 def controls(build):
     """The native program refuses bad input instead of writing a page."""
     folder = build / 'front-controls'; folder.mkdir(exist_ok=True)
-    good = {**{n: (FRONT / n).read_bytes() for n in DATA}, 'texts.edn': (FRONT / 'texts/ja.edn').read_bytes(), 'page.html': (build / 'front-base-pages/ja/index.html').read_bytes()}
+    good = {**{n: (FRONT / n).read_bytes() for n in DATA}, 'texts.edn': (FRONT / 'texts/ja.edn').read_bytes(), 'corrections.edn': (FRONT / 'corrections/ja.edn').read_bytes(), 'page.html': (build / 'front-base-pages/ja/index.html').read_bytes()}
     results = []
     def attempt(label, args, expected, **changed):
         for n, data in good.items(): write_bytes(folder / n, data)
@@ -304,6 +323,7 @@ def controls(build):
     attempt('unknown locale', ['front', '../ja', 'x'], 7); attempt('unknown mode', ['publish'], 7)
     attempt('missing text', ['front', 'ja', 'x'], 7, texts_edn=good['texts.edn'].replace(b':missing-1 ', b':absent '))
     attempt('missing note', ['overview', 'ja'], 7, texts_edn=good['texts.edn'].replace(b':embench-note ', b':absent '))
+    attempt('statement to correct is gone', ['overview', 'ja'], 7, corrections_edn=good['corrections.edn'].replace(b':times 6', b':times 5'))
     attempt('missing October note', ['overview', 'ja'], 7, page_html=good['page.html'].replace(b'/reproduce-20261015/', b'/gone/'))
     attempt('missing Embench panel', ['overview', 'ja'], 7, page_html=good['page.html'].replace(b'<div class="kot-speed"', b'<div class="gone"'))
     attempt('missing header', ['front', 'ja', 'x'], 7, page_html=good['page.html'].replace(b'</header>', b''))
