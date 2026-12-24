@@ -62,7 +62,7 @@ def main():
         if kind == "result":
             ok = r["compiled"] and r["exitCode"] == 0 and f":result {expected} " in r["out"]
         elif kind == "refused":
-            ok = r["compiled"] and r["exitCode"] == 120 and expected in r["err"]
+            ok = r["compiled"] and r["exitCode"] == 126 and expected in r["err"]
         elif kind == "compile-error":
             ok = (not r["compiled"]) and expected in r["compileErr"]
         elif kind == "fuel":
