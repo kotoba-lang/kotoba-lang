@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministically build site/play/amu-play.wasm from kotoba-lang/amu.
 
-Uses the pinned Amu commit 1168a3727d2259970f036bc8c9f263368c6e80e0
+Uses the pinned Amu commit 14b125adc0bb8a2db9e06f1c7228a06307fb3c8b
 (seed/FULL-MANIFEST, 63 files). Builds a compact browser compiler (~127.4 MiB
 compiler + ~51.9 MiB guest = ~179.3 MiB combined, vs 551.4 + 294.4 MiB
 unshrunk) by modifying only copies in the output folder, never the amu repo:
@@ -29,11 +29,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-AMU_COMMIT = "1168a3727d2259970f036bc8c9f263368c6e80e0"
-EXPECTED_UNITY_SHA256 = "baac19d46816d3acc16ba1e477b6981286fead2145986fa5ae43d335242a7607"
-EXPECTED_STAGE1_SHA256 = "6d6ba8afbb4508c2af9ac89ce71e7644fc149ee1efe968f87d1c345ff263d8ad"
-EXPECTED_PATCHED_SHA256 = "1ad6c53d48f12853f78b1cd2fdefa9795b05faed27ac1a1c909ed7e7ea6ea6d9"
-EXPECTED_WASM_SHA256 = "a890beee45e75e12ceee953e19824b025b417c890c12b5881307f78320578c4f"
+AMU_COMMIT = "14b125adc0bb8a2db9e06f1c7228a06307fb3c8b"
+EXPECTED_UNITY_SHA256 = "f82ddb987189b68ed8d2d789d5d36b2cccec7e93e30e00ae024d7440b6151608"
+EXPECTED_STAGE1_SHA256 = "6ffbb0a8d7292512f2cb2cf737b3dda956871bf39f5b00ebd792cbae39a6e8c4"
+EXPECTED_PATCHED_SHA256 = "bef6b70bc95369538fe53954e926976261d83bef905b9a5ab430a5f6f79bbacb"
+EXPECTED_WASM_SHA256 = "43789d69eb3c80fc860e04792abac2c6c20997619bb129f14ffc996b27174837"
 
 OLD_OUT_WRITE_V = """(defn- out-write-v [V :vector-i64 path :string a :i64 n :i64] :i64
   (let [RF (if (> n out-wchunk) (out-rq-new path 1 out-wchunk) (vector-alloc 1))]
