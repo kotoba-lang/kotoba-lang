@@ -40,8 +40,8 @@ This is what the native compiler does for `[:map K V]` and `[:set T]`. n is the 
 - **A value that grows has no limit of its own.** A run still ends when its resources are used up. In Amu each changed
   map or set is new memory: a run can do 2.3 to 4.1 million `assoc` on large maps on Linux, 1.2 to 2.0 million on
   macOS, and about 0.15 to 0.5 million on Wasm.
-- Some implementations still stop at one more (the reference interpreter, `kotoba-script` and the browser page). They
-  do not follow this yet.
+- Some implementations still stop at one more (the reference interpreter and `kotoba-script`). They do not follow this
+  yet. The page https://kotoba-lang.org/play/ does since 25 December 2026.
 
 Measurements: `docs/benchmarks/kotoba-1086-large-maps-20261225` in kotoba-lang/amu.
 
