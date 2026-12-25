@@ -9,8 +9,10 @@ Stdlib only. Checks:
 5. The version written as `V=v...` in site/assets/agent-quickstart.md is the one that `amu --version` prints.
 """
 import argparse
+import codecs
 import hashlib
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -20,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ARTICLES = ("preview-3.en.md", "preview-3.ja.md")  # written for the release in site/amu-release.edn
+ARTICLES = ("preview-4.en.md", "preview-4.ja.md")  # written for the release in site/amu-release.edn
 
 
 def sha256_file(path: Path) -> str:
@@ -69,16 +71,33 @@ def namespace(source: str) -> str:
 
 
 def run_transcript(files: list[str], transcript: str, amu: str):
-    """Run the commands of `$ amu ...` lines beside the files; None, or what differs."""
+    """Run the commands of `$ [printf '...' | ]amu ...` (and `$ wasmtime ...`) lines beside the files; None, or what differs."""
     got = ""
     with tempfile.TemporaryDirectory(prefix="k1087-doc-") as tmp:
         for source in files:
             (Path(tmp) / (namespace(source) + ".kotoba")).write_text(source, encoding="utf-8")
-        for command in re.findall(r"^\$ amu (.*)$", transcript, re.M):
-            proc = subprocess.run([amu, *command.split()], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        # Seed sample files referenced by --allow-read in the article transcripts (e.g. notes.txt).
+        for read_name in re.findall(r"--allow-read\s+([A-Za-z0-9._-]+)", transcript):
+            rp = Path(tmp) / read_name
+            if not rp.exists():
+                rp.write_text("hello\n", encoding="utf-8")
+        for m in re.finditer(r"^\$ (?:printf '([^']*)' \| )?(amu|wasmtime) (.*)$", transcript, re.M):
+            piped, tool, command = m.group(1), m.group(2), m.group(3)
+            exe = amu if tool == "amu" else (shutil.which("wasmtime") or "wasmtime")
+            stdin_bytes = codecs.decode(piped, "unicode_escape").encode("utf-8") if piped is not None else None
+            proc = subprocess.run(
+                [exe, *command.split()],
+                cwd=tmp,
+                input=stdin_bytes,
+                stdin=subprocess.DEVNULL if stdin_bytes is None else None,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=60,
+            )
             # Linux prints technical lines before the sentence that says why a program stopped.
             lines = [x for x in proc.stdout.decode(errors="replace").splitlines(True) if not x.startswith("KEXE_")]
-            got += f"$ amu {command}\n" + "".join(lines)
+            prefix = f"printf '{piped}' | " if piped is not None else ""
+            got += f"$ {prefix}{tool} {command}\n" + "".join(lines)
     return None if got == transcript else f"got {got[-600:]!r}, expected {transcript[-600:]!r}"
 
 
@@ -92,7 +111,8 @@ def check_programs(path: Path, amu: str) -> list[str]:
     def run(example):
         files, commands, output = example
         if not output.startswith("$ "):
-            command = commands[-1] if len(files) > 1 else f"amu run {namespace(files[-1])}.kotoba"
+            use_cmd = commands and re.match(r"^(?:printf '[^']*' \| )?amu ", commands[-1])
+            command = commands[-1] if (len(files) > 1 or use_cmd) else f"amu run {namespace(files[-1])}.kotoba"
             output = f"$ {command}\n{output}"
         return run_transcript(files, output, amu)
     with ThreadPoolExecutor(4) as pool:

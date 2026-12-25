@@ -36,6 +36,28 @@ Amu が検査した effect
 Datalog のユーザ規則をそこで実行する方式ではない。Biscuit も core 内の grant 表現ではなく、
 必要なら認証境界の adapter が capability chain へ変換する位置付けである。
 
+## 実行する前に確かめる
+
+`amu check` は、ライブラリも含めてプログラム全体を読み、`amu run` が許可しない権限を名前で示す。
+
+```console
+$ amu check report.kotoba --source-path .
+ok
+:net/dial is used in chart.kotoba, line 14. amu run does not grant it.
+```
+
+`amu check report.kotoba --source-path . --capabilities` は、使う権限をすべて並べる。このとき何も実行しない。コンパイラが本文の呼び出しを読むだけである。そのため、一度も呼ばれない関数の権限も並ぶ。
+
+上限を決めることもできる。最初のファイルに `(:capabilities [:io/write])` と書くと、ライブラリも含めた全体の上限になる。ライブラリがそれを超えると、プログラムは拒否される。
+
+```console
+chart.kotoba:14:18: E2176 :net/dial is used here, but report.kotoba does not allow it. Its (:capabilities ...) is the limit for the whole program.
+```
+
+この指定は上限であって、許可ではない。`:net/dial` と書いても、`amu run` が許可するわけではない。また、一覧に出るのは権限の種類だけで、どのファイルやどの宛先を使うかは出ない。`:process/spawn` で起動した別のプログラムの中身も分からない。
+
+ファイルは、プログラムを動かす人が、パスを 1 つずつ挙げて許可する。`amu run copy.kotoba --allow-read notes.txt -- notes.txt` のように書く。コンパイルした道具にも、同じオプションを付ける（[小さな道具](https://github.com/kotoba-lang/amu/blob/main/docs/small-tools.md)）。
+
 ## 安全性を支える境界
 
 コンパイラは型・effect・対応 target・資源の条件を検査する。

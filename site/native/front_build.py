@@ -10,7 +10,7 @@ from pathlib import Path
 from build_support import ROOT, TAGS, native_run, program_image, sha, write_bytes
 
 CSS = 'front.css'
-DATA = ('front.css', 'page.edn', 'shout.kotoba')
+DATA = ('front.css', 'page.edn', 'shout.kotoba', 'longest.kotoba')
 RELEASE = 'amu-release.edn'  # the one place that names the released version
 # Copied verbatim, digest-bound or authored elsewhere. check_front.py proves that
 # none of them needs a new link, except the ontology table (see BUILD.md).

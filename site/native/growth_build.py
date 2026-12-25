@@ -15,7 +15,7 @@ from build_support import ROOT, TAGS, native_run, program_image, sha, write_byte
 
 # Oldest first. The native blog index already names the first one; the later ones
 # are added to the top of every /blog/ page by insert_index_entries.
-ARTICLES = [("depth-limit", "blog/depth-limit-that-never-counted/"), ("preview-3", "blog/amu-preview-3/")]
+ARTICLES = [("depth-limit", "blog/depth-limit-that-never-counted/"), ("preview-3", "blog/amu-preview-3/"), ("preview-4", "blog/amu-preview-4/")]
 GROWTH_PAGES = [lang + path + "index.html" for path in ("install/", *(p for _, p in ARTICLES)) for lang in ("", "ja/")]
 GROWTH_FILES = [*GROWTH_PAGES, "feed.xml"]
 
@@ -383,7 +383,7 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
             + f'<tr><td>Linux x86_64 (static ELF64)</td><td class="num">{lin["bytes"]:,}</td><td><code>{lin["sha256"]}</code></td></tr>'
             + '</tbody></table></div>'
             + '<h2>kotoba CLI と Amu の関係</h2>'
-            + f'<p><code>kotoba</code> CLI（現行リリース binding: <a href="{html.escape(cli["release_url"])}" rel="noreferrer"><code>{html.escape(cli["tag"])}</code></a>）は、Passkey ID 管理やライブラリ公開・Wasm 出力などの周辺コマンドを含む総合 CLI です。一方 <code>amu</code>（<code>{html.escape(amu["tag"])}</code>）は Kotoba のネイティブコンパイラ本体で、チェック・最適化・ネイティブ実行ファイル生成を単体で担当します。まず言語とコンパイル速度を試す場合は <code>amu</code> が最小です。</p>'
+            + f'<p>まず <code>amu</code> を使ってください。以前からある <code>kotoba</code> コマンド（<a href="{html.escape(cli["release_url"])}" rel="noreferrer"><code>{html.escape(cli["tag"])}</code></a>）は、ライブラリの公開と ID の管理に使います。</p>'
             + '<h2>うまくいかないとき</h2>'
             + '<ul>'
             + '<li><strong>macOS Gatekeeper の警告:</strong> ブラウザで tarball を落とすと検疫属性が付きます。上の Homebrew または <code>curl</code> を使ってください。</li>'
@@ -423,7 +423,7 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
             + f'<tr><td>Linux x86_64 (static ELF64)</td><td class="num">{lin["bytes"]:,}</td><td><code>{lin["sha256"]}</code></td></tr>'
             + '</tbody></table></div>'
             + '<h2>How <code>kotoba</code> CLI and Amu relate</h2>'
-            + f'<p>The <code>kotoba</code> CLI (current release binding: <a href="{html.escape(cli["release_url"])}" rel="noreferrer"><code>{html.escape(cli["tag"])}</code></a>) bundles Passkey identity, library publishing, and Wasm workflows. <code>amu</code> (<code>{html.escape(amu["tag"])}</code>) is the standalone native compiler core responsible for type/effect checking, optimization, and emitting native executables. Start with <code>amu</code> if you want to try the language and compiler directly.</p>'
+            + f'<p>Start with <code>amu</code>. The older <code>kotoba</code> command (<a href="{html.escape(cli["release_url"])}" rel="noreferrer"><code>{html.escape(cli["tag"])}</code></a>) is for publishing libraries and for identity.</p>'
             + '<h2>Troubleshooting</h2>'
             + '<ul>'
             + '<li><strong>macOS Gatekeeper warning:</strong> Downloading the tarball in a browser attaches quarantine attributes. Use Homebrew or <code>curl</code> above.</li>'

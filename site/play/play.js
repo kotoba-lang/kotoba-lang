@@ -18,29 +18,29 @@
       shareReady: "URL updated with #code=… (never sent to a server).",
       examples: [
         {
-          id: "forty-two",
-          label: "1. Minimal (42)",
-          code: `(ns play.ex (:export [main]))\n(defn double [n :i64] :i64\n  (+ n n))\n(defn main [] :i64\n  (double 21))\n`,
+          id: "words",
+          label: "1. Print and sort words",
+          code: `(ns words (:export [main]))\n(defn main [] :i64\n  (let [words (string-split "pear fig apple" " ")]\n    (println (string-join ", " (sort words)))\n    (println (reduce + 0 (for [w words] (string-length w))) "letters")\n    0))\n`,
+        },
+        {
+          id: "network",
+          label: "2. Ask for the network (refused)",
+          code: `(ns shout (:export [main]))\n\n(defn- shout [text :string] :string\n  (typed-cap-call :net/dial :string :string "example.com:443")\n  (string-upper text))\n\n(defn main [] :i64\n  (println (shout "hello"))\n  0)\n`,
         },
         {
           id: "recursion",
-          label: "2. Recursion (factorial)",
+          label: "3. Recursion (factorial)",
           code: `(ns play.ex (:export [main]))\n(defn- fact [n :i64] :i64\n  (if (<= n 1)\n    1\n    (* n (fact (- n 1)))))\n(defn main [] :i64\n  (fact 10))\n`,
         },
         {
           id: "overflow",
-          label: "3. Integer overflow (i64 wrap)",
+          label: "4. Integer overflow (i64 wrap)",
           code: `(ns play.ex (:export [main]))\n;; i64 wraps on overflow (max + 1 = min)\n(defn main [] :i64\n  (+ 9223372036854775807 1))\n`,
         },
         {
           id: "type-error",
-          label: "4. Type error (caught by Amu)",
+          label: "5. Type error (caught by Amu)",
           code: `(ns play.ex (:export [main]))\n;; Change "hello" to 41 to fix\n(defn main [] :i64\n  (+ 1 "hello"))\n`,
-        },
-        {
-          id: "hello-io",
-          label: "5. Print string (:io/write)",
-          code: `(ns play.ex (:export [main]))\n(defn main [] :i64\n  (let [_ (typed-cap-call :io/write :string :string "hello\\n")]\n    0))\n`,
         },
         {
           id: "defrecord",
@@ -65,29 +65,29 @@
       shareReady: "URL の #code=… を更新しました（サーバーには送られません）。",
       examples: [
         {
-          id: "forty-two",
-          label: "1. 最小の例（42）",
-          code: `(ns play.ex (:export [main]))\n(defn double [n :i64] :i64\n  (+ n n))\n(defn main [] :i64\n  (double 21))\n`,
+          id: "words",
+          label: "1. 単語を並べ替えて表示",
+          code: `(ns words (:export [main]))\n(defn main [] :i64\n  (let [words (string-split "pear fig apple" " ")]\n    (println (string-join ", " (sort words)))\n    (println (reduce + 0 (for [w words] (string-length w))) "letters")\n    0))\n`,
+        },
+        {
+          id: "network",
+          label: "2. ネットワークを求める（許可なしで停止）",
+          code: `(ns shout (:export [main]))\n\n(defn- shout [text :string] :string\n  (typed-cap-call :net/dial :string :string "example.com:443")\n  (string-upper text))\n\n(defn main [] :i64\n  (println (shout "hello"))\n  0)\n`,
         },
         {
           id: "recursion",
-          label: "2. 再帰（階乗）",
+          label: "3. 再帰（階乗）",
           code: `(ns play.ex (:export [main]))\n(defn- fact [n :i64] :i64\n  (if (<= n 1)\n    1\n    (* n (fact (- n 1)))))\n(defn main [] :i64\n  (fact 10))\n`,
         },
         {
           id: "overflow",
-          label: "3. 桁あふれ（i64 の回り込み）",
+          label: "4. 桁あふれ（i64 の回り込み）",
           code: `(ns play.ex (:export [main]))\n;; 最大の整数 + 1 は最小に回り込む\n(defn main [] :i64\n  (+ 9223372036854775807 1))\n`,
         },
         {
           id: "type-error",
-          label: "4. 型の誤り（コンパイラが停止）",
+          label: "5. 型の誤り（コンパイラが停止）",
           code: `(ns play.ex (:export [main]))\n;; "hello" を 41 に変えると通る\n(defn main [] :i64\n  (+ 1 "hello"))\n`,
-        },
-        {
-          id: "hello-io",
-          label: "5. 文字列の出力（:io/write）",
-          code: `(ns play.ex (:export [main]))\n(defn main [] :i64\n  (let [_ (typed-cap-call :io/write :string :string "hello\\n")]\n    0))\n`,
         },
         {
           id: "defrecord",

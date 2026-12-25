@@ -6,7 +6,7 @@
 window.KotobaPlay = (function () {
   const WASM_URL = "/play/amu-play.wasm";
   const CAP_MAP_URL = "/play/capability-names.json";
-  const EXPECTED_SHA256 = "b8544780ceffab226fda7006b57bfb941f41a6e63595ef567aac21f4196d028d";
+  const EXPECTED_SHA256 = "43789d69eb3c80fc860e04792abac2c6c20997619bb129f14ffc996b27174837";
   const COMPILE_TIMEOUT_MS = 30000;
   const SLOW_COMPILE_NOTICE_MS = 3000;
   const RUN_TIMEOUT_MS = 5000;

@@ -21,7 +21,7 @@ def dom(data,url,native=False):
    if native and re.search(r'/((ar)|(arz)|(ur))/blog/$',url) and attrs.get('dir')!='ltr':raise ValueError('English island lacks LTR direction')
    attrs.setdefault('dir','ltr')
   n[1]=tuple(sorted((k,urljoin(url,v) if k in ('href','src','poster') and v else v) for k,v in attrs.items()))
-  if native and n[0]=='code' and n[2] and len(n[2])==1 and n[2][0] in STAMPS:n[2]=['site/generate.cljk']
+  if native and n[0]=='code' and n[2] and len(n[2])==1 and isinstance(n[2][0],str) and n[2][0] in STAMPS:n[2]=['site/generate.cljk']
   for c in n[2]:walk(c)
   if n[0]=='head':
    metadata=[c for c in n[2] if isinstance(c,list) and (c[0]=='meta' or (c[0]=='link' and dict(c[1]).get('rel')!='stylesheet'))]
