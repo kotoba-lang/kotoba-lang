@@ -4,6 +4,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 from build_support import ROOT,native_run,program_image,sha,write_bytes
+from growth_build import ARTICLES
 from docs_build import SLUGS,COURSE_SLUGS,REFERENCE_SLUGS,MAX_SOURCE_BYTES,source_path,route,stage_index,stage_chapter
 
 class Page(HTMLParser):
@@ -39,6 +40,17 @@ class Tokens(HTMLParser):
  def handle_data(self,data):self.events.append(('data',data))
  def handle_comment(self,data):self.events.append(('comment',data))
  def handle_decl(self,data):self.events.append(('decl',data))
+def without_new_articles(build,name,html):
+ """The blog index without the entries that the growth step added on top; nothing else may differ from its copy before that step."""
+ before=(build/'growth-base-pages'/name).read_text();marker='<main id="main"><div class="dds-ext-container">'
+ head,found,rest=html.partition(marker);entries=[]
+ while (head+found+rest)!=before:
+  entry=re.match(r'<section class="dds-ext-section"[^>]*>(?:(?!</?section).)*</section>',rest,re.S)
+  if not entry:raise ValueError('blog index differs from its earlier copy '+name)
+  entries.append(re.search(r'<h2><a class="kot-link" href="([^"]+)">',entry[0])[1]);rest=rest[entry.end():]
+ own=[('/ja/' if name.startswith('ja/') else '/')+path for _,path in reversed(ARTICLES[1:])]
+ if entries!=own or not all((build/'candidate'/e.lstrip('/')/'index.html').is_file() for e in entries):raise ValueError('blog index entries '+name+' '+str(entries))
+ return before
 def observe_integration(build,receipt):
  old_links={'#docs','/#docs','https://github.com/kotoba-lang/kotoba-lang/tree/main/docs'}
  from build_support import TAGS
@@ -50,7 +62,9 @@ def observe_integration(build,receipt):
   if sha(original)!=pin:raise ValueError('base page drift '+name)
   before=Tokens();before.feed(original.read_text());before.close()
   relinked=build/'front-base-pages'/name
-  after=Tokens();after.feed((relinked if relinked.is_file() else build/'candidate'/name).read_text());after.close()
+  final=(relinked if relinked.is_file() else build/'candidate'/name).read_text()
+  if name.endswith('blog/index.html'):final=without_new_articles(build,name,final)
+  after=Tokens();after.feed(final);after.close()
   if len(before.events)!=len(after.events):raise ValueError('site structure changed '+name)
   dest='/'+route('ja' if name.startswith('ja/') else 'en','')
   for a,b in zip(before.events,after.events):

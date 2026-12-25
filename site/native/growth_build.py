@@ -1,7 +1,7 @@
-"""Generate /install/, /ja/install/, /blog/depth-limit-that-never-counted/,
-/ja/blog/depth-limit-that-never-counted/, and /feed.xml (Atom 1.0) into a native
-site candidate, reading Amu release metadata from site/amu-release.edn and
-article prose verbatim from site/articles/depth-limit.{en,ja}.md.
+"""Generate /install/, the articles of ARTICLES and /feed.xml (Atom 1.0), English
+and Japanese, into a native site candidate. The release (version, size, SHA-256)
+comes from site/amu-release.edn; article prose is taken verbatim from
+site/articles/NAME.{en,ja}.md. A new release changes that file and may add an article.
 
 No third-party scripts, analytics, or cookies. Every generated file is recorded
 in inputs.json and receipt.json; the existing native sitemap producer is re-run
@@ -11,47 +11,18 @@ import html
 import json
 import re
 from pathlib import Path
-from build_support import ROOT, native_run, program_image, sha, write_bytes
+from build_support import ROOT, TAGS, native_run, program_image, sha, write_bytes
 
-GROWTH_FILES = [
-    "install/index.html",
-    "ja/install/index.html",
-    "blog/depth-limit-that-never-counted/index.html",
-    "ja/blog/depth-limit-that-never-counted/index.html",
-    "feed.xml",
-]
-GROWTH_PAGES = [
-    "install/index.html",
-    "ja/install/index.html",
-    "blog/depth-limit-that-never-counted/index.html",
-    "ja/blog/depth-limit-that-never-counted/index.html",
-]
+# Oldest first. The native blog index already names the first one; the later ones
+# are added to the top of every /blog/ page by insert_index_entries.
+ARTICLES = [("depth-limit", "blog/depth-limit-that-never-counted/"), ("preview-3", "blog/amu-preview-3/")]
+GROWTH_PAGES = [lang + path + "index.html" for path in ("install/", *(p for _, p in ARTICLES)) for lang in ("", "ja/")]
+GROWTH_FILES = [*GROWTH_PAGES, "feed.xml"]
 
-GROWTH_HEADERS_BLOCK = """
-/install/
-  Cache-Control: public, no-cache
-
-/install/index.html
-  Cache-Control: public, no-cache
-
-/ja/install/
-  Cache-Control: public, no-cache
-
-/ja/install/index.html
-  Cache-Control: public, no-cache
-
-/blog/depth-limit-that-never-counted/
-  Cache-Control: public, no-cache
-
-/blog/depth-limit-that-never-counted/index.html
-  Cache-Control: public, no-cache
-
-/ja/blog/depth-limit-that-never-counted/
-  Cache-Control: public, no-cache
-
-/ja/blog/depth-limit-that-never-counted/index.html
-  Cache-Control: public, no-cache
-
+GROWTH_HEADERS_BLOCK = "".join(
+    f"\n/{url}\n  Cache-Control: public, no-cache\n"
+    for page in GROWTH_PAGES for url in (page.removesuffix("index.html"), page)
+) + """
 /feed.xml
   Cache-Control: public, max-age=300, must-revalidate
   Content-Type: application/atom+xml; charset=utf-8
@@ -93,6 +64,7 @@ th{background:var(--surface);font-weight:650}
 tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;white-space:nowrap}
 footer{max-width:52rem;margin:0 auto;padding:1.5rem 1rem 2.5rem;border-top:1px solid var(--border);color:var(--muted);font-size:.9rem}
+@media(max-width:600px){pre code.language-text{white-space:pre-wrap;overflow-wrap:anywhere}}
 @media(max-width:480px){header{padding:.85rem}main{padding:1.25rem .85rem 2.5rem}th,td{padding:.45rem .55rem}}
 """
 
@@ -318,6 +290,41 @@ def page_shell(lang: str, canonical: str, en_url: str, ja_url: str, title: str, 
     )
 
 
+# (editor, version tried, where the line belongs in English and Japanese, language of the block, the line)
+EDITORS = [
+    ("VS Code", "1.151", "In <code>settings.json</code>. The Clojure colours that come with VS Code are enough; you need no extension.",
+     "<code>settings.json</code> に書きます。VS Code に付いている Clojure の色分けを使うので、拡張機能は要りません。",
+     "json", '"files.associations": { "*.kotoba": "clojure" }'),
+    ("Emacs", "30.1", "In <code>init.el</code>. It needs the package <code>clojure-mode</code> (tried with 5.20).",
+     "<code>init.el</code> に書きます。<code>clojure-mode</code> が要ります（5.20 で試しました）。",
+     "lisp", "(add-to-list 'auto-mode-alist '(\"\\\\.kotoba\\\\'\" . clojure-mode))"),
+    ("Vim", "9.1", "In <code>.vimrc</code>, with <code>syntax on</code> and <code>filetype plugin indent on</code>.",
+     "<code>.vimrc</code> に書きます。<code>syntax on</code> と <code>filetype plugin indent on</code> も要ります。",
+     "vim", "autocmd BufRead,BufNewFile *.kotoba setfiletype clojure"),
+    ("Neovim", "0.10.4", "In <code>init.lua</code>.", "<code>init.lua</code> に書きます。",
+     "lua", 'vim.filetype.add({ extension = { kotoba = "clojure" } })'),
+]
+
+
+def render_editors(ja: bool, copy_label: str) -> str:
+    """Only what was tried with a .kotoba file, and what was not."""
+    out = ['<h2 id="editor">エディタの設定</h2><p>Kotoba の書き方は Clojure に似ています。<code>.kotoba</code> のファイルを Clojure として開くと、色分けと字下げが働きます。次の 4 つは、実際に試しました。</p>' if ja else
+           '<h2 id="editor">Set up your editor</h2><p>Kotoba is written much like Clojure. If your editor opens <code>.kotoba</code> files as Clojure, you get colours and indenting. We tried these four.</p>']
+    for name, version, en_where, ja_where, lang, line in EDITORS:
+        out.append(f"<h3>{name} <small>({version})</small></h3><p>{ja_where if ja else en_where}</p>" + code_block(line, lang, copy_label))
+    out.append(
+        '<h3>JetBrains</h3><p>まだ試していません。Clojure のファイル形式を加えるプラグイン（Cursive など）があれば、Settings → Editor → File Types で <code>*.kotoba</code> を Clojure に加えられるはずです。</p>'
+        '<h3>まだできないこと</h3><ul><li>エディタの中での補完と、間違いの表示はありません。端末で <code>amu check ファイル</code> を実行すると、間違いの行と桁が出ます。</li>'
+        '<li>Clojure 用の検査ツールは使えません。clj-kondo は、正しい Kotoba のファイルにも間違いを報告しました。<code>.kotoba</code> では切ってください。</li>'
+        '<li>Calva と CIDER は試していません。Kotoba には、つなぐ先の Clojure の REPL がありません。</li></ul>'
+        if ja else
+        '<h3>JetBrains</h3><p>Not tried yet. With a plugin that adds a Clojure file type, such as Cursive, you should be able to add <code>*.kotoba</code> to it under Settings → Editor → File Types.</p>'
+        '<h3>What does not work yet</h3><ul><li>There is no completion, and the editor does not mark errors. Run <code>amu check FILE</code> in a terminal: it prints the line and column of an error.</li>'
+        '<li>Tools that check Clojure code do not fit. clj-kondo reported errors in a correct Kotoba file, so turn it off for <code>.kotoba</code>.</li>'
+        '<li>Calva and CIDER were not tried. Kotoba has no Clojure REPL for them to connect to.</li></ul>')
+    return "".join(out)
+
+
 def render_install_page(lang: str, amu: dict, cli: dict) -> str:
     ja = lang == "ja"
     copy_lbl = "コピー" if ja else "Copy"
@@ -337,20 +344,22 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
         f"tar -xzf {Path(lin['url']).name}\n"
         f"./{lin['dir']}/amu run ./{lin['dir']}/examples/hello.kotoba"
     )
-    verify_42 = (
-        "cat <<'EOF' > /tmp/hello.kotoba\n"
-        "(ns examples.w1-pure)\n"
-        "(defn main [] 42)\n"
+    first_program = (
+        "cat <<'EOF' > hello.kotoba\n"
+        "(ns hello (:export [main]))\n\n"
+        "(defn main [] :i64\n"
+        "  (println \"Hello\")\n"
+        "  0)\n"
         "EOF\n"
-        "amu check /tmp/hello.kotoba\n"
-        "amu run /tmp/hello.kotoba"
+        "amu check hello.kotoba\n"
+        "amu run hello.kotoba"
     )
     if ja:
         title = f"Amu をインストール（{amu['tag']}）"
         desc = f"Apple Silicon macOS および Linux x86_64 向け Amu {amu['tag']} のインストール手順、SHA-256、対処法、アンインストール。"
         body = (
             f'<h1>{html.escape(title)}</h1>'
-            f'<p class="lead">Amu は Kotoba のネイティブコンパイラです。プレビュー版 <code>{html.escape(amu["tag"])}</code>（未署名・未公証、SHA-256 チェックサム検証のみ）を入れ、<code>42</code> を返すまで確認できます。</p>'
+            f'<p class="lead">Amu は Kotoba のネイティブコンパイラです。プレビュー版 <code>{html.escape(amu["tag"])}</code>（未署名・未公証、SHA-256 チェックサム検証のみ）を入れて、最初のプログラムを動かします。</p>'
             '<div class="actions">'
             '<a class="btn" href="/ja/play/">ブラウザで試す (/ja/play/)</a>'
             '<a class="btn btn-outline" href="https://github.com/kotoba-lang/amu" rel="noreferrer">GitHub で Amu を見る</a>'
@@ -359,13 +368,15 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
             '<h2>Apple Silicon macOS（Homebrew 7、1 行）</h2>'
             + code_block(amu["hb_cmd"], "sh", copy_lbl)
             + f'<p class="meta">Homebrew 6 では、先に <code>{html.escape(amu["hb6_note"])}</code> を実行してください。</p>'
-            + '<h3>動作確認（ok と 42 が出ます）</h3>'
-            + code_block(verify_42, "sh", copy_lbl)
+            + '<h3>最初のプログラム</h3>'
+            + code_block(first_program, "sh", copy_lbl)
+            + '<p><code>ok</code>、<code>Hello</code>、<code>0</code> の順に出ます。最後の <code>0</code> は <code>main</code> の値です。</p>'
             + f'<h2>Apple Silicon macOS（curl、約 {mac["bytes"] // 100000 / 10:.1f} MB）</h2>'
             + code_block(mac_curl, "sh", copy_lbl)
             + f'<h2>Linux x86_64（静的 ELF64、約 {lin["bytes"] // 100000 / 10:.1f} MB）</h2>'
             + code_block(lin_curl, "sh", copy_lbl)
             + '<p class="meta"><code>42</code> と表示されます。<code>preview.1</code> で Linux 用に作ったプログラムは、作り直してください。その版は、一部のループで間違った数を返すことがありました（<a href="https://github.com/kotoba-lang/amu/issues/2002" rel="noreferrer">#2002</a>）。</p>'
+            + render_editors(ja, copy_lbl)
             + '<h2>SHA-256 チェックサム</h2>'
             + '<div class="table-scroll" tabindex="0"><table><thead><tr><th>プラットフォーム</th><th class="num">バイト数</th><th>SHA-256</th></tr></thead><tbody>'
             + f'<tr><td>Apple Silicon macOS (arm64)</td><td class="num">{mac["bytes"]:,}</td><td><code>{mac["sha256"]}</code></td></tr>'
@@ -388,7 +399,7 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
         desc = f"Install Amu {amu['tag']} on Apple Silicon macOS or Linux x86_64, with SHA-256 checksums, troubleshooting, and uninstall steps."
         body = (
             f'<h1>{html.escape(title)}</h1>'
-            f'<p class="lead">Amu is the native compiler for Kotoba. Install preview <code>{html.escape(amu["tag"])}</code> (SHA-256 checksums only, unsigned, not notarized) and verify it prints <code>42</code>.</p>'
+            f'<p class="lead">Amu is the native compiler for Kotoba. Install preview <code>{html.escape(amu["tag"])}</code> (SHA-256 checksums only, unsigned, not notarized) and run a first program.</p>'
             '<div class="actions">'
             '<a class="btn" href="/play/">Try in browser (/play/)</a>'
             '<a class="btn btn-outline" href="https://github.com/kotoba-lang/amu" rel="noreferrer">View Amu on GitHub</a>'
@@ -397,13 +408,15 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
             '<h2>Apple Silicon macOS (Homebrew 7, one line)</h2>'
             + code_block(amu["hb_cmd"], "sh", copy_lbl)
             + f'<p class="meta">On Homebrew 6, run <code>{html.escape(amu["hb6_note"])}</code> first.</p>'
-            + '<h3>Verify (prints ok and 42)</h3>'
-            + code_block(verify_42, "sh", copy_lbl)
+            + '<h3>A first program</h3>'
+            + code_block(first_program, "sh", copy_lbl)
+            + '<p>It prints <code>ok</code>, <code>Hello</code> and <code>0</code>. The last <code>0</code> is the value of <code>main</code>.</p>'
             + f'<h2>Apple Silicon macOS (curl, ~{mac["bytes"] // 100000 / 10:.1f} MB)</h2>'
             + code_block(mac_curl, "sh", copy_lbl)
             + f'<h2>Linux x86_64 (static ELF64, ~{lin["bytes"] // 100000 / 10:.1f} MB)</h2>'
             + code_block(lin_curl, "sh", copy_lbl)
             + '<p class="meta">It prints <code>42</code>. If you built programs for Linux with <code>preview.1</code>, build them again: that version could give a wrong number in some loops (<a href="https://github.com/kotoba-lang/amu/issues/2002" rel="noreferrer">#2002</a>).</p>'
+            + render_editors(ja, copy_lbl)
             + '<h2>SHA-256 checksums</h2>'
             + '<div class="table-scroll" tabindex="0"><table><thead><tr><th>Platform</th><th class="num">Bytes</th><th>SHA-256</th></tr></thead><tbody>'
             + f'<tr><td>Apple Silicon macOS (arm64)</td><td class="num">{mac["bytes"]:,}</td><td><code>{mac["sha256"]}</code></td></tr>'
@@ -424,28 +437,51 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
     return page_shell(lang, "/ja/install/" if ja else "/install/", "/install/", "/ja/install/", title, desc, body)
 
 
-def render_blog_post(lang: str, md_path: Path) -> tuple[dict, str]:
+def render_blog_post(lang: str, name: str, path: str) -> tuple[dict, str]:
     ja = lang == "ja"
-    fm, body_html = render_article_markdown(md_path.read_text(encoding="utf-8"), "コピー" if ja else "Copy")
+    md_path = ROOT / f"site/articles/{name}.{lang}.md"
+    source = md_path.read_text(encoding="utf-8")
+    if re.search(r"<[A-Z][A-Z-]+>", source):
+        raise ValueError(f"{md_path.name} still has a gap to fill")
+    fm, body_html = render_article_markdown(source, "コピー" if ja else "Copy")
     article_html = (
         f'<p class="meta">{html.escape(fm["date"])} · <a href="{"/ja/blog/" if ja else "/blog/"}">{"ブログ一覧" if ja else "Blog index"}</a> · <a href="/feed.xml">Atom feed</a></p>'
         f'<h1>{html.escape(fm["title"])}</h1>'
         f'<p class="lead">{html.escape(fm["description"])}</p>'
         + body_html
     )
-    en_url = "/blog/depth-limit-that-never-counted/"
-    ja_url = "/ja/blog/depth-limit-that-never-counted/"
+    en_url, ja_url = "/" + path, "/ja/" + path
+    if fm["slug"] != (ja_url if ja else en_url):
+        raise ValueError(f"{md_path.name} has another slug than ARTICLES")
     return fm, page_shell(lang, ja_url if ja else en_url, en_url, ja_url, fm["title"], fm["description"], article_html)
 
 
-def build_atom_feed(en_fm: dict) -> str:
+def insert_index_entries(page_html: str, tag: str, posts: dict) -> str:
+    """Put the articles after the first one, newest first, above the native entries."""
+    marker = '<main id="main"><div class="dds-ext-container">'
+    if page_html.count(marker) != 1:
+        raise ValueError("blog index has no single place for new articles")
+    lang = "ja" if tag == "ja" else "en"
+    island = "" if tag in ("en", "ja") else ' lang="en" dir="ltr"'
+    entries = "".join(
+        f'<section class="dds-ext-section"{island}><p class="kot-caption kot-muted">{html.escape(fm["date"])} · <a class="kot-link" href="/feed.xml">Atom feed</a></p>'
+        f'<h2><a class="kot-link" href="{html.escape(fm["slug"])}">{html.escape(fm["title"])}</a></h2><p>{html.escape(fm["description"])}</p></section>'
+        for fm in (posts[name, lang] for name, _ in reversed(ARTICLES[1:]))
+    )
+    return page_html.replace(marker, marker + entries)
+
+
+def build_atom_feed(en_fms: list[dict]) -> str:
     entries = [
-        {
-            "id": "https://kotoba-lang.org/blog/depth-limit-that-never-counted/",
-            "title": en_fm["title"],
-            "updated": f"{en_fm['date']}T00:00:00+09:00",
-            "summary": en_fm["description"],
-        },
+        *(
+            {
+                "id": "https://kotoba-lang.org" + fm["slug"],
+                "title": fm["title"],
+                "updated": f"{fm['date']}T00:00:00+09:00",
+                "summary": fm["description"],
+            }
+            for fm in reversed(en_fms)
+        ),
         {
             "id": "https://kotoba-lang.org/blog/embench-c-parity-20261015/",
             "title": "Embench C parity observation (2026-10-15 research snapshot)",
@@ -539,13 +575,16 @@ def extend(build):
     write_bytes(candidate / "install/index.html", render_install_page("en", amu, cli).encode("utf-8"))
     write_bytes(candidate / "ja/install/index.html", render_install_page("ja", amu, cli).encode("utf-8"))
 
-    en_md = ROOT / "site/articles/depth-limit.en.md"
-    ja_md = ROOT / "site/articles/depth-limit.ja.md"
-    en_fm, en_html = render_blog_post("en", en_md)
-    _, ja_html = render_blog_post("ja", ja_md)
-    write_bytes(candidate / "blog/depth-limit-that-never-counted/index.html", en_html.encode("utf-8"))
-    write_bytes(candidate / "ja/blog/depth-limit-that-never-counted/index.html", ja_html.encode("utf-8"))
-    write_bytes(candidate / "feed.xml", build_atom_feed(en_fm).encode("utf-8"))
+    posts = {}
+    for name, path in ARTICLES:
+        for lang, folder in (("en", ""), ("ja", "ja/")):
+            posts[name, lang], page = render_blog_post(lang, name, path)
+            write_bytes(candidate / folder / path / "index.html", page.encode("utf-8"))
+    for tag in TAGS:
+        index = candidate / ("" if tag == "en" else tag) / "blog/index.html"
+        write_bytes(build / "growth-base-pages" / index.relative_to(candidate), index.read_bytes())
+        write_bytes(index, insert_index_entries(index.read_text(encoding="utf-8"), tag, posts).encode("utf-8"))
+    write_bytes(candidate / "feed.xml", build_atom_feed([posts[name, "en"] for name, _ in ARTICLES]).encode("utf-8"))
 
     headers_path = candidate / "_headers"
     write_bytes(headers_path, insert_headers_before_catchall(headers_path.read_text(encoding="utf-8")).encode("utf-8"))
@@ -562,8 +601,7 @@ def extend(build):
 
     for p in (
         ROOT / "site/amu-release.edn",
-        ROOT / "site/articles/depth-limit.en.md",
-        ROOT / "site/articles/depth-limit.ja.md",
+        *(ROOT / f"site/articles/{name}.{lang}.md" for name, _ in ARTICLES for lang in ("en", "ja")),
         ROOT / "site/native/growth_build.py",
     ):
         rp = p.resolve(strict=True)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministically build site/play/amu-play.wasm from kotoba-lang/amu.
 
-Uses the pinned Amu commit a4c3bed6b514118c4d36fe0cd93f20ee3281f035
+Uses the pinned Amu commit 4f04692a43291bcf1cfdf7e8f099694e4201669d
 (seed/FULL-MANIFEST, 63 files). Only one function (out-write-v) is patched
 so compiled Wasm bytes stream as lowercase hex on stdout and register the
 output file via FS2 op 66, working around seed/82-wasm32-rt.kotoba refusing
@@ -16,10 +16,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-AMU_COMMIT = "a4c3bed6b514118c4d36fe0cd93f20ee3281f035"
-EXPECTED_UNITY_SHA256 = "94900af384055afd161663e8d39b313ff7345432c671786a3e1d0ce0ac620248"
-EXPECTED_PATCHED_SHA256 = "5c6ffeeb0e41160f36a13f626e1c9e148624d358cf2d24c8372e09f2241e0c5c"
-EXPECTED_WASM_SHA256 = "ab97d1f093db7bf93f422c2fe4d85aab2b620c0a3c95775dc8705d0c48fef2b6"
+AMU_COMMIT = "4f04692a43291bcf1cfdf7e8f099694e4201669d"
+EXPECTED_UNITY_SHA256 = "601ee8cc7e197961a4c4b428735d527a216ee25621245d3c92804309c067b0b9"
+EXPECTED_PATCHED_SHA256 = "507d8e4ab1d2590024b6a96e259b553e436e931c31e330a0b1dfdc783749eb3d"
+EXPECTED_WASM_SHA256 = "b8544780ceffab226fda7006b57bfb941f41a6e63595ef567aac21f4196d028d"
 
 OLD_OUT_WRITE_V = """(defn- out-write-v [V :vector-i64 path :string a :i64 n :i64] :i64
   (let [RF (if (> n out-wchunk) (out-rq-new path 1 out-wchunk) (vector-alloc 1))]

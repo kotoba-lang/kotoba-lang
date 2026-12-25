@@ -1,6 +1,6 @@
 # Native static site build
 
-`build_site.py` generates the current 289-file site (199 HTML files, including
+`build_site.py` generates the current 291-file site (201 HTML files, including
 2 authored static anatomy pages) on macOS ARM64. All authority parsing,
 localization, CSS/script extraction, JSON rendering and HTML composition run
 in compiled Kotoba programs. Python stages bytes, computes digests and observes
@@ -229,7 +229,7 @@ rewrite HTML, or derive the sitemap. The new native program rewrites only exact
 Docs href attributes in existing pages; the existing native sitemap program
 then derives the complete sitemap from actual page canonicals. Shared example
 files and `docs-course.css` are copied as static assets with input hashes.
-The complete candidate has 289 files and 199 HTML pages. Existing native locale
+The complete candidate has 291 files and 201 HTML pages. Existing native locale
 and page gates cover 136 pages and 16 catalogs. Docs rendering admits up to
 1 MiB of Markdown and 4 MiB of rendered HTML per page, with at most 64 KiB
 per write.
@@ -249,6 +249,26 @@ source hashes, unsafe links, unterminated fences, unsupported diagrams, escaped
 HTML, UTF-8 text starting with digits, and the source-size bound. Candidate files must remain unchanged by those
 controls. `verify_site.py` includes the Docs content observation, and
 `publish_site.py` requires its successful receipt bound to the final build.
+
+## When Amu has a new release (KOTOBA-1087)
+
+1. `site/amu-release.edn`: tag, commit, date, and the size and SHA-256 of both
+   archives. `/install/` and the front page take the version from this file.
+2. `site/front/page.edn`, `:missing`: delete the row of each point that the
+   release solves; the texts may stay. Correct `:output`, `:lead` and
+   `:demo-below` if they are no longer true.
+3. `site/articles/NAME.{en,ja}.md` for the article, one row in `ARTICLES` of
+   `growth_build.py` (headers, feed, sitemap and the blog index follow from it),
+   and the same name in `ARTICLES` of `check_agent_guide.py`.
+4. `site/assets/agent-quickstart.md` and `llms-full.txt` with their pins, and the
+   version in `README.md` and `docs/learn/amu/README{,.ja}.md`.
+5. The compiler in the browser: `site/play/build-amu-play.py`, then
+   `site/tour/build_tour.py`.
+6. `python3 site/native/check_agent_guide.py --amu PATH` runs every program of
+   the guide and the article with the released `amu`, on macOS and on Linux;
+   `--amu-release site/amu-release.edn` downloads the Linux archive itself.
+
+A text with a gap such as `<DEPTH>` stops the build or this check.
 
 ## Short front page and `/overview/` (KOTOBA-1077)
 

@@ -11,6 +11,7 @@ from build_support import ROOT, TAGS, native_run, program_image, sha, write_byte
 
 CSS = 'front.css'
 DATA = ('front.css', 'page.edn', 'shout.kotoba')
+RELEASE = 'amu-release.edn'  # the one place that names the released version
 # Copied verbatim, digest-bound or authored elsewhere. check_front.py proves that
 # none of them needs a new link, except the ontology table (see BUILD.md).
 VERBATIM_KEYS = ('playFiles', 'tourFiles', 'growthFiles', 'ontologyFiles')
@@ -54,6 +55,7 @@ def run(build, folder, page, *args):
 def locale_job(build, tag, css_version):
     build = Path(build); folder = build / 'front-jobs' / tag; folder.mkdir(parents=True)
     for name in DATA: write_bytes(folder / name, (ROOT / 'site/front' / name).read_bytes())
+    write_bytes(folder / RELEASE, (ROOT / 'site' / RELEASE).read_bytes())
     write_bytes(folder / 'texts.edn', (ROOT / 'site/front/texts' / (tag + '.edn')).read_bytes())
     write_bytes(folder / 'corrections.edn', (ROOT / 'site/front/corrections' / (tag + '.edn')).read_bytes())
     page = (build / 'front-base-pages' / home(tag)).read_bytes()
@@ -77,7 +79,7 @@ def extend(build, jobs=1):
     inputs = json.loads((build / 'inputs.json').read_text())
     if sha(build / 'inputs.json') != receipt['inputsSha256'] or any(sha(p) != pin for p, pin in inputs.items()): raise ValueError('input drift before the front page')
     # Pin the inputs first, so that an edit during the build is noticed at the end.
-    own = [*(ROOT / 'site/front').rglob('*'), ROOT / 'site/native/front_build.py', ROOT / 'site/native/check_front.py']
+    own = [*(ROOT / 'site/front').rglob('*'), ROOT / 'site' / RELEASE, ROOT / 'site/native/front_build.py', ROOT / 'site/native/check_front.py']
     pins = {str(p): sha(p) for p in own if p.is_file() and p.name != '.DS_Store'}
     for tag in TAGS: write_bytes(build / 'front-base-pages' / home(tag), (candidate / home(tag)).read_bytes())
     folder = build / 'front-jobs/styles'; folder.mkdir(parents=True)

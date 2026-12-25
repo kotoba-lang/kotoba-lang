@@ -8,7 +8,7 @@ Amu は、プログラムをデータとして検査してからネイティブ�
 
 ## 最初に動かす
 
-Apple Silicon Mac に Homebrew でプレビュー版（`v0.1.0-preview.2`、SHA-256 検証のみ・未署名・未公証）を入れ、`42` を返すプログラムを実行します:
+Apple Silicon Mac に Homebrew でプレビュー版（`v0.1.0-preview.3`、SHA-256 検証のみ・未署名・未公証）を入れ、`42` を返すプログラムを実行します:
 
 ```sh
 brew install kotoba-lang/kotoba/amu
@@ -20,7 +20,7 @@ amu check /tmp/hello.kotoba
 amu run /tmp/hello.kotoba
 ```
 
-順に `ok` と `42` が出ます。`curl`（約 2.0 MB）と Linux x86_64 静的 ELF64 の手順は [v0.1.0-preview.2 Release](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.2) を参照してください。[全例の観測手順と結果](examples/README.ja.md) も用意しています。
+順に `ok` と `42` が出ます。`curl`（約 2.0 MB）と Linux x86_64 静的 ELF64 の手順は [v0.1.0-preview.3 Release](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.3) を参照してください。[全例の観測手順と結果](examples/README.ja.md) も用意しています。
 
 ## 現行の実測値（Apple M4、中央値）
 
@@ -35,7 +35,7 @@ amu run /tmp/hello.kotoba
 | **遅い**: 最適化なしの 2 モジュール（`syntax-conv`、Clang `-O0`） | 109.98 ms | 65.30 ms | 97.90 ms | 同上 |
 | **遅い**: 変更なしの再ビルド | 22–52 ms | 0.1 ms 未満（`make`） | 8–18 ms（`cargo`） | 同上 |
 | **遅い**: 実行速度（`refactor-suite`、C `-O2` 比） | 20.50 倍、メモリ 996.5 MB | 1 倍 | — | 同上 |
-| **遅い**: Embench にならった 19 個の小さなカーネル（C `-O2` 比、12/18 配布系統） | M1 Max で 1.294368 倍、x86_64 で 1.659629 倍 | 1 倍 | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+| **遅い**: Embench にならった 19 個の小さなカーネル（C `-O2` 比） | 1.5033 倍（preview.3、Apple M4、2026-12-25）、1.659629 倍（x86_64、2026-12-18 の版） | 1 倍 | — | [20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261225-embench)、[20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
 
 **定数を足すだけの最適化にも、証明できることがあります。** 64ビット符号付き整数の最大値に 1 を足したらどうなるでしょうか。[Lean の証明](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) で、同じ基本ブロック内の定数加算を結果に置き換えても、桁あふれを含めて値が保たれることを確かめられます。証明の対象はこの SIR の規則一つです。
 

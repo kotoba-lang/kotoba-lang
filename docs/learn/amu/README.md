@@ -8,7 +8,7 @@ Amu compiles Kotoba (a Lisp whose programs are checked as data before code gener
 
 ## Run the first example
 
-Install the preview (`v0.1.0-preview.2`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
+Install the preview (`v0.1.0-preview.3`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
 
 ```sh
 brew install kotoba-lang/kotoba/amu
@@ -20,7 +20,7 @@ amu check /tmp/hello.kotoba
 amu run /tmp/hello.kotoba
 ```
 
-The commands print `ok` and `42`. For `curl` (~2.0 MB download) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.2 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.2). See the [instructions and observations for all examples](examples/README.md).
+The commands print `ok` and `42`. For `curl` (~2.0 MB download) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.3 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.3). See the [instructions and observations for all examples](examples/README.md).
 
 ## Current measured build and runtime numbers (Apple M4, median)
 
@@ -35,7 +35,7 @@ These figures come from published raw data with reproduction steps and SHA-256 h
 | **Slower**: unoptimized 2 modules (`syntax-conv`, Clang `-O0`) | 109.98 ms | 65.30 ms | 97.90 ms | same |
 | **Slower**: unchanged rebuild | 22–52 ms | <0.1 ms (`make`) | 8–18 ms (`cargo`) | same |
 | **Slower**: runtime (`refactor-suite`, vs C `-O2`) | 20.50×, RSS 996.5 MB | 1× | — | same |
-| **Slower**: 19 small kernels modelled on Embench (vs C `-O2`, 2026-12-18 release line) | 1.294368× (M1 Max), 1.659629× (x86_64) | 1× | — | [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+| **Slower**: 19 small kernels modelled on Embench (vs C `-O2`) | 1.5033× (preview.3, Apple M4, 2026-12-25), 1.659629× (x86_64, version of 2026-12-18) | 1× | — | [20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261225-embench), [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
 
 **Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
 

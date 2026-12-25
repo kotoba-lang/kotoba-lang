@@ -2,7 +2,7 @@
 // strictly inside an in-memory FS2 WASI shim. Zero network, zero storage.
 "use strict";
 
-const EXPECTED_SHA256 = "ab97d1f093db7bf93f422c2fe4d85aab2b620c0a3c95775dc8705d0c48fef2b6";
+const EXPECTED_SHA256 = "b8544780ceffab226fda7006b57bfb941f41a6e63595ef567aac21f4196d028d";
 const FS2 = new Uint8Array([0, 70, 83, 50, 0]);
 const enc = new TextEncoder();
 const dec = new TextDecoder("utf-8", { fatal: false });

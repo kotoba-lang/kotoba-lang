@@ -214,8 +214,10 @@ def main():
             src_file = case_dir / "main.kotoba"
             out_file = case_dir / "out.wasm"
             src_file.write_text(src)
+            # An error names the file as it was given, so both compilers get "main.kotoba".
             nat = subprocess.run(
-                [str(native_amu), "compile", str(src_file), "--target", "wasm32-browser", "--output", str(out_file)],
+                [str(native_amu), "compile", src_file.name, "--target", "wasm32-browser", "--output", str(out_file)],
+                cwd=case_dir,
                 env={"KEXE_CAP_RESOURCES_35": str(case_dir), "PATH": "/usr/bin:/bin"},
                 capture_output=True,
                 text=True,

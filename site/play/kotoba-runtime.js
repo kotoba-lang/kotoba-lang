@@ -6,7 +6,7 @@
 window.KotobaPlay = (function () {
   const WASM_URL = "/play/amu-play.wasm";
   const CAP_MAP_URL = "/play/capability-names.json";
-  const EXPECTED_SHA256 = "ab97d1f093db7bf93f422c2fe4d85aab2b620c0a3c95775dc8705d0c48fef2b6";
+  const EXPECTED_SHA256 = "b8544780ceffab226fda7006b57bfb941f41a6e63595ef567aac21f4196d028d";
   const COMPILE_TIMEOUT_MS = 30000;
   const SLOW_COMPILE_NOTICE_MS = 3000;
   const RUN_TIMEOUT_MS = 5000;
@@ -181,7 +181,7 @@ window.KotobaPlay = (function () {
     };
   }
 
-  function formatTrap(errText, printed, rawReport, report, capNames, lang) {
+  function formatTrap(errText, printed, rawReport, report, capNames, lang, source) {
     const ja = lang === "ja";
     const capMatch = errText.match(/KEXE_CAP \{:wire (\d+)/);
     if (capMatch) {
@@ -211,6 +211,32 @@ window.KotobaPlay = (function () {
           : `Stopped. Ran out of ${limit} fuel.`,
         detail: printed || "",
         raw: [errText, rawReport].filter(Boolean).join("\n"),
+      };
+    }
+    // ADR-0430: show the program's own "program stopped: ..." sentence as it is.
+    const stopMatch = errText.match(/^(program stopped:\s*.+)$/m);
+    if (stopMatch) {
+      const sentence = stopMatch[1].trim();
+      const lineMatch = errText.match(/(?:^|\n)([^\s:]+\.kotoba:(\d+):(\d+):?)/);
+      const byteMatch = errText.match(/\(byte (\d+)\)/);
+      const loc = source && byteMatch ? byteOffsetToLineCol(source, Number(byteMatch[1])) : null;
+      const locLabel = loc
+        ? (ja
+          ? `${loc.line} 行目、${loc.col} 桁目（バイト ${loc.byteOffset}）`
+          : `Line ${loc.line}, column ${loc.col} (byte ${loc.byteOffset})`)
+        : (lineMatch
+          ? (ja ? `${lineMatch[2]} 行目、${lineMatch[3]} 桁目` : `Line ${lineMatch[2]}, column ${lineMatch[3]}`)
+          : "");
+      const body = loc ? `${sentence}\n\n${caretBlock(loc)}` : sentence;
+      return {
+        state: "error",
+        statusText: ja ? "停止" : "Stopped",
+        title: ja ? "停止" : "Stopped",
+        bigValue: "",
+        text: body,
+        detail: [locLabel, printed].filter(Boolean).join("\n"),
+        raw: [errText, rawReport].filter(Boolean).join("\n"),
+        loc,
       };
     }
     if (errText.includes(":SIGFPE")) {
@@ -465,14 +491,32 @@ window.KotobaPlay = (function () {
       : "";
 
     if (!runRes.ok) {
+      const rawError = runRes.error || "";
+      // ADR-0430 Decision 4: on Wasm the JS engine notices stack overflow first;
+      // the Worker host presents the standard "program stopped: recursion too deep" sentence.
+      if (/Maximum call stack size exceeded/i.test(rawError)) {
+        return {
+          state: "error",
+          statusText: ja ? "停止" : "Stopped",
+          title: ja ? "停止（再帰が深すぎます）" : "Stopped (recursion too deep)",
+          bigValue: "",
+          text: ja
+            ? "止まりました。再帰が深すぎます。\nprogram stopped: recursion too deep"
+            : "program stopped: recursion too deep",
+          detail: "",
+          raw: rawError,
+          meta,
+          loc: null,
+        };
+      }
       return {
         state: "error",
         statusText: ja ? "エラー" : "Error",
         title: ja ? "エラー" : "Error",
         bigValue: "",
-        text: runRes.error || (ja ? "実行エラー" : "Runtime error."),
+        text: rawError || (ja ? "実行エラー" : "Runtime error."),
         detail: "",
-        raw: runRes.error || "",
+        raw: rawError,
         meta,
         loc: null,
       };
@@ -481,8 +525,8 @@ window.KotobaPlay = (function () {
     const { printed, raw, report } = parseStructuredReport(runRes.stdout || "");
     const errText = (runRes.stderr || "").trim();
     if (runRes.exitCode !== 0) {
-      const trap = formatTrap(errText, printed, raw, report, capNames, lang);
-      return { ...trap, meta, loc: null };
+      const trap = formatTrap(errText, printed, raw, report, capNames, lang, source);
+      return { ...trap, meta, loc: trap.loc || null };
     }
 
     const fuelText = report && report.fuelUsed !== null
