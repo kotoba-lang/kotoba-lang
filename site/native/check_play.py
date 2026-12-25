@@ -4,9 +4,54 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from build_support import ROOT, sha
 from play_build import PLAY_ASSETS, PLAY_FILES, PLAY_PAGES
+
+MAX_START_MEMORY_BYTES = 192 * 1024 * 1024  # 192 MiB ceiling for compiler + guest
+
+
+def measure_wasm_start_memory(wasm_path: Path):
+    """Return (compiler_bytes, guest_bytes) using Node, or None if node is unavailable."""
+    node = shutil.which("node")
+    if not node:
+        return None
+    script = r"""
+const fs = require("fs");
+const mod = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const enc = new TextEncoder(), dec = new TextDecoder();
+const FS2 = new Uint8Array([0, 70, 83, 50, 0]);
+const cat = (cs) => { const n = cs.reduce((a,c)=>a+c.length,0), o = new Uint8Array(n); let k=0; for (const c of cs){o.set(c,k);k+=c.length;} return o; };
+const hex2b = (h) => { const s = h.replace(/\s+/g,""); const o = new Uint8Array(s.length/2); for (let i=0;i<o.length;i++) o[i]=parseInt(s.slice(i*2,i*2+2),16); return o; };
+const argv = ["amu","compile","main.kotoba","--target","wasm32-browser","--output","out.wasm"].map(s=>enc.encode(s+"\0"));
+const vfs = new Map([["main.kotoba", enc.encode("(ns h (:export [main]))\n(defn main [] :i64 (+ 40 2))\n")]]);
+const oC = []; let mem, fds = new Map(), nf = 3;
+const dv = () => new DataView(mem.buffer), u8 = () => new Uint8Array(mem.buffer);
+const inst = new WebAssembly.Instance(mod, { wasi_snapshot_preview1: {
+  fd_write: (fd, iov, cnt, nW) => { let t=0; for (let i=0;i<cnt;i++){const p=dv().getUint32(iov+i*8,true),l=dv().getUint32(iov+i*8+4,true),ch=u8().slice(p,p+l); if(fd===1)oC.push(ch); t+=l;} dv().setUint32(nW,t,true); return 0; },
+  fd_read: () => 52,
+  fd_pread: (fd,iov,cnt,off,nR) => { const e=vfs.get(fds.get(fd)); if(!e)return 8; const no=Number(off); let t=0; for(let i=0;i<cnt;i++){const p=dv().getUint32(iov+i*8,true),l=dv().getUint32(iov+i*8+4,true),av=Math.max(0,e.length-no-t),tk=Math.min(l,av); if(tk>0)u8().set(e.subarray(no+t,no+t+tk),p); t+=tk;} dv().setUint32(nR,t,true); return 0; },
+  path_open: (df,dfl,pp,pl,of,rb,ri,ff,fdo) => { const nm=dec.decode(u8().subarray(pp,pp+pl)); if(nm.startsWith("\0FS2\0")){const r=u8().slice(pp,pp+pl),op=r[5],z=r.indexOf(0,6),fn=dec.decode(r.subarray(6,z>=0?z:r.length)); const d=op===68?cat([FS2,enc.encode(vfs.has(fn)?"1":"0")]):op===65?cat([FS2,vfs.get(fn)||new Uint8Array(0)]):cat([FS2,enc.encode("0")]); if(op===66)vfs.set(fn,new Uint8Array(0)); const fd=nf++; vfs.set("__f"+fd,d); fds.set(fd,"__f"+fd); dv().setUint32(fdo,fd,true); return 0;} if(!vfs.has(nm))return 44; const fd=nf++; fds.set(fd,nm); dv().setUint32(fdo,fd,true); return 0; },
+  fd_close: (fd) => { fds.delete(fd); return 0; },
+  fd_filestat_get: (fd,b) => { const e=vfs.get(fds.get(fd)); if(!e)return 8; u8().fill(0,b,b+64); dv().setBigUint64(b+32,BigInt(e.length),true); return 0; },
+  args_sizes_get: (a,b) => { dv().setUint32(a,argv.length,true); dv().setUint32(b,argv.reduce((x,y)=>x+y.length,0),true); return 0; },
+  args_get: (av,b) => { let o=b; for(let i=0;i<argv.length;i++){dv().setUint32(av+i*4,o,true); u8().set(argv[i],o); o+=argv[i].length;} return 0; },
+  clock_time_get: (id,pr,o) => { dv().setBigUint64(o,0n,true); return 0; },
+  proc_exit: (c) => { throw { __exit: c }; },
+}});
+mem = inst.exports.memory;
+try { inst.exports._start(); } catch (e) { if (e.__exit === undefined) throw e; }
+const m = dec.decode(cat(oC)).match(/KOTOBA_PLAY_HEX_BEGIN:[^\n]+\n([\s\S]*?)KOTOBA_PLAY_HEX_END/);
+if (!m) throw new Error("missing compiled guest hex");
+const gi = new WebAssembly.Instance(new WebAssembly.Module(hex2b(m[1])), { "kotoba:host": { write: (fd,p,l)=>l, cap: ()=>-1n, now: ()=>0n, input: ()=>-1n, exit: (c)=>{throw {__exit:c};} }});
+try { gi.exports.start(100000000n); } catch (e) { if (e.__exit === undefined) throw e; }
+console.log(JSON.stringify([mem.buffer.byteLength, gi.exports.memory.buffer.byteLength]));
+"""
+    raw = subprocess.check_output([node, "-e", script, str(wasm_path)], text=True, timeout=60)
+    comp, guest = json.loads(raw.strip())
+    return comp, guest
 
 
 def check_source_tree():
@@ -75,9 +120,33 @@ def check_source_tree():
         if len(lines) > 10:
             raise ValueError(f"example exceeds 10 lines ({len(lines)}): {lines[0]}")
 
+    # Linear memory guard: fail if compiler + guest exceed 192 MiB at start
+    comp_mem = prov["linearMemoryBytesOnStart"]
+    guest_mem = prov["guestLinearMemoryBytesOnStart"]
+    if comp_mem + guest_mem > MAX_START_MEMORY_BYTES:
+        raise ValueError(
+            f"provenance start memory exceeds 192 MiB: compiler={comp_mem} + guest={guest_mem} > {MAX_START_MEMORY_BYTES}"
+        )
+    measured = measure_wasm_start_memory(play_dir / "amu-play.wasm")
+    if measured is not None:
+        m_comp, m_guest = measured
+        if m_comp != comp_mem or m_guest != guest_mem:
+            raise ValueError(
+                f"measured start memory differs from provenance: got ({m_comp}, {m_guest}), provenance ({comp_mem}, {guest_mem})"
+            )
+        if m_comp + m_guest > MAX_START_MEMORY_BYTES:
+            raise ValueError(
+                f"measured start memory exceeds 192 MiB: compiler={m_comp} + guest={m_guest} > {MAX_START_MEMORY_BYTES}"
+            )
+
     return {
         "wasmSha256": actual_sha,
         "wasmBytes": (play_dir / "amu-play.wasm").stat().st_size,
+        "linearMemoryBytesOnStart": comp_mem,
+        "guestLinearMemoryBytesOnStart": guest_mem,
+        "combinedStartMemoryMiB": round((comp_mem + guest_mem) / 1048576, 1),
+        "memoryLimitChecked": True,
+        "memoryMeasuredWithNode": measured is not None,
         "privacyChecks": "passed",
         "accessibilityChecks": "passed",
         "examplesMaxLinesChecked": True,
