@@ -15,7 +15,7 @@ from build_support import ROOT, TAGS, native_run, program_image, sha, write_byte
 
 # Oldest first. The native blog index already names the first one; the later ones
 # are added to the top of every /blog/ page by insert_index_entries.
-ARTICLES = [("depth-limit", "blog/depth-limit-that-never-counted/"), ("preview-3", "blog/amu-preview-3/")]
+ARTICLES = [("depth-limit", "blog/depth-limit-that-never-counted/"), ("preview-3", "blog/amu-preview-3/"), ("preview-4", "blog/amu-preview-4/")]
 GROWTH_PAGES = [lang + path + "index.html" for path in ("install/", *(p for _, p in ARTICLES)) for lang in ("", "ja/")]
 GROWTH_FILES = [*GROWTH_PAGES, "feed.xml"]
 

@@ -11,7 +11,7 @@ generation remains outside its scope.
 
 **Builds are quick; the programs are slower than C today.** On an Apple M4, `amu compile` builds a project of four files from
 scratch in 116 ms (`clang -O2` 221 ms, `clang -O0` 86 ms). On 19 small kernels modelled on Embench, programs take 1.37 times as
-long as C at `-O2` on the M4 and 1.70 times on an AMD Ryzen AI Max+ 395 (`v0.1.0-preview.4`, 25 December 2026).
+long as C at `-O2` on the M4 and 1.57 times on an AMD Ryzen AI Max+ 395 (`v0.1.0-preview.4`, 25 December 2026).
 [All results, slower cases included](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) · [Amu course](https://kotoba-lang.org/docs/amu/)
 
 Try it now — in the browser or on Apple Silicon macOS (Homebrew 7; preview `v0.1.0-preview.4`, SHA-256 only / unsigned / not notarized):
@@ -43,7 +43,7 @@ rules specify. The [language semantics](docs/lang/semantics-ssot.md#specificatio
 defines the scope of that goal and the evidence required to claim it.
 
 In one October 2026 Apple M4 experiment (exploratory research snapshot, not the current release), translated Kotoba ports ran in **0.80×
-the time of C** across 19 workloads; the compiler had hand-written machine code for the busiest functions and in five programs used a different algorithm, and a corrected run with the same algorithms gave 0.82× ([reproduce-20261015](https://github.com/kotoba-lang/amu/blob/main/bench/embench/reproduce-20261015/README.md): 0.8213 and 0.7878). On 19 small kernels modelled on Embench, programs built with preview.4 take **1.37 times as long as C at `-O2` on an Apple M4** and **1.70 times on x86-64** (AMD Ryzen AI Max+ 395; 25 December 2026, [raw data](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226)). The October number is not a released-toolchain score, an official
+the time of C** across 19 workloads; the compiler had hand-written machine code for the busiest functions and in five programs used a different algorithm, and a corrected run with the same algorithms gave 0.82× ([reproduce-20261015](https://github.com/kotoba-lang/amu/blob/main/bench/embench/reproduce-20261015/README.md): 0.8213 and 0.7878). On 19 small kernels modelled on Embench, programs built with preview.4 take **1.37 times as long as C at `-O2` on an Apple M4** and **1.57 times on x86-64** (AMD Ryzen AI Max+ 395; 25 December 2026, [raw data](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226)). The October number is not a released-toolchain score, an official
 Embench score, or a universal ranking. [Explore the October measurements and audit](https://kotoba-lang.org/blog/embench-c-parity-20261015/).
 
 To run Kotoba locally on Apple Silicon macOS, install the preview with `brew install kotoba-lang/kotoba/amu` and see the [Amu README](https://github.com/kotoba-lang/amu#readme) for `curl` and Linux x86_64 instructions.

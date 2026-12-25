@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ARTICLES = ("preview-3.en.md", "preview-3.ja.md")  # written for the release in site/amu-release.edn
+ARTICLES = ("preview-4.en.md", "preview-4.ja.md")  # written for the release in site/amu-release.edn
 
 
 def sha256_file(path: Path) -> str:

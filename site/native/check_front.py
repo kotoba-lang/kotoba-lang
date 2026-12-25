@@ -16,7 +16,7 @@ from build_support import ROOT, TAGS, native_run, program_image, sha, write_byte
 from front_build import DATA, RELEASE, VERBATIM_KEYS, home, overview
 
 ORIGIN = 'https://kotoba-lang.org'
-SECTIONS = ('top', 'benchmark', 'embench', 'proofs', 'agents', 'start', 'missing', 'next')
+SECTIONS = ('top', 'tool', 'benchmark', 'embench', 'proofs', 'agents', 'start', 'missing', 'next')
 LIMIT = 60 * 1024
 GUARD = '\n\npre,code,kbd,samp{direction:ltr;unicode-bidi:isolate}pre{text-align:left}'
 FRONT = ROOT / 'site/front'
@@ -29,7 +29,7 @@ def need(ok, *why):
 
 class Page(HTMLParser):
     """Records tags, text and the few regions the checks look at."""
-    KEPT = {'body', 'front-ask', 'front-refusal', 'front-run', 'front-bars', '#front-program', '#front-install'}
+    KEPT = {'body', 'front-ask', 'front-refusal', 'front-run', 'front-bars', '#front-program', '#front-tool', '#front-install'}
     VOID = {'meta', 'link', 'img', 'input', 'br', 'hr', 'source'}
 
     def __init__(self, html):
@@ -160,9 +160,10 @@ def check_texts():
 
 def close(shown, value):
     """A shown number is the published one, rounded to the digits on the page."""
-    if shown == value: return True
-    if not re.fullmatch(r'[\d.]+', shown) or not re.fullmatch(r'[\d.]+', value): return False
-    return f"{float(value):.{len(shown.partition('.')[2])}f}" == shown
+    clean_s, clean_v = shown.replace(',', ''), value.replace(',', '')
+    if clean_s == clean_v: return True
+    if not re.fullmatch(r'[\d.]+', clean_s) or not re.fullmatch(r'[\d.]+', clean_v): return False
+    return f"{float(clean_v):.{len(clean_s.partition('.')[2])}f}" == clean_s
 
 
 def fetch(url, method='GET'):
@@ -170,10 +171,25 @@ def fetch(url, method='GET'):
     with urllib.request.urlopen(request, timeout=40) as r: return r.status, r.read()
 
 
+def json_at(obj, path):
+    for key in path: obj = obj[key]
+    return obj
+
+
 def extract(claim, data):
     if 'pattern' in claim:
         m = re.search(claim['pattern'], data.decode()); need(m, 'pattern not found in the published result', claim['pattern'][:80]); return list(m.groups())
-    q = claim['median']; rows = json.loads(data)[q['rows']]
+    doc = json.loads(data)
+    if 'json' in claim:
+        out = []
+        for q in claim['json']:
+            obj = next(r for r in doc[q['rows']] if all(r.get(k) == v for k, v in q['where'].items())) if 'rows' in q else doc
+            out.append(f"{json_at(obj, q['path']) / q.get('scale', 1):.{q['digits']}f}")
+        return out
+    if 'ratio' in claim:
+        q = claim['ratio']
+        return [f"{json_at(doc, q['num']) / json_at(doc, q['den']):.{q['digits']}f}"]
+    q = claim['median']; rows = doc[q['rows']]
     return [f"{statistics.median(r[q['field']] for r in rows if all(r[k] == v for k, v in w.items())) / q['scale']:.{q['digits']}f}" for w in q['where']]
 
 
@@ -222,20 +238,22 @@ def check_sources(texts, page_edn, online):
 
 
 def check_sample(page_edn, amu):
-    command, output = (re.search(r':' + k + r' "((?:[^"\\]|\\.)*)"', page_edn)[1] for k in ('command', 'output'))
+    command, output, tool_cmd = (re.search(r':' + k + r' "((?:[^"\\]|\\.)*)"', page_edn)[1] for k in ('command', 'output', 'tool-command'))
     if not amu: return {'ran': False}
     with tempfile.TemporaryDirectory() as tmp:
         name = command.split()[-1]; need(command == 'amu run ' + name, 'sample command'); write_bytes(Path(tmp) / name, (FRONT / 'shout.kotoba').read_bytes())
-        call = lambda *args: subprocess.run([str(amu), *args], cwd=tmp, capture_output=True, timeout=60)
+        tool_name = tool_cmd.split()[2]; write_bytes(Path(tmp) / tool_name, (FRONT / 'longest.kotoba').read_bytes())
+        call = lambda *args, stdin=None: subprocess.run([str(amu), *args], cwd=tmp, input=stdin, capture_output=True, timeout=60)
         version, checked, ran = call('--version'), call('check', name), call('run', name)
-        # The line "target" of "What is missing" says that the download cannot write Wasm or a program for another system.
-        other = {t: call('compile', name, '--target', t, '-o', 'other').returncode for t in ('wasm32-browser', 'x86_64-linux')}; written = (Path(tmp) / 'other').exists()
+        tool_ran = call('run', tool_name, stdin=b'one\nthree\ntwo\n')
+        targets = {t: call('compile', name, '--target', t, '-o', f'other-{t}').returncode for t in ('wasm32-wasi', 'x86_64-linux')}
     need(released()[0] in version.stdout.decode().split(), 'another release of amu', version.stdout)
-    need(all(other.values()) and not written, 'amu builds for another system: correct :lead and the line "target"', other)
+    need(all(rc == 0 for rc in targets.values()), 'cross-target compile failed', targets)
     need(checked.returncode == 0, 'sample does not check', checked.stderr[-200:])
+    need(tool_ran.returncode == 0 and tool_ran.stdout.decode().strip() == 'three', 'tool output differs', tool_ran.stdout, tool_ran.stderr)
     printed = (ran.stdout + ran.stderr).decode().strip()
     need(printed == output and ran.returncode != 0, 'sample output differs from the page', printed)
-    return {'ran': True, 'version': version.stdout.decode().strip(), 'amuSha256': sha(amu), 'exit': ran.returncode, 'output': printed}
+    return {'ran': True, 'version': version.stdout.decode().strip(), 'amuSha256': sha(amu), 'exit': ran.returncode, 'output': printed, 'targets': targets}
 
 
 def check_other(build, name, changed, verbatim):
@@ -278,9 +296,12 @@ def check_build(build, amu=None, online=False):
             need((re.sub(r'\s+', ' ', value.replace('`', '').replace('{release}', release)) in body) == shown, 'text missing' if shown else 'solved point still shown', tag, key)
         need(json.dumps(x['copied'], ensure_ascii=False) in attrs, 'copied label', tag)
         # Program, command, output, install lines and bars are byte-identical in every locale.
-        code = [page.text[k] for k in ('#front-program', '#front-install', 'front-run', 'front-bars')]
+        code = [page.text[k] for k in ('#front-program', '#front-tool', '#front-install', 'front-run', 'front-bars')]
         need(codes in (None, code), 'code differs from English', tag); codes = code
         need(code[0].rstrip('\n') == (FRONT / 'shout.kotoba').read_text().rstrip('\n'), 'program is not the sample file', tag)
+        need(code[1].rstrip('\n') == (FRONT / 'longest.kotoba').read_text().rstrip('\n'), 'tool program is not longest.kotoba', tag)
+        tool_cmd = re.search(r':tool-command "([^"]+)"', page_edn)[1]
+        need(tool_cmd in code[3], 'tool command missing', tag)
         need(page.text['front-ask'] in page.text['front-refusal'], 'asked permission', tag)
         need(all(dict(e[1]).get('dir') == 'ltr' for i, e in enumerate(page.events) if isinstance(e, tuple) and len(e) == 2 and dict(e[1]).get('class') == 'front-unit' and page.events[i + 5][0] == 'pre'), 'code direction', tag)
         need(not re.search(r'<(?:iframe|embed|object)|<script[^>]+src=|<link[^>]+href="(?!/|https://kotoba-lang\.org)[^>]+rel="stylesheet"|url\(', html) and all(dict(e[1]).get('src', '/').startswith('/') for e in page.events if isinstance(e, tuple) and len(e) == 2), 'outside resource', tag)
