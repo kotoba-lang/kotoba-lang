@@ -39,6 +39,8 @@ python3 examples/benchmarks-game/check.py path/to/amu                       # ch
 python3 examples/benchmarks-game/check.py path/to/amu --full --report r.json  # upstream sizes, minutes
 ```
 
+To measure with one command and get an archive that others can check, see [REPRODUCE.md](REPRODUCE.md).
+
 The report holds the hash of the compiler, sources and programs, the host, and for each run the output, elapsed time, CPU time and peak memory. The check also compiles a copy of each program with one damaged line, which must give another output.
 
 `programs.json` holds the expected outputs. They come from a separate C program per task. A [workflow](../../.github/workflows/benchmarks-game.yml) runs the full check on a clean Linux runner and keeps the report as an artifact. Dated reports are in [`docs/evidence/benchmarks-game-20261225`](../../docs/evidence/benchmarks-game-20261225/README.md).

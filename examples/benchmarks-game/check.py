@@ -36,7 +36,7 @@ COMMAND = ' '.join(['amu compile ENTRY', *PROFILE, '-o OUTPUT'])
 
 def build(amu, source_dir, entry, out):
     cmd = [str(amu), 'compile', str(source_dir / entry), *PROFILE, '-o', str(out)]
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env={'PATH': '/usr/bin:/bin'})
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env={'PATH': '/nonexistent'})
     if done.returncode:
         raise SystemExit(f'{entry}: compile failed: {done.stderr or done.stdout}')
 
