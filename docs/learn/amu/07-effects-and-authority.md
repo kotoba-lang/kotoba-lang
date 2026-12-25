@@ -26,6 +26,28 @@ Other checks include agreement between the definition world and runtime world. A
 
 The current Kototama admission core evaluates a closed Kotoba predicate. It does not execute user Datalog rules there. Biscuit is not the core grant representation either; an authentication-boundary adapter can transcode it into a capability chain where needed.
 
+## See it before you run it
+
+`amu check` reads the whole program, libraries included, and names each permission that `amu run` does not grant:
+
+```console
+$ amu check report.kotoba --source-path .
+ok
+:net/dial is used in chart.kotoba, line 14. amu run does not grant it.
+```
+
+`amu check report.kotoba --source-path . --capabilities` prints the full list. Nothing runs for this: the compiler reads the calls in the text. So a function that nobody calls is listed too.
+
+You can set a limit. `(:capabilities [:io/write])` in the first file holds for the whole program. If a library goes beyond it, the program is refused:
+
+```console
+chart.kotoba:14:18: E2176 :net/dial is used here, but report.kotoba does not allow it. Its (:capabilities ...) is the limit for the whole program.
+```
+
+The clause is a limit, not a permission. Listing `:net/dial` does not make `amu run` grant it. The list names the kind of access, not the file or the address, and it cannot see inside another program that is started with `:process/spawn`.
+
+Files are granted by the person who starts the program, one path at a time: `amu run copy.kotoba --allow-read notes.txt -- notes.txt`. A compiled tool takes the same options ([small tools](https://github.com/kotoba-lang/amu/blob/main/docs/small-tools.md)).
+
 ## Boundaries that support safety
 
 The compiler checks types, effects, target support, and resource conditions. Grant and the local authorizer decide permission. Hosts and providers enforce concrete endpoints, paths, and quotas. Native memory protection and process isolation have their own responsibilities. A checked language does not eliminate host or provider bugs.

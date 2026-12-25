@@ -1,11 +1,11 @@
 # Kotoba quick start for coding agents
 
-Kotoba is a small, statically typed Lisp. The compiler is called `amu`. It turns one `.kotoba` file into a native program, without a C compiler, a JVM or a separate runtime.
+Kotoba is a small, statically typed Lisp. The compiler is called `amu`. It turns a `.kotoba` file into a native program for macOS or Linux, or into a Wasm program, without a C compiler, a JVM or a separate runtime.
 
 Kotoba looks like Clojure but is a different language. Read "Rules" and "Instead of" before you write code: most first attempts fail on the points listed there.
 
 - Status: preview. The binaries are not signed; check the SHA-256. Names and syntax can change between previews.
-- This page is for `amu` v0.1.0-preview.3. Every program below was compiled and run with that version, and the output shown is the real output.
+- This page is for `amu` v0.1.0-preview.4. Every program below was compiled and run with that version, and the output shown is the real output.
 - To try a program without installing anything: https://kotoba-lang.org/play/
 
 ## Install
@@ -19,7 +19,7 @@ brew install kotoba-lang/kotoba/amu
 Without Homebrew, on the same systems. It writes only to the current directory and downloads about 2 MB:
 
 ```sh
-V=v0.1.0-preview.3
+V=v0.1.0-preview.4
 P=aarch64-macos            # on Linux: P=x86_64-linux
 U=https://github.com/kotoba-lang/amu/releases/download/$V
 curl -fLO $U/amu-$V-$P.tar.gz
@@ -36,7 +36,9 @@ If you cannot reach the network, say so. Do not report the later steps as done.
 1. Write the program to a file such as `hello.kotoba`.
 2. `amu check hello.kotoba` finds mistakes without running anything. It prints `ok`, or the first error with its line and column. Fix that one and check again. After `ok` it names each permission that the program needs and `amu run` does not give.
 3. `amu run hello.kotoba` runs it. You see what the program printed, then the value that `main` returned. To test a function, put `(assert (= 42 (f 6)))` in `main`: a false `assert` stops the program. A program that stops prints one line that says why, for example `program stopped: division by zero`, and ends with exit code 120.
-4. `amu compile hello.kotoba -o hello` makes an executable. Add `--runtime-profile amu-command` to make a command that prints only its own output and uses the value of `main` as its exit code. (On macOS such a command does not say why it stopped; try it with `amu run` first.)
+4. `amu compile hello.kotoba -o hello` makes an executable. `--target x86_64-linux` makes one for Linux, also on a Mac. `--target wasm32-wasi -o hello.wasm` makes a Wasm program for wasmtime.
+
+`amu run` stops a program after 5 seconds of processor time. `--time-limit 60` allows 60 seconds. A compiled program has no limit.
 
 ## A first program
 
@@ -65,9 +67,9 @@ The last `0` is the value of `main`. `println` takes any number of strings, `:i6
 
 ## Rules
 
-1. A file starts with `(ns name (:export [main]))`. Everything else is `def`, `defn`, `defn-`, `defrecord`, `defprotocol` or `extend-protocol`. A `def` has no type: `(def limit 100)`. Its value is a literal: an integer, a string, a keyword or a vector.
+1. A file starts with `(ns name (:export [main]))`, or with `(ns name (:command main))` for a command: see "Input, files and arguments". Everything else is `def`, `defn`, `defn-`, `defrecord`, `defprotocol` or `extend-protocol`. A `def` has no type: `(def limit 100)`. Its value is a literal: an integer, a string, a keyword or a vector.
 2. `main` takes no parameters and returns `:i64`.
-3. Write a type after every parameter, and the result type after the parameter list: `(defn- add [a :i64 b :i64] :i64 (+ a b))`. Functions made with `fn` take no types: `(fn [x] (* x x))`.
+3. Write a type after every parameter, and the result type after the parameter list: `(defn- add [a :i64 b :i64] :i64 (+ a b))`. Functions made with `fn` take no types: `(fn [x] (* x x))`. A function you defined can be handed on by its name: `(map square xs)`.
 4. The types must match exactly. Nothing is converted for you.
 5. `if` takes a test and two branches. The test must be a `:bool`, not a number. Both branches have the same type. Without an else branch, use `when`.
 6. `cond` ends with `:else`.
@@ -89,7 +91,7 @@ The last `0` is the value of `main`. `println` takes any number of strings, `:i6
 | `:vector-i64` | `[1 2 3]`, `[]` | Integers only. |
 | `[:list T]` | `["a" "b"]`, `(typed-list-new [:list :string])` | For strings, records and other lists. Write the empty list with `typed-list-new`. |
 | `[:map K V]` | `{"a" 1}` | Empty: `(typed-map-new [:map :string :i64])`. |
-| `[:set T]` | `(typed-set-new [:set :string] "a" "b")` | |
+| `[:set T]` | `#{1 2}`, `(typed-set-new [:set :string])` | Write the empty set with `typed-set-new`. |
 | `[:option T]` | `(option-some-of [:option T] x)`, `(option-none-of [:option T])` | A value or nothing. `(option-some? o)` asks, `(option-or o default)` takes the value. |
 | `[:result T E]` | `(result-ok-of [:result T E] x)`, `(result-err-of [:result T E] e)` | A value or an error. |
 | `[:ref :name/Point]` | `(->Point 3 4)` | A record. `name` is the name in `ns`. |
@@ -151,7 +153,9 @@ Floating point: `f64-add` `f64-sub` `f64-mul` `f64-div` `f64-sqrt` `f64-abs`; co
 | `(map-indexed f xs)` | `(for [i (range (count xs))] …)` with `(nth xs i)` |
 | A character such as `\a` | A string of one byte, `(string-substring s i (+ i 1))`, or its number, `(string-byte-at s i)` |
 | A string from a byte number | `(string-from-utf8 (bytes-from-vector-i64 [97]))` is `"a"` |
-| `(map string-upper xs)` | `(map (fn [x] (string-upper x)) xs)` |
+| `(map string-upper xs)` | `(map (fn [x] (string-upper x)) xs)`. Only functions you defined can be handed on by name |
+| `(frequencies xs)`, `(update m k f)` | A loop with `(assoc m k (+ 1 (get m k 0)))` |
+| `{}`, `#{}`, `[]` for texts | `(typed-map-new [:map :string :i64])`, `(typed-set-new [:set :i64])`, `(typed-list-new [:list :string])` |
 | `'x`, `#_` | Quoting does not exist; a comment starts with `;` |
 
 ## Examples
@@ -208,9 +212,9 @@ Floating point: `f64-add` `f64-sub` `f64-mul` `f64-div` `f64-sqrt` `f64-abs`; co
 
 ### Thousands of elements
 
-`vector-assoc` copies the whole vector each time, and on macOS `conj`, `map`, `filter` and `for` copy it for every element. (`range`, `sort`, `reverse`, `concat`, `take` and `drop` do not.) Up to a few hundred elements this does not matter. With 20,000 elements a loop runs out of memory. Then make the vector at its full size with `(vector-alloc n)`, which holds zeros, and use `vector-assoc!`, which changes the vector in place.
+`conj` in a loop is quick, also for a million elements. `vector-assoc` copies the whole vector each time. Up to a few hundred elements this does not matter; for more, make the vector at its full size with `(vector-alloc n)`, which holds zeros, and use `vector-assoc!`, which changes the vector itself.
 
-Pass the result of `vector-assoc!` on, and never use the old name again. The same holds for a function that changes its vector and returns it, such as `cross-out` below: the vector you gave it is used up. The compiler does not check this yet.
+Every name of that vector sees the change. Pass the result of `vector-assoc!` on, and never use the old name again. The same holds for a function that changes its vector and returns it, such as `cross-out` below: the vector you gave it is used up. The compiler does not check this yet.
 
 ```kotoba
 (ns primes (:export [main]))
@@ -334,6 +338,54 @@ tea: 7
 978
 ```
 
+## Input, files and arguments
+
+These names need no `:require`:
+
+| Write | Get |
+|---|---|
+| `(read-line)` | The next line of standard input without its end, `[:option :string]`; none at the end |
+| `(slurp *in*)` | All of standard input |
+| `(slurp path)`, `(spit path text)` | Read a file, write a file. `(spit path text :append true)` adds at the end |
+| `(try-slurp path)` | `[:result :string :string]`: the text, or the sentence that says what went wrong |
+| `*command-line-args*` | The arguments, `[:list :string]` |
+| `(eprintln …)` | Like `println`, to standard error |
+
+With `(:command main)` in the `ns` form, only the program's own output is printed, and the value of `main` is the exit code.
+
+`number.kotoba` prints the lines of a file with their numbers, or those of standard input:
+
+```kotoba
+(ns number (:command main))
+
+(defn main [] :i64
+  (let [args *command-line-args*
+        text (if (empty? args) (slurp *in*) (slurp (first args)))
+        lines (string-split (string-trim text) "\n")]
+    (dotimes [i (count lines)]
+      (println (+ i 1) (nth lines i)))
+    0))
+```
+
+```sh
+printf 'tea\nrice\n' | amu run number.kotoba
+```
+
+```text
+1 tea
+2 rice
+```
+
+A program can use no file until the person who runs it names it, with `--allow-read` or `--allow-write` in front of `--`. A folder allows everything below it. The compiled program takes the same two options.
+
+```sh
+amu run number.kotoba --allow-read notes.txt -- notes.txt
+amu compile number.kotoba -o number
+./number --allow-read notes.txt -- notes.txt
+```
+
+A command cannot be compiled to Wasm yet.
+
 ## Several files
 
 `(:require [NAME])` uses another file. `NAME` is the name in its `ns`, and the file has the same name: `prices.kotoba` for `prices`, `shop/prices.kotoba` for `shop.prices`. Call its functions with an alias:
@@ -372,17 +424,9 @@ tea 550
 
 ## Permissions
 
-A program cannot reach anything outside itself unless the host grants it. A request looks like `(typed-cap-call :io/write :string :string text)`: the name of the permission, the type sent, the type returned, and the value. `amu run` grants printing and the command-line arguments. A program that asks for something else stops: `program stopped: it asked for :net/dial, which is not allowed`, exit code 126. That is the intended result, not a bug to work around.
+A program cannot reach anything outside itself unless the person who runs it allows it. `amu run` lets it print, read standard input and read its arguments. Files need `--allow-read` or `--allow-write`. Everything else is refused: `program stopped: it asked for :net/dial, which is not allowed`, exit code 126. That is the intended result, not a bug to work around. Tell the user which option allows it, and let them decide.
 
-`amu check FILE --capabilities` lists everything the program can ask for, also in the files it requires. To set a limit, write it in the first file: with `(ns shop (:capabilities [:io/write]) (:export [main]))` the compiler refuses a program that uses anything else.
-
-The first command-line argument is `(typed-cap-call :cli/args :string :string "0")`, the second is `"1"`. Pass them after `--`:
-
-```sh
-amu run greet.kotoba -- Mei
-```
-
-Standard input does not work on macOS in this preview.
+`amu check FILE` names what the program needs and `amu run` does not give. `amu check FILE --capabilities` lists everything the program can ask for, also in the files it requires. To set a limit, write it in the first file: with `(ns shop (:capabilities [:io/write]) (:export [main]))` the compiler refuses a program that uses anything else.
 
 ## Common errors
 
@@ -390,14 +434,15 @@ Standard input does not work on macOS in this preview.
 |---|---|
 | `E2101 unknown or unsupported form` | That function does not exist. The message says what to write, and names other unknown functions of the file. |
 | `E2102 unknown symbol` | `nil`, a misspelled name, or a function of the language passed by its name: write `(fn [x] (string-upper x))`. |
-| `E2104 type mismatch in 'f'` | An argument of `f` has another type: a number in a string operation, a parameter without its type, a number as a test. |
+| `E2104 type mismatch in 'f'` | An argument of `f` has another type: a number in a string operation, a parameter without its type, a number as a test, an option where the value is needed, a text put into `[]`. |
+| `E2133 cannot infer` | An empty `{}` or `#{}`: see "Instead of". |
 | `E2109`, `E2110` | `cond` without `:else`; `if` without an else branch. |
 | `E2112 duplicate local` | The same name bound twice in one `let`. |
 | `E2121 result of 'f' does not match` | The body returns another type than the one you declared. |
 | `E1005 unsupported reader syntax` | `\a`, `'x`, `#_`, or one `#(…)` inside another. |
 | `E2176 … does not allow it` | The program uses a permission that `(:capabilities [...])` of the first file does not list. |
 | `E6002 … missing` | A required file is not in a folder given with `--source-path`. |
-| `program stopped: …` | The line says why: a position outside a vector, list or string, division by zero, a false `assert`. `out of memory` often means a loop that never ends or that copies a large vector: see "Thousands of elements". On Linux, lines that start with `KEXE_TRAP` come before it; ignore them. |
+| `program stopped: …` | The line says why: a position outside a vector, list or string, division by zero, a false `assert`. `out of memory` often means a loop that never ends or that copies a large vector: see "Thousands of elements". A program can hold 256 MiB of text in one run. On Linux, lines that start with `KEXE_TRAP` come before it; ignore them. |
 
 ## Share a running program
 

@@ -8,7 +8,7 @@ Amu compiles Kotoba (a Lisp whose programs are checked as data before code gener
 
 ## Run the first example
 
-Install the preview (`v0.1.0-preview.3`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
+Install the preview (`v0.1.0-preview.4`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
 
 ```sh
 brew install kotoba-lang/kotoba/amu
@@ -20,22 +20,21 @@ amu check /tmp/hello.kotoba
 amu run /tmp/hello.kotoba
 ```
 
-The commands print `ok` and `42`. For `curl` (~2.0 MB download) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.3 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.3). See the [instructions and observations for all examples](examples/README.md).
+The commands print `ok` and `42`. For `curl` (about 2.3 MB) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.4 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.4). See the [instructions and observations for all examples](examples/README.md).
 
 ## Current measured build and runtime numbers (Apple M4, median)
 
 These figures come from published raw data with reproduction steps and SHA-256 hashes, not from superlative rankings. Slower conditions are shown beside faster ones.
 
-| Condition (Apple M4, median) | Amu | Apple Clang 17 | rustc 1.95 | Source (`kotoba-lang/amu`) |
+| Condition (Apple M4, median of 24 runs) | Amu preview.4 | Apple Clang 17 | rustc 1.98 | Source (`kotoba-lang/amu`) |
 |---|---|---|---|---|
-| `compile-dev`, 1 file, 128 helpers | 35.41 ms | 52.67 ms | 78.86 ms | [native-dev-20261221](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/native-dev-20261221) |
-| `compile-dev`, 1 file, 1,024 helpers | 59.26 ms | 71.11 ms | 151.66 ms | same (24 clean builds, arithmetic only) |
-| `compile-dev`, 1 file, 4,096 helpers | 142.70 ms | 156.62 ms | 463.73 ms | same |
-| Optimized build, 4 modules (`refactor-suite`, Clang `-O2`) | 109.74 ms | 213.03 ms | 217.57 ms | [real-projects-post-20261221](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/real-projects-post-20261221) |
-| **Slower**: unoptimized 2 modules (`syntax-conv`, Clang `-O0`) | 109.98 ms | 65.30 ms | 97.90 ms | same |
-| **Slower**: unchanged rebuild | 22–52 ms | <0.1 ms (`make`) | 8–18 ms (`cargo`) | same |
-| **Slower**: runtime (`refactor-suite`, vs C `-O2`) | 20.50×, RSS 996.5 MB | 1× | — | same |
-| **Slower**: 19 small kernels modelled on Embench (vs C `-O2`) | 1.5033× (preview.3, Apple M4, 2026-12-25), 1.659629× (x86_64, version of 2026-12-18) | 1× | — | [20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261225-embench), [20261218 receipt](https://github.com/kotoba-lang/amu/blob/main/bench/embench/receipts/20261218-kotoba1045-r2-x86opt-embench.md) |
+| Optimized build of 4 files from scratch (`refactor-suite`; `clang -O2`, `rustc -O`) | 116.0 ms | 221.1 ms | 265.2 ms | [preview4-20261226](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) |
+| The same after a change in one file (`make` with `clang -O0`, `cargo` without optimization) | 54.4 ms | 53.8 ms | 108.1 ms | same |
+| The same without a change (`make`, `cargo`) | 5.5 ms | 5.8 ms | 108.3 ms | same |
+| **Slower**: 4 files from scratch, Clang without optimization | 116.0 ms | 85.7 ms | 117.5 ms | same |
+| **Slower**: one file with 1,024 functions that call each other (`clang -O2`, `rustc -O`) | 215.5 ms | 75.2 ms | 205.9 ms | same |
+| **Slower**: running `refactor-suite` | 15.2 ms, 48 MiB | 6.3 ms, 1.8 MiB | 6.7 ms, 2.2 MiB | same |
+| **Slower**: 19 small kernels modelled on Embench (against C `-O2`) | 1.3655× on Apple M4, 1.7028× on x86-64 (AMD Ryzen AI Max+ 395) | 1× | — | same |
 
 **Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
 
