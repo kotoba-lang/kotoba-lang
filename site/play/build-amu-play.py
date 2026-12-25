@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministically build site/play/amu-play.wasm from kotoba-lang/amu.
 
-Uses the pinned Amu commit 14b125adc0bb8a2db9e06f1c7228a06307fb3c8b
+Uses the pinned Amu commit d7254d11e0be188c0d49ac9c088532f1d210bb30
 (seed/FULL-MANIFEST, 63 files). Builds a compact browser compiler (~127.4 MiB
 compiler + ~51.9 MiB guest = ~179.3 MiB combined, vs 551.4 + 294.4 MiB
 unshrunk) by modifying only copies in the output folder, never the amu repo:
@@ -29,7 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-AMU_COMMIT = "14b125adc0bb8a2db9e06f1c7228a06307fb3c8b"
+AMU_COMMIT = "d7254d11e0be188c0d49ac9c088532f1d210bb30"
 EXPECTED_UNITY_SHA256 = "f82ddb987189b68ed8d2d789d5d36b2cccec7e93e30e00ae024d7440b6151608"
 EXPECTED_STAGE1_SHA256 = "6ffbb0a8d7292512f2cb2cf737b3dda956871bf39f5b00ebd792cbae39a6e8c4"
 EXPECTED_PATCHED_SHA256 = "bef6b70bc95369538fe53954e926976261d83bef905b9a5ab430a5f6f79bbacb"
