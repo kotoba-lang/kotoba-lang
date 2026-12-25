@@ -20,6 +20,31 @@ must not assume amortized O(1) assoc or log-time random access.
 | Hetero-vector / typed-map | Sealed structured values | Projection O(1)–O(fields) | Admission node/depth limits |
 | Sealed `record-new` / `record-get` | Nominal record | O(fields) construct; get O(1)–O(fields) | Prefer for multi-field APIs (T4.4) |
 
+## Typed maps and sets in Amu (since KOTOBA-1086)
+
+This is what the native compiler does for `[:map K V]` and `[:set T]`. n is the number of entries.
+
+| Operation | Up to 31 entries / 32 items | Above |
+|---|---|---|
+| `get`, `contains?` | O(n), a short scan | O(log n) |
+| `assoc`, `dissoc`, `conj`, `disj` | O(n), a copy | O(log n), about 100 words of new memory |
+| `count` | O(1) | O(1) |
+| `keys`, `vals`, walking all of them | O(n) | O(n) |
+| `nth` on a set | O(1) | O(log n) |
+| equality | O(n) | O(n), and parts that both share are skipped |
+
+- **What an implementation must keep.** Entries are in key order at every size. Equal content is equal, however it was
+  built. A changed map leaves the old one as it was. Whether a map is large is not visible, except in time and memory.
+- **Written out in the source** a map has at most 31 entries and a set at most 32 items (`lang/limits.edn`). The compiler
+  must refuse more and say how many there are. This is a limit of the text, not of the value.
+- **A value that grows has no limit of its own.** A run still ends when its resources are used up. In Amu each changed
+  map or set is new memory: a run can do 2.3 to 4.1 million `assoc` on large maps on Linux, 1.2 to 2.0 million on
+  macOS, and about 0.15 to 0.5 million on Wasm.
+- Some implementations still stop at one more (the reference interpreter and `kotoba-script`). They do not follow this
+  yet. The page https://kotoba-lang.org/play/ does since 25 December 2026.
+
+Measurements: `docs/benchmarks/kotoba-1086-large-maps-20261225` in kotoba-lang/amu.
+
 ## What “bounded” means
 
 1. **Admission** — `max-list-items` 128, expression node/depth limits (`surface-status` invariants).  
