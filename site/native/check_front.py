@@ -246,9 +246,14 @@ def check_sample(page_edn, amu):
         call = lambda *args, stdin=None: subprocess.run([str(amu), *args], cwd=tmp, input=stdin, capture_output=True, timeout=60)
         version, checked, ran = call('--version'), call('check', name), call('run', name)
         tool_ran = call('run', tool_name, stdin=b'one\nthree\ntwo\n')
-        targets = {t: call('compile', name, '--target', t, '-o', f'other-{t}').returncode for t in ('wasm32-wasi', 'x86_64-linux')}
+        # In preview.4, wasm32-wasi refuses :net/dial at compile time (E2176); compile hello.kotoba for both targets and confirm shout refuses wasm32-wasi.
+        write_bytes(Path(tmp) / 'hello.kotoba', b'(ns hello (:export [main]))\n(defn main [] :i64 (println "Hello") 0)\n')
+        shout_wasm = call('compile', name, '--target', 'wasm32-wasi', '-o', 'shout.wasm')
+        targets = {t: call('compile', 'hello.kotoba', '--target', t, '-o', f'other-{t}').returncode for t in ('wasm32-wasi', 'x86_64-linux')}
+        shout_linux = call('compile', name, '--target', 'x86_64-linux', '-o', 'shout-linux')
     need(released()[0] in version.stdout.decode().split(), 'another release of amu', version.stdout)
-    need(all(rc == 0 for rc in targets.values()), 'cross-target compile failed', targets)
+    need(all(rc == 0 for rc in targets.values()) and shout_linux.returncode == 0, 'cross-target compile failed', targets, shout_linux.returncode)
+    need(shout_wasm.returncode != 0 and b'E2176' in shout_wasm.stderr, 'expected E2176 for :net/dial on wasm32-wasi', shout_wasm.returncode, shout_wasm.stderr[-200:])
     need(checked.returncode == 0, 'sample does not check', checked.stderr[-200:])
     need(tool_ran.returncode == 0 and tool_ran.stdout.decode().strip() == 'three', 'tool output differs', tool_ran.stdout, tool_ran.stderr)
     printed = (ran.stdout + ran.stderr).decode().strip()
