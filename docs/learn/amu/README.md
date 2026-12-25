@@ -34,7 +34,7 @@ These figures come from published raw data with reproduction steps and SHA-256 h
 | **Slower**: 4 files from scratch, Clang without optimization | 116.0 ms | 85.7 ms | 117.5 ms | same |
 | **Slower**: one file with 1,024 functions that call each other (`clang -O2`, `rustc -O`) | 215.5 ms | 75.2 ms | 205.9 ms | same |
 | **Slower**: running `refactor-suite` | 15.2 ms, 48 MiB | 6.3 ms, 1.8 MiB | 6.7 ms, 2.2 MiB | same |
-| **Slower**: 19 small kernels modelled on Embench (against C `-O2`) | 1.3655× on Apple M4, 1.7028× on x86-64 (AMD Ryzen AI Max+ 395) | 1× | — | same |
+| **Slower**: 19 small kernels modelled on Embench (against C `-O2`) | 1.3655× on Apple M4, 1.5729× on x86-64 (AMD Ryzen AI Max+ 395) | 1× | — | same |
 
 **Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
 

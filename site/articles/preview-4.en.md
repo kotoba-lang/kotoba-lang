@@ -106,7 +106,7 @@ $ amu run evens.kotoba
 
 ## Slow or missing
 
-- On Linux, the 19 kernels take 1.70 times as long as C at `-O2` (AMD Ryzen AI Max+ 395).
+- On Linux, the 19 kernels take 1.57 times as long as C at `-O2` (AMD Ryzen AI Max+ 395).
 - Large maps are slow to change. Counting the words of a 10 MB text takes 3.1 seconds on the M4. Python takes 0.3.
 - One file with 1,024 functions that call each other takes 215 ms to build. Clang at `-O2` takes 75 ms.
 - A program gives memory back only when it ends, or where you write `arena-scope`.
