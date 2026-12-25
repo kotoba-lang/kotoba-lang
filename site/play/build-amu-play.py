@@ -2,33 +2,38 @@
 """Deterministically build site/play/amu-play.wasm from kotoba-lang/amu.
 
 Uses the pinned Amu commit ac1958415b13b3ffa6aad3af56f83d9ffe120ab9
-(seed/FULL-MANIFEST, 63 files). Three minimal patches are applied for the
-wasm32-wasi browser compiler build:
+(seed/FULL-MANIFEST, 63 files). Builds a compact browser compiler (~127.4 MiB
+compiler + ~51.9 MiB guest = ~179.3 MiB combined, vs 551.4 + 294.4 MiB
+unshrunk) by modifying only copies in the output folder, never the amu repo:
 1. out-write-v: stream compiled Wasm bytes as lowercase hex on stdout and
    register the output file via FS2 op 66, because seed/82-wasm32-rt.kotoba
    refuses :fs/app-data-bytes (rk != 1) on wire 35.
 2. io-not-text: return 0 (always valid UTF-8), because KOTOBA-1094 calls
    :fs/app-data :string :bytes on wire 35, which seed/82-wasm32-rt.kotoba
    refuses on wasm32-wasi; the browser editor only passes UTF-8 strings.
-3. KXRT-ITEMS: raise the wasm32-wasi compiler's own vector-items arena from
-   33554432 (32M) to 50331648 (48M) via a 2-stage bootstrap, because preview.4
-   raised MM-WORDS to 19,267,584 and compiling text/printing/vectors lessons
-   otherwise exhausts 32M vector items.
+3. Compiler tables (seed/00-ns.kotoba constants, recomputed using the
+   seed/gen-static-ns.kotoba region order): ~1/4 of forms/tokens/names,
+   1 MiB output buffer, 512K heap words (MM-WORDS 19,267,584 -> 4,900,096).
+4. Runtime arenas (seed/82-wasm32-rt.kotoba): shrink both the compiler's
+   own wasi=true arena (KXRT-ITEMS 10M, 127.4 MiB total) via a 2-stage
+   bootstrap and the emitted wasi=false browser guest arena (KXRT-ITEMS 2M,
+   51.9 MiB total, still enough for the 1,000,000 sieve example).
 """
 import argparse
 import gzip
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 AMU_COMMIT = "ac1958415b13b3ffa6aad3af56f83d9ffe120ab9"
 EXPECTED_UNITY_SHA256 = "2830dcb4e121e1a621b0d0a428c18036da8dce59716880418f214397f842a84b"
-EXPECTED_STAGE1_SHA256 = "2ebbaa9548792ac49579f254a8146e8e6c9c3e64aaab4a4719bddef01aeff5f1"
-EXPECTED_PATCHED_SHA256 = "fe131a93ba76fe4b00deafbdc07a2d9c82686b85e877e1ed8c0a67beca6775a0"
-EXPECTED_WASM_SHA256 = "f0df76a0e5b982a88a226d262874b73fa0de4f6daa65275fefc68bb96025953f"
+EXPECTED_STAGE1_SHA256 = "4c0a9e1aad64fd199677c923eb1e8ba40c4f8081f3144a900966b14cd983206f"
+EXPECTED_PATCHED_SHA256 = "2dac9b9b7b44beac6e19b16281fad988bd8048e1ec7b217a121e97debba19a7d"
+EXPECTED_WASM_SHA256 = "c0d450d1487138b57707ee8452448c817bb4ea7b2eedb5ed5abadcf7f31a1b8c"
 
 OLD_OUT_WRITE_V = """(defn- out-write-v [V :vector-i64 path :string a :i64 n :i64] :i64
   (let [RF (if (> n out-wchunk) (out-rq-new path 1 out-wchunk) (vector-alloc 1))]
@@ -67,8 +72,79 @@ OLD_IO_NOT_TEXT = """(defn- io-not-text [path :string] :i64
 NEW_IO_NOT_TEXT = """(defn- io-not-text [path :string] :i64
   0)"""
 
-OLD_KXRT_ITEMS = "(def KXRT-ITEMS 33554432)"
-NEW_KXRT_ITEMS = "(def KXRT-ITEMS 50331648)"
+# Region order from seed/gen-static-ns.kotoba
+REGIONS = [
+    "TOK", "NODE", "SYM", "HASH", "FN", "SCOPE", "SIR",
+    "LABEL", "CODE", "FIX", "LIT", "LITB", "EXP", "OUT",
+]
+CAP_OVERRIDES = {
+    "MM-TOK-CAP": 196608,
+    "MM-NODE-CAP": 163840,
+    "MM-SYM-CAP": 16384,
+    "MM-HASH-CAP": 32768,
+    "MM-FN-CAP": 2048,
+    "MM-SCOPE-CAP": 16384,
+    "MM-SIR-CAP": 122880,
+    "MM-LABEL-CAP": 32768,
+    "MM-CODE-CAP": 196608,
+    "MM-FIX-CAP": 32768,
+    "MM-LIT-CAP": 4096,
+    "MM-LITB-CAP": 131072,
+    "MM-EXP-CAP": 256,
+    "MM-OUT-CAP": 1048576,
+}
+HEAP_WORDS = 524288
+
+OLD_WASI_RT = """(def KXRT-PAIRS 4194304)
+(def KXRT-POOL 67108864)
+(def KXRT-VECTORS 524288)
+(def KXRT-REGIONS 524288)
+(def KXRT-ITEMS 33554432)
+(def KXRT-VECTOR-MAX 33554432)
+(def KXRT-VALUE-MAX 8388608)"""
+
+NEW_WASI_RT = """(def KXRT-PAIRS 1048576)
+(def KXRT-POOL 16777216)
+(def KXRT-VECTORS 131072)
+(def KXRT-REGIONS 131072)
+(def KXRT-ITEMS 10485760)
+(def KXRT-VECTOR-MAX 10485760)
+(def KXRT-VALUE-MAX 2097152)"""
+
+OLD_GUEST_RT = """(def KXRT-PAIRS 4194304)
+(def KXRT-POOL 67108864)
+(def KXRT-VECTORS 524288)
+(def KXRT-REGIONS 524288)
+(def KXRT-ITEMS 16777216)
+(def KXRT-VECTOR-MAX 4194304)
+(def KXRT-VALUE-MAX 8388608)"""
+
+NEW_GUEST_RT = """(def KXRT-PAIRS 1048576)
+(def KXRT-POOL 8388608)
+(def KXRT-VECTORS 65536)
+(def KXRT-REGIONS 65536)
+(def KXRT-ITEMS 2097152)
+(def KXRT-VECTOR-MAX 2097152)
+(def KXRT-VALUE-MAX 2097152)"""
+
+
+def shrink_mm(src: str) -> str:
+    widths = {r: int(re.search(rf"\(def MM-{r}-W (\d+)\)", src).group(1)) for r in REGIONS}
+    vals = {}
+    base = 256
+    for r in REGIONS:
+        vals[f"MM-{r}-BASE"] = base
+        cap = CAP_OVERRIDES[f"MM-{r}-CAP"]
+        vals[f"MM-{r}-CAP"] = cap
+        base += widths[r] * cap
+    vals["MM-HEAP-BASE"] = base
+    vals["MM-HEAP-END"] = base + HEAP_WORDS
+    vals["MM-WORDS"] = base + HEAP_WORDS
+    return re.sub(
+        r"\(def (MM-[A-Z0-9-]+) (\d+)\)",
+        lambda m: f"(def {m.group(1)} {vals[m.group(1)]})" if m.group(1) in vals else m.group(0),
+        src,
+    )
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -98,26 +174,32 @@ def main():
     if unity_sha != EXPECTED_UNITY_SHA256:
         raise SystemExit(f"unity sha256 mismatch: {unity_sha} != {EXPECTED_UNITY_SHA256}")
 
-    for label, old in (("out-write-v", OLD_OUT_WRITE_V), ("io-not-text", OLD_IO_NOT_TEXT), ("KXRT-ITEMS", OLD_KXRT_ITEMS)):
+    for label, old in (
+        ("out-write-v", OLD_OUT_WRITE_V),
+        ("io-not-text", OLD_IO_NOT_TEXT),
+        ("wasi KXRT-*", OLD_WASI_RT),
+        ("guest KXRT-*", OLD_GUEST_RT),
+    ):
         if unity.count(old) != 1:
-            raise SystemExit(f"expected exactly one {label} definition in unity source")
+            raise SystemExit(f"expected exactly one {label} block in unity source")
 
-    stage1_src = unity.replace(OLD_KXRT_ITEMS, NEW_KXRT_ITEMS, 1)
+    stage1_src = unity.replace(OLD_WASI_RT, NEW_WASI_RT, 1)
     stage1_sha = sha256_bytes(stage1_src.encode("utf-8"))
     if stage1_sha != EXPECTED_STAGE1_SHA256:
         raise SystemExit(f"stage1 sha256 mismatch: {stage1_sha} != {EXPECTED_STAGE1_SHA256}")
 
     patched = (
-        unity.replace(OLD_OUT_WRITE_V, NEW_OUT_WRITE_V, 1)
+        shrink_mm(unity)
+        .replace(OLD_OUT_WRITE_V, NEW_OUT_WRITE_V, 1)
         .replace(OLD_IO_NOT_TEXT, NEW_IO_NOT_TEXT, 1)
-        .replace(OLD_KXRT_ITEMS, NEW_KXRT_ITEMS, 1)
+        .replace(OLD_GUEST_RT, NEW_GUEST_RT, 1)
     )
     patched_sha = sha256_bytes(patched.encode("utf-8"))
     if patched_sha != EXPECTED_PATCHED_SHA256:
         raise SystemExit(f"patched sha256 mismatch: {patched_sha} != {EXPECTED_PATCHED_SHA256}")
 
-    stage1_path = out_dir / "stage1-48m.kotoba"
-    stage1_bin = out_dir / "amu-48m"
+    stage1_path = out_dir / "stage1-small.kotoba"
+    stage1_bin = out_dir / "amu-small"
     unity_path = out_dir / "full-unity-play.kotoba"
     wasm_path = out_dir / "amu-play.wasm"
     for f in (stage1_bin, wasm_path):
@@ -166,14 +248,15 @@ def main():
         "unitySha256": unity_sha,
         "stage1SourceSha256": stage1_sha,
         "patchedSourceSha256": patched_sha,
-        "patchSummary": "Three minimal patches for the wasm32-wasi browser compiler: (1) replace out-write-v to emit compiled Wasm bytes as lowercase hex lines on :io/write stdout framed by KOTOBA_PLAY_HEX_BEGIN/END and register output existence via FS2 op 66; (2) stub io-not-text to return 0 because KOTOBA-1094 calls :fs/app-data :string :bytes on wire 35 which seed/82-wasm32-rt.kotoba refuses; (3) raise wasm32-wasi KXRT-ITEMS from 33554432 to 50331648 (48M) via a 2-stage bootstrap so text/printing/vectors lessons fit above MM-WORDS 19,267,584.",
+        "patchSummary": "Compact browser compiler build (127.4 MiB compiler + 51.9 MiB guest = 179.3 MiB combined, vs 551.4 + 294.4 MiB unshrunk): (1) out-write-v streams compiled Wasm bytes as lowercase hex lines on stdout framed by KOTOBA_PLAY_HEX_BEGIN/END and registers output existence via FS2 op 66; (2) io-not-text returns 0 because KOTOBA-1094 calls :fs/app-data :string :bytes on wire 35 which seed/82-wasm32-rt.kotoba refuses; (3) seed/00-ns.kotoba tables shrunk ~1/4 with 1 MiB output buffer and 512K heap words (MM-WORDS 19,267,584 -> 4,900,096); (4) wasi=true compiler arena shrunk (KXRT-ITEMS 10M) via 2-stage bootstrap and wasi=false guest arena shrunk (KXRT-ITEMS 2M, still passing the 1,000,000 sieve example).",
         "output": {
             "file": "amu-play.wasm",
             "sha256": wasm_sha,
             "bytes": len(wasm_bytes),
             "gzipBytes": gz_size,
         },
-        "linearMemoryBytesOnStart": 578158592,
+        "linearMemoryBytesOnStart": 133562368,
+        "guestLinearMemoryBytesOnStart": 54394880,
         "reproduce": "python3 site/play/build-amu-play.py --amu /path/to/amu --output /path/to/out",
     }
     (out_dir / "amu-play.wasm.provenance.json").write_text(
