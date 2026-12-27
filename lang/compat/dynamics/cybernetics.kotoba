@@ -1,0 +1,445 @@
+(ns dynamics.cybernetics
+  "Pure, proposal-only bridge linking `dynamics.core` / `dynamics.xmile` to the
+   canonical JUN-1876 `awai.cybernetics-feedback.v1` contract (KOTOBA-1099,
+   JUN-1250, JUN-1841, AWAI-4546, KOTOBA-1100).
+
+   Design choice (design-default@2026-12-18.2: 149 vs 111): shipped as a new
+   sibling namespace rather than modifying `lang/compat/dynamics/core.kotoba`,
+   keeping the 1,149-line catalog 100% backwards-compatible and unaffected by
+   pre-existing stripped reader-conditional arms in `core.kotoba`.
+
+   Pure data in, pure data out: zero I/O, zero host interop, zero reader
+   conditionals, zero external runtime dependencies. Data != Authority: every
+   output enforces `proposalOnly: true`, `grantsAuthority: false`,
+   `dataEqualsAuthority: false`, `maxStartsWhenHeld: 0`, and
+   `preserveFourTreeState: true`.")
+
+;; ---------------------------------------------------------------------------
+;; Canonical JUN-1876 constants & authority invariants
+;; ---------------------------------------------------------------------------
+
+(def schema-version "awai.cybernetics-feedback.v1")
+(def policy-scope "codex:JUN-1876")
+(def stability-product-limit 1.0)
+(def max-observation-age-minutes 30)
+(def reward-baseline-weight 5)
+(def max-starts-when-held 0)
+
+(def vsm-layers
+  ["S1-3-operational" "S4-policy-design" "S5-owner-gate"])
+
+(def vsm-layer-set
+  #{"S1-3-operational" "S4-policy-design" "S5-owner-gate"})
+
+(def authority-invariants
+  {:authority "proposal-only"
+   :proposalOnly true
+   :grantsAuthority false
+   :dataEqualsAuthority false
+   :maxStartsWhenHeld 0
+   :preserveFourTreeState true})
+
+(def dynamics-provenance
+  {:repo "kotoba-lang/kotoba-lang"
+   :corePath "lang/compat/dynamics/core.kotoba"
+   :xmilePath "lang/compat/dynamics/xmile.kotoba"
+   :cyberneticsPath "lang/compat/dynamics/cybernetics.kotoba"
+   :runtimeDependency false})
+
+;; ---------------------------------------------------------------------------
+;; Honest measurement helpers (never coerce missing/non-finite to 0 or pass)
+;; ---------------------------------------------------------------------------
+
+(defn finite-number?
+  "True only for finite numeric values. Portable IEEE-754 check: NaN, +Inf,
+   -Inf, nil, keywords (such as :unmeasured), strings, and booleans all
+   return false without host interop or non-finite literals."
+  [x]
+  (and (number? x) (== 0 (- x x))))
+
+(defn measured-or-unmeasured
+  "Return `x` unchanged when it is a finite number, otherwise `:unmeasured`."
+  [x]
+  (if (finite-number? x) x :unmeasured))
+
+;; ---------------------------------------------------------------------------
+;; Loop polarity & Meadows leverage-point mapping
+;; ---------------------------------------------------------------------------
+
+(def loop-polarities
+  #{:balancing :reinforcing :non-balancing :unknown})
+
+(defn normalize-polarity
+  "Normalize a loop polarity keyword or string to one of `loop-polarities`."
+  [p]
+  (cond
+    (or (= p :balancing) (= p "balancing")) :balancing
+    (or (= p :reinforcing) (= p "reinforcing")) :reinforcing
+    (or (= p :non-balancing) (= p "non-balancing")) :non-balancing
+    :else :unknown))
+
+(defn polarity->token
+  "Project a loop polarity to its JUN-1876 string token."
+  [p]
+  (name (normalize-polarity p)))
+
+(def meadows-band-table
+  "Exact mirror of `dynamics.core/meadows-bands` enriched with JUN-1876
+   Slice 1 band codes (`\"A\"`..`\"E\"`) and Slice 3 tier tokens
+   (`\"L12-parameters\"`..`\"L1-transcend\"`). `:band/C` intentionally has
+   `:default-token :unmeasured` because tier 8 (balancing) vs tier 7
+   (reinforcing) depends on loop polarity and must never be guessed.
+   `:band/A` carries `L1-transcend` alongside tiers 2..4 (flagged explicitly
+   with `:includes-tier-1-token? true`)."
+  {:band/E {:band-code "E"
+            :tiers [11 12]
+            :label "constants / parameters / buffers"
+            :weight 1
+            :tokens ["L12-parameters" "L11-buffers"]
+            :default-token "L12-parameters"}
+   :band/D {:band-code "D"
+            :tiers [9 10]
+            :label "stock-flow structure / delays"
+            :weight 3
+            :tokens ["L10-stock-flow" "L9-delays"]
+            :default-token "L9-delays"}
+   :band/C {:band-code "C"
+            :tiers [7 8]
+            :label "feedback loop strength / gain"
+            :weight 5
+            :tokens ["L8-balancing-loop" "L7-reinforcing-loop"]
+            :default-token :unmeasured}
+   :band/B {:band-code "B"
+            :tiers [5 6]
+            :label "rules / information-flow structure"
+            :weight 7
+            :tokens ["L6-info-flows" "L5-rules"]
+            :default-token "L5-rules"}
+   :band/A {:band-code "A"
+            :tiers [2 3 4]
+            :label "goals / self-organization / paradigm"
+            :weight 10
+            :tokens ["L4-self-organization" "L3-goals" "L2-paradigm" "L1-transcend"]
+            :default-token "L3-goals"
+            :includes-tier-1-token? true}})
+
+(def band-code->dynamics-band
+  {"A" :band/A
+   "B" :band/B
+   "C" :band/C
+   "D" :band/D
+   "E" :band/E})
+
+(def meadows-token-table
+  "All 12 JUN-1876 Meadows leverage-point tokens mapped back to their
+   `dynamics.core` band, Meadows tier, and implied polarity (when unique)."
+  {"L12-parameters"       {:tier 12 :dynamics-band :band/E :implied-polarity nil}
+   "L11-buffers"          {:tier 11 :dynamics-band :band/E :implied-polarity nil}
+   "L10-stock-flow"       {:tier 10 :dynamics-band :band/D :implied-polarity nil}
+   "L9-delays"            {:tier 9  :dynamics-band :band/D :implied-polarity nil}
+   "L8-balancing-loop"    {:tier 8  :dynamics-band :band/C :implied-polarity :balancing}
+   "L7-reinforcing-loop"  {:tier 7  :dynamics-band :band/C :implied-polarity :reinforcing}
+   "L6-info-flows"        {:tier 6  :dynamics-band :band/B :implied-polarity nil}
+   "L5-rules"             {:tier 5  :dynamics-band :band/B :implied-polarity nil}
+   "L4-self-organization" {:tier 4  :dynamics-band :band/A :implied-polarity nil}
+   "L3-goals"             {:tier 3  :dynamics-band :band/A :implied-polarity nil}
+   "L2-paradigm"          {:tier 2  :dynamics-band :band/A :implied-polarity nil}
+   "L1-transcend"         {:tier 1  :dynamics-band :band/A :implied-polarity nil}})
+
+(defn meadows-token->band
+  "Resolve a JUN-1876 Meadows token (`\"L12-parameters\"`..`\"L1-transcend\"`),
+   Slice 1 band code (`\"A\"`..`\"E\"`), or `dynamics.core` band keyword
+   (`:band/A`..`:band/E`) to its canonical `:band/A`..`:band/E` keyword.
+   Returns nil when unrecognized."
+  [token]
+  (cond
+    (contains? meadows-band-table token) token
+    (contains? band-code->dynamics-band token) (get band-code->dynamics-band token)
+    (contains? meadows-token-table token) (get-in meadows-token-table [token :dynamics-band])
+    :else nil))
+
+(defn meadows-band->cybernetics
+  "Map a `dynamics.core` band (`:band/A`..`:band/E`), Slice 1 code
+   (`\"A\"`..`\"E\"`), or Slice 3 token (`\"L12-parameters\"`..`\"L1-transcend\"`)
+   to a JUN-1876 band descriptor. Returns nil if `band` is unrecognized.
+
+   Optional `opts` may carry `:polarity` and/or `:meadows-token`. Mismatched
+   or invalid `:meadows-token` values fail closed to `:primary-token :unmeasured`.
+   For `:band/C` without an explicit token, polarity resolves
+   `:balancing` -> `\"L8-balancing-loop\"`, `:reinforcing` -> `\"L7-reinforcing-loop\"`,
+   and anything else -> `:unmeasured`."
+  ([band] (meadows-band->cybernetics band {}))
+  ([band opts]
+   (when-let [dynamics-band (meadows-token->band band)]
+     (let [entry (get meadows-band-table dynamics-band)
+           band-token-entry (get meadows-token-table band)
+           has-opt-token? (and (map? opts) (contains? opts :meadows-token))
+           opt-token (when has-opt-token? (:meadows-token opts))
+           opt-token-entry (when has-opt-token? (get meadows-token-table opt-token))
+           valid-opt-token-entry (when (and opt-token-entry
+                                            (= dynamics-band (:dynamics-band opt-token-entry)))
+                                   opt-token-entry)
+           polarity (cond
+                      (and (map? opts) (contains? opts :polarity))
+                      (normalize-polarity (:polarity opts))
+                      (:implied-polarity band-token-entry)
+                      (:implied-polarity band-token-entry)
+                      (:implied-polarity valid-opt-token-entry)
+                      (:implied-polarity valid-opt-token-entry)
+                      :else :unknown)
+           primary-token (cond
+                           band-token-entry band
+                           has-opt-token? (if valid-opt-token-entry opt-token :unmeasured)
+                           (= :band/C dynamics-band)
+                           (cond
+                             (= polarity :balancing) "L8-balancing-loop"
+                             (= polarity :reinforcing) "L7-reinforcing-loop"
+                             :else :unmeasured)
+                           :else (:default-token entry))]
+       {:dynamics-band dynamics-band
+        :band-code (:band-code entry)
+        :tiers (:tiers entry)
+        :weight (:weight entry)
+        :label (:label entry)
+        :tokens (:tokens entry)
+        :primary-token primary-token
+        :polarity polarity
+        :loop-kind (polarity->token polarity)}))))
+
+;; ---------------------------------------------------------------------------
+;; JUN-1250 delay-gain stability check
+;; ---------------------------------------------------------------------------
+
+(defn evaluate-stability
+  "Pure JUN-1250 stability evaluation: feedback sign alone never proves
+   stability. Missing, nil, or non-finite `:delay-steps` or `:loop-gain`
+   (or alias `:gain`) remain `:unmeasured` — never coerced to 0 or :pass.
+
+   Precedence (fail-closed):
+     1. `:reinforcing` or `:non-balancing` -> `:unstable-sign`
+     2. finite `:loop-gain` <= 0          -> `:unstable-sign`
+     3. unmeasured delay or gain          -> `:unverified`
+     4. `:unknown` polarity               -> `:unverified`
+     5. finite `:delay-steps` <= 0        -> `:unverified`
+     6. non-finite product overflow       -> `:oscillation-risk` (`:product :unmeasured`)
+     7. `delay-steps * loop-gain >= 1.0`  -> `:oscillation-risk`
+     8. otherwise                         -> `:bounded-stable`"
+  [input]
+  (let [raw-polarity (if (and (map? input) (contains? input :polarity))
+                       (:polarity input)
+                       (:kind input))
+        polarity (normalize-polarity raw-polarity)
+        delay-steps (measured-or-unmeasured (:delay-steps input))
+        raw-gain (if (and (map? input) (contains? input :loop-gain))
+                   (:loop-gain input)
+                   (:gain input))
+        loop-gain (measured-or-unmeasured raw-gain)
+        unmeasured-fields (cond-> []
+                            (= :unmeasured delay-steps) (conj "delaySteps")
+                            (= :unmeasured loop-gain) (conj "loopGain"))
+        raw-product (if (and (finite-number? delay-steps)
+                             (finite-number? loop-gain)
+                             (pos? delay-steps))
+                      (measured-or-unmeasured (* (double delay-steps) (double loop-gain)))
+                      :unmeasured)
+        outcome
+        (cond
+          (or (= polarity :reinforcing) (= polarity :non-balancing))
+          {:status :unstable-sign
+           :reason :jun-1250/non-balancing-polarity
+           :product raw-product}
+
+          (and (finite-number? loop-gain) (<= loop-gain 0))
+          {:status :unstable-sign
+           :reason :jun-1250/non-positive-loop-gain
+           :product :unmeasured}
+
+          (or (= :unmeasured delay-steps) (= :unmeasured loop-gain))
+          {:status :unverified
+           :reason :jun-1250/unmeasured-stability-parameters
+           :product :unmeasured}
+
+          (= polarity :unknown)
+          {:status :unverified
+           :reason :jun-1250/unknown-polarity
+           :product :unmeasured}
+
+          (<= delay-steps 0)
+          {:status :unverified
+           :reason :jun-1250/non-positive-delay-steps
+           :product :unmeasured}
+
+          (not (finite-number? raw-product))
+          {:status :oscillation-risk
+           :reason :jun-1250/delay-gain-overflow
+           :product :unmeasured}
+
+          (>= raw-product stability-product-limit)
+          {:status :oscillation-risk
+           :reason :jun-1250/delay-gain-oscillation-risk
+           :product raw-product}
+
+          :else
+          {:status :bounded-stable
+           :reason :jun-1250/bounded-stable
+           :product raw-product})
+        status (:status outcome)]
+    {:status status
+     :stability-class (name status)
+     :reason (:reason outcome)
+     :polarity polarity
+     :loop-kind (polarity->token polarity)
+     :delay-steps delay-steps
+     :loop-gain loop-gain
+     :product (:product outcome)
+     :limit stability-product-limit
+     :unmeasured-fields unmeasured-fields
+     :authority "proposal-only"
+     :proposalOnly true
+     :grantsAuthority false
+     :dataEqualsAuthority false
+     :maxStartsWhenHeld 0
+     :preserveFourTreeState true}))
+
+;; ---------------------------------------------------------------------------
+;; Contract descriptor & pure payload projection
+;; ---------------------------------------------------------------------------
+
+(defn cybernetics-contract
+  "Return the static contract descriptor for `awai.cybernetics-feedback.v1`
+   alignment across `dynamics.core`, `dynamics.xmile`, and downstream OSDK
+   evaluators (KOTOBA-1100)."
+  []
+  {:schema schema-version
+   :schemaVersion schema-version
+   :policyScope policy-scope
+   :authority "proposal-only"
+   :proposalOnly true
+   :grantsAuthority false
+   :dataEqualsAuthority false
+   :maxStartsWhenHeld max-starts-when-held
+   :preserveFourTreeState true
+   :stabilityProductLimit stability-product-limit
+   :maxObservationAgeMinutes max-observation-age-minutes
+   :rewardBaselineWeight reward-baseline-weight
+   :vsmLayers vsm-layers
+   :stabilityStatuses [:bounded-stable :unverified :unstable-sign :oscillation-risk]
+   :polarities [:balancing :reinforcing :non-balancing :unknown]
+   :meadowsBands meadows-band-table
+   :meadowsTokens meadows-token-table
+   :dynamicsProvenance dynamics-provenance})
+
+(defn to-cybernetics-payload
+  "Project a `dynamics.core` loop/intervention map, optional XMILE delay
+   metadata (`:xmile-delay`), or cybernetics evaluation map into an explicit
+   `awai.cybernetics-feedback.v1` payload.
+
+   Never merges arbitrary input keys into the output map so authority
+   invariants (`proposalOnly: true`, `grantsAuthority: false`,
+   `dataEqualsAuthority: false`, `maxStartsWhenHeld: 0`,
+   `preserveFourTreeState: true`) cannot be overridden by callers."
+  [spec]
+  (let [s (if (map? spec) spec {})
+        band-input (cond
+                     (contains? s :band) (:band s)
+                     (contains? s :meadows-band) (:meadows-band s)
+                     (contains? s :meadows-token) (:meadows-token s)
+                     :else nil)
+        has-explicit-polarity? (or (contains? s :polarity) (contains? s :kind))
+        explicit-polarity (if (contains? s :polarity) (:polarity s) (:kind s))
+        band-opts (cond-> {}
+                    has-explicit-polarity? (assoc :polarity explicit-polarity)
+                    (and (contains? s :meadows-token)
+                         (or (contains? s :band) (contains? s :meadows-band)))
+                    (assoc :meadows-token (:meadows-token s)))
+        band-info (when (some? band-input)
+                    (meadows-band->cybernetics band-input band-opts))
+        polarity (if band-info
+                   (:polarity band-info)
+                   (normalize-polarity explicit-polarity))
+        xmile-delay (when (map? (:xmile-delay s)) (:xmile-delay s))
+        raw-delay (cond
+                    (contains? s :delay-steps) (:delay-steps s)
+                    (and xmile-delay (contains? xmile-delay :delay-steps))
+                    (:delay-steps xmile-delay)
+                    :else :unmeasured)
+        delay-steps (measured-or-unmeasured raw-delay)
+        raw-gain (if (contains? s :loop-gain) (:loop-gain s) (:gain s))
+        loop-gain (measured-or-unmeasured raw-gain)
+        target (measured-or-unmeasured (:target s))
+        measured (measured-or-unmeasured (:measured s))
+        cycle-time-days (measured-or-unmeasured (:cycle-time-days s))
+        error (if (and (finite-number? target) (finite-number? measured))
+                (let [d (- (double target) (double measured))]
+                  (if (zero? d) 0.0 (measured-or-unmeasured d)))
+                :unmeasured)
+        unmeasured-fields (cond-> []
+                            (= :unmeasured target) (conj "target")
+                            (= :unmeasured measured) (conj "measured")
+                            (= :unmeasured delay-steps) (conj "delaySteps")
+                            (= :unmeasured loop-gain) (conj "loopGain")
+                            (= :unmeasured cycle-time-days) (conj "cycleTimeDays"))
+        hold? (true? (:hold s))
+        crt-changed? (true? (:crt-changed s))
+        requires-owner? (true? (:requires-owner s))
+        raw-vsm (:vsm-layer s)
+        vsm-layer (cond
+                    requires-owner? "S5-owner-gate"
+                    (nil? raw-vsm) "S1-3-operational"
+                    (contains? vsm-layer-set raw-vsm) raw-vsm
+                    :else :unmeasured)
+        stability (evaluate-stability {:polarity polarity
+                                       :delay-steps delay-steps
+                                       :loop-gain loop-gain})
+        decision-hint (if (and (= :bounded-stable (:status stability))
+                               (finite-number? target)
+                               (finite-number? measured)
+                               (not= :unmeasured vsm-layer)
+                               (not hold?)
+                               (not crt-changed?)
+                               (not requires-owner?))
+                        :eligible-for-bounded-proposal
+                        :hold)
+        max-starts-proposal (if (= :hold decision-hint) 0 :unmeasured)
+        loop-id (cond
+                  (contains? s :loop-id) (:loop-id s)
+                  (contains? s :id) (:id s)
+                  :else :unmeasured)]
+    (cond-> {:schema schema-version
+             :schemaVersion schema-version
+             :policyScope policy-scope
+             :authority "proposal-only"
+             :proposalOnly true
+             :grantsAuthority false
+             :dataEqualsAuthority false
+             :maxStartsWhenHeld max-starts-when-held
+             :preserveFourTreeState true
+             :loopId loop-id
+             :dynamicsBand (if band-info (:dynamics-band band-info) :unmeasured)
+             :bandCode (if band-info (:band-code band-info) :unmeasured)
+             :meadowsBand (if band-info (:primary-token band-info) :unmeasured)
+             :meadowsTiers (if band-info (:tiers band-info) :unmeasured)
+             :meadowsWeight (if band-info (:weight band-info) :unmeasured)
+             :polarity (:polarity stability)
+             :loopKind (:loop-kind stability)
+             :vsmLayer vsm-layer
+             :target target
+             :measured measured
+             :error error
+             :delaySteps delay-steps
+             :loopGain loop-gain
+             :cycleTimeDays cycle-time-days
+             :unmeasuredFields unmeasured-fields
+             :stability stability
+             :stabilityStatus (:status stability)
+             :stabilityClass (:stability-class stability)
+             :stabilityProduct (:product stability)
+             :stabilityProductLimit stability-product-limit
+             :hold hold?
+             :crtChanged crt-changed?
+             :requiresOwner requires-owner?
+             :decisionHint decision-hint
+             :maxStartsProposal max-starts-proposal
+             :dynamicsProvenance dynamics-provenance}
+      (contains? s :expected-yield) (assoc :expectedYield (:expected-yield s))
+      (contains? s :xmile-delay) (assoc :xmileDelay (:xmile-delay s)))))

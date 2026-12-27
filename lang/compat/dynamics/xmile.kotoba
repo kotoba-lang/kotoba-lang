@@ -22,7 +22,8 @@
    takes an already-built `xmile-model-ns` map of those 3 namespaces' public
    fns, the same 'host injects its dependencies' pattern org-oasis-open-xmile
    itself uses for XML parsing, so this namespace has zero hard dependency
-   edge of its own).")
+   edge of its own)."
+  (:require [clojure.string :as str]))
 
 (defn- round [x]
   )
@@ -179,3 +180,183 @@
                                 (when (<= day stop)
                                   [day (nth series (idx-for-day day))]))
                               checkpoint-days))}))
+
+;; ---------------------------------------------------------------------------
+;; JUN-1876 / awai.cybernetics-feedback.v1 delay metadata bridge (KOTOBA-1099)
+;; ---------------------------------------------------------------------------
+
+(defn- finite-pos? [x]
+  (and (number? x) (== 0 (- x x)) (pos? x)))
+
+(def delay-builtin-orders
+  "Known OASIS XMILE v1.0 sec 3.5.3 delay/smoothing/trend built-in orders."
+  {"DELAY1" {:delay-kind :delay1 :order 1}
+   "DELAY3" {:delay-kind :delay3 :order 3}
+   "SMTH1"  {:delay-kind :smth1  :order 1}
+   "SMTH3"  {:delay-kind :smth3  :order 3}
+   "TREND"  {:delay-kind :trend  :order 1}})
+
+(def ^:private delay-kind-orders
+  {:delay1 1
+   :delay3 3
+   :smth1  1
+   :smth3  3
+   :trend  1})
+
+(defn delay-spec->steps
+  "Convert a positive finite `delay-time` and simulation step `dt` into
+   dimensionless `:delay-steps` (`delay-time / dt`). Returns `:unmeasured`
+   when either input is missing, non-positive, non-finite, or when the
+   quotient overflows or underflows."
+  [delay-time dt]
+  (if (and (finite-pos? delay-time) (finite-pos? dt))
+    (let [q (/ (double delay-time) (double dt))]
+      (if (finite-pos? q) q :unmeasured))
+    :unmeasured))
+
+(defn- delay-time-of [m]
+  (cond
+    (contains? m :delay-time) {:present? true :value (:delay-time m)}
+    (contains? m :xmile/delay-time) {:present? true :value (:xmile/delay-time m)}
+    (contains? m :xmile/transit-time) {:present? true :value (:xmile/transit-time m)}
+    :else {:present? false :value nil}))
+
+(defn- scan-delay-variables [vars-map]
+  (let [entries (sort-by first (if (map? vars-map) vars-map {}))]
+    (reduce
+     (fn [{:keys [numeric detected]} [var-name v]]
+       (let [vm (if (map? v) v {})
+             eqn (:xmile/eqn vm)
+             stock-type (:xmile/stock-type vm)
+             dt-info (delay-time-of vm)
+             matched-builtins (if (string? eqn)
+                                (vec (sort (filter #(str/includes? eqn %)
+                                                   (keys delay-builtin-orders))))
+                                [])
+             special-stock? (or (= stock-type :conveyor) (= stock-type :queue))
+             has-construct? (or (seq matched-builtins)
+                                special-stock?
+                                (:present? dt-info))]
+         {:numeric (if (:present? dt-info)
+                     (conj numeric {:variable var-name
+                                    :delay-time (:value dt-info)
+                                    :stock-type stock-type})
+                     numeric)
+          :detected (if has-construct?
+                      (conj detected {:variable var-name
+                                      :constructs matched-builtins
+                                      :orders (mapv #(get-in delay-builtin-orders [% :order])
+                                                    matched-builtins)
+                                      :stock-type stock-type
+                                      :has-delay-time? (:present? dt-info)})
+                      detected)}))
+     {:numeric [] :detected []}
+     entries)))
+
+(defn delay-steps-metadata
+  "Extract JUN-1876 / `awai.cybernetics-feedback.v1` `:delay-steps` metadata
+   from either an explicit delay spec map (`:delay-steps`, `:delay-time` +
+   `:dt`, `:xmile/delay-time`, or `:xmile/transit-time`) or an XMILE model map
+   (`:xmile/sim-specs` + `:xmile/variables`).
+
+   Never fabricates delay counts: missing `dt`, non-positive/non-finite inputs,
+   multiple delay variables (ambiguous series vs parallel topology), and
+   equation-only `DELAY1`/`DELAY3`/`SMTH1`/`SMTH3`/`TREND` calls all remain
+   `:unmeasured` with an explicit `:reason`."
+  [spec]
+  (let [s (if (map? spec) spec {})
+        dt (cond
+             (contains? s :dt) (:dt s)
+             (contains? s :xmile/dt) (:xmile/dt s)
+             (map? (:xmile/sim-specs s)) (get-in s [:xmile/sim-specs :xmile/dt])
+             :else nil)
+        scanned (if (contains? s :xmile/variables)
+                  (scan-delay-variables (:xmile/variables s))
+                  {:numeric [] :detected []})
+        explicit-dt-info (delay-time-of s)
+        numeric-vars (:numeric scanned)
+        detected (:detected scanned)
+        single-var (when (= 1 (count numeric-vars)) (first numeric-vars))
+        resolved
+        (cond
+          (contains? s :delay-steps)
+          (if (finite-pos? (:delay-steps s))
+            {:delay-steps (:delay-steps s)
+             :delay-time (:value explicit-dt-info)
+             :delay-kind (:delay-kind s)
+             :order (or (:order s) (get delay-kind-orders (:delay-kind s)))
+             :reason :measured}
+            {:delay-steps :unmeasured
+             :delay-time (:value explicit-dt-info)
+             :delay-kind (:delay-kind s)
+             :order (or (:order s) (get delay-kind-orders (:delay-kind s)))
+             :reason :non-positive-delay-or-dt})
+
+          (:present? explicit-dt-info)
+          (let [dtime (:value explicit-dt-info)
+                steps (delay-spec->steps dtime dt)
+                kind (:delay-kind s)
+                reason (cond
+                         (not= :unmeasured steps) :measured
+                         (nil? dt) :dt-unspecified
+                         :else :non-positive-delay-or-dt)]
+            {:delay-steps steps
+             :delay-time dtime
+             :delay-kind kind
+             :order (or (:order s) (get delay-kind-orders kind))
+             :reason reason})
+
+          (contains? s :xmile/variables)
+          (cond
+            single-var
+            (let [dtime (:delay-time single-var)
+                  steps (delay-spec->steps dtime dt)
+                  kind (or (:stock-type single-var) (:delay-kind s))
+                  reason (cond
+                           (not= :unmeasured steps) :measured
+                           (nil? dt) :dt-unspecified
+                           :else :non-positive-delay-or-dt)]
+              {:delay-steps steps
+               :delay-time dtime
+               :delay-kind kind
+               :order (or (:order s) (get delay-kind-orders kind))
+               :reason reason})
+
+            (> (count numeric-vars) 1)
+            {:delay-steps :unmeasured
+             :delay-time nil
+             :delay-kind (:delay-kind s)
+             :order (:order s)
+             :reason :multiple-delay-variables-topology-unspecified}
+
+            (seq detected)
+            {:delay-steps :unmeasured
+             :delay-time nil
+             :delay-kind (:delay-kind s)
+             :order (:order s)
+             :reason :delay-expression-unmeasured}
+
+            :else
+            {:delay-steps :unmeasured
+             :delay-time nil
+             :delay-kind (:delay-kind s)
+             :order (:order s)
+             :reason :delay-unspecified})
+
+          :else
+          {:delay-steps :unmeasured
+           :delay-time nil
+           :delay-kind (:delay-kind s)
+           :order (:order s)
+           :reason :delay-unspecified})]
+    {:schema "awai.cybernetics-feedback.v1"
+     :delay-steps (:delay-steps resolved)
+     :delay-time (:delay-time resolved)
+     :dt dt
+     :delay-kind (:delay-kind resolved)
+     :order (:order resolved)
+     :detected-delay-constructs detected
+     :reason (:reason resolved)
+     :proposalOnly true
+     :grantsAuthority false
+     :dataEqualsAuthority false}))

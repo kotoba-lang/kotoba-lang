@@ -1,0 +1,314 @@
+(ns kotoba.lang.dynamics-cybernetics-test
+  "Interoperability and negative-control checks linking
+   `lang/compat/dynamics/{core,xmile,cybernetics}.kotoba` with JUN-1876
+   (`awai.cybernetics-feedback.v1`) and JUN-1250 delay-gain stability rules
+   (KOTOBA-1099, Bot item #1604).
+
+   Structural text checks run on both JVM Clojure and Node/nbb. Functional
+   evaluation loads `cybernetics.kotoba` and `xmile.kotoba` directly on the JVM
+   and extracts the pure `meadows-bands`, `band-weight`, `leverage-score`, and
+   `loop*` definitions from `core.kotoba` (which carries stripped `#?` reader
+   arms in `pow` and `chrono-key`, preventing whole-file `load-file`)."
+  (:require #?(:clj [kotoba.test :refer [deftest is testing]]
+               :cljs [cljs.test :refer [deftest is testing] :include-macros true])
+            [clojure.string :as str]
+            #?(:cljs ["node:fs" :as fs])))
+
+(defn- slurp-repo-file [path]
+  #?(:clj (slurp path)
+     :cljs (.readFileSync fs path "utf8")))
+
+(defn- public-defs [path]
+  (let [src (slurp-repo-file path)]
+    (set (map second (re-seq #"\((?:defn|def)\s+([^\s\[\(]+)" src)))))
+
+(deftest dynamics-module-surfaces-and-invariants
+  (let [core-defs (public-defs "lang/compat/dynamics/core.kotoba")
+        xmile-defs (public-defs "lang/compat/dynamics/xmile.kotoba")
+        cyber-defs (public-defs "lang/compat/dynamics/cybernetics.kotoba")
+        cyber-src (slurp-repo-file "lang/compat/dynamics/cybernetics.kotoba")
+        xmile-src (slurp-repo-file "lang/compat/dynamics/xmile.kotoba")]
+    (testing "legacy dynamics.core and dynamics.xmile exports remain intact"
+      (doseq [sym ["meadows-bands" "band-weight" "leverage-score" "rank-interventions"
+                   "stock" "flow" "loop*" "loop-structural-strength" "loop-archetypes"]]
+        (is (contains? core-defs sym) (str "core missing " sym)))
+      (doseq [sym ["acquisition-model" "percentage-rate-model" "bass-diffusion-model"
+                   "crossing-year" "project" "delay-builtin-orders"
+                   "delay-spec->steps" "delay-steps-metadata"]]
+        (is (contains? xmile-defs sym) (str "xmile missing " sym))))
+    (testing "dynamics.cybernetics declares canonical exports and schema"
+      (doseq [sym ["schema-version" "policy-scope" "stability-product-limit"
+                   "authority-invariants" "finite-number?" "measured-or-unmeasured"
+                   "normalize-polarity" "polarity->token" "meadows-band-table"
+                   "meadows-token-table" "meadows-token->band"
+                   "meadows-band->cybernetics" "evaluate-stability"
+                   "cybernetics-contract" "to-cybernetics-payload"]]
+        (is (contains? cyber-defs sym) (str "cybernetics missing " sym)))
+      (is (str/includes? cyber-src "\"awai.cybernetics-feedback.v1\""))
+      (is (str/includes? cyber-src ":proposalOnly true"))
+      (is (str/includes? cyber-src ":grantsAuthority false"))
+      (is (str/includes? cyber-src ":dataEqualsAuthority false"))
+      (is (str/includes? xmile-src "\"awai.cybernetics-feedback.v1\""))
+      (is (not (str/includes? cyber-src "#?(")))
+      (is (not (str/includes? cyber-src "##Inf")))
+      (is (not (str/includes? cyber-src "##NaN"))))))
+
+#?(:clj
+   (do
+     (defn- extract-core-defs! []
+       (let [target-ns (create-ns 'dynamics-test.core-extract)
+             wanted #{'meadows-bands 'band-weight 'leverage-score 'loop*}
+             text (slurp "lang/compat/dynamics/core.kotoba")
+             reader (java.io.PushbackReader. (java.io.StringReader. text))]
+         (binding [*ns* target-ns]
+           (refer-clojure)
+           (loop []
+             (let [form (try (read {:eof ::eof} reader)
+                             (catch Exception _ ::skip))]
+               (cond
+                 (= form ::eof) nil
+                 (= form ::skip) (recur)
+                 (and (seq? form)
+                      ('#{def defn} (first form))
+                      (contains? wanted (second form)))
+                 (do (eval form) (recur))
+                 :else (recur)))))
+         target-ns))
+
+     (def ^:private loaded
+       (delay
+         (load-file "lang/compat/dynamics/cybernetics.kotoba")
+         (load-file "lang/compat/dynamics/xmile.kotoba")
+         {:core (extract-core-defs!)
+          :cyber (find-ns 'dynamics.cybernetics)
+          :xmile (find-ns 'dynamics.xmile)}))
+
+     (defn- cv [sym] (deref (ns-resolve (:cyber @loaded) sym)))
+     (defn- xv [sym] (deref (ns-resolve (:xmile @loaded) sym)))
+     (defn- kv [sym] (deref (ns-resolve (:core @loaded) sym)))
+
+     (defn- assert-authority-invariants [m]
+       (is (= true (:proposalOnly m)))
+       (is (= false (:grantsAuthority m)))
+       (is (= false (:dataEqualsAuthority m))))
+
+     (def ^:private fake-xmile-ns
+       {:model (fn [nm opts] (merge {:xmile/name nm :xmile/variables {}} opts))
+        :sim-specs (fn [start stop opts] (merge {:xmile/start start :xmile/stop stop} opts))
+        :aux (fn [nm eqn] {:xmile/kind :aux :xmile/name nm :xmile/eqn eqn})
+        :flow (fn [nm eqn] {:xmile/kind :flow :xmile/name nm :xmile/eqn eqn})
+        :stock (fn [nm eqn opts] (merge {:xmile/kind :stock :xmile/name nm :xmile/eqn eqn} opts))
+        :add-variable (fn [m v] (assoc-in m [:xmile/variables (:xmile/name v)] v))})
+
+     (deftest core-parity-and-legacy-backwards-compat
+       @loaded
+       (let [core-bands (kv 'meadows-bands)
+             cyber-bands (cv 'meadows-band-table)
+             leverage-score (kv 'leverage-score)
+             loop-fn (kv 'loop*)]
+         (is (= (set (keys core-bands)) (set (keys cyber-bands))))
+         (doseq [[band spec] core-bands]
+           (testing (str band)
+             (is (= (:tiers spec) (:tiers (get cyber-bands band))))
+             (is (= (:weight spec) (:weight (get cyber-bands band))))
+             (is (= (:label spec) (:label (get cyber-bands band))))))
+         (let [unmeasured-tap (leverage-score {:band :band/B :tractability 0.5
+                                               :pool-size 1000 :conversion-rate nil})]
+           (is (= 3.5 (:base-score unmeasured-tap)))
+           (is (= :uncomputable-until-measured (:expected-yield unmeasured-tap))))
+         (let [l (loop-fn {:id :f2 :kind :balancing :gain :unmeasured :cycle-time-days 14})]
+           (is (= :loop (:dynamics/type l)))
+           (is (= :unmeasured (:gain l))))))
+
+     (deftest meadows-mapping-positive-and-negative-controls
+       @loaded
+       (let [token->band (cv 'meadows-token->band)
+             band->cyber (cv 'meadows-band->cybernetics)
+             token-table (cv 'meadows-token-table)]
+         (is (= 12 (count token-table)))
+         (doseq [[tok {:keys [dynamics-band]}] token-table]
+           (is (= dynamics-band (token->band tok)) tok)
+           (let [mapped (band->cyber tok)]
+             (is (= tok (:primary-token mapped)))
+             (is (= dynamics-band (:dynamics-band mapped)))))
+         (is (= :band/A (token->band "A")))
+         (is (= :band/E (token->band :band/E)))
+         (is (nil? (token->band "L99-invalid")))
+         (is (nil? (band->cyber :band/Z)))
+         (is (= "L12-parameters" (:primary-token (band->cyber :band/E))))
+         (is (= "L9-delays" (:primary-token (band->cyber :band/D))))
+         (is (= "L5-rules" (:primary-token (band->cyber :band/B))))
+         (is (= "L3-goals" (:primary-token (band->cyber :band/A))))
+         (is (= :unmeasured (:primary-token (band->cyber :band/C))))
+         (is (= :unknown (:polarity (band->cyber :band/C))))
+         (is (= "L8-balancing-loop" (:primary-token (band->cyber :band/C {:polarity :balancing}))))
+         (is (= "L7-reinforcing-loop" (:primary-token (band->cyber :band/C {:polarity :reinforcing}))))
+         (is (= :balancing (:polarity (band->cyber "L8-balancing-loop"))))
+         (is (= :reinforcing (:polarity (band->cyber "L7-reinforcing-loop"))))
+         (is (= :unmeasured (:primary-token (band->cyber :band/C {:meadows-token "L12-parameters"}))))
+         (is (= :unmeasured (:primary-token (band->cyber :band/D {:meadows-token "invalid"}))))))
+
+     (deftest jun-1250-stability-controls
+       @loaded
+       (let [eval-stab (cv 'evaluate-stability)
+             loop-fn (kv 'loop*)]
+         (testing "bounded-stable balancing loop"
+           (let [r (eval-stab {:polarity :balancing :delay-steps 1 :loop-gain 0.5})]
+             (is (= :bounded-stable (:status r)))
+             (is (= "bounded-stable" (:stability-class r)))
+             (is (= 0.5 (:product r)))
+             (is (= [] (:unmeasured-fields r)))
+             (assert-authority-invariants r)))
+         (testing "oscillation risk at boundary and above"
+           (let [edge (eval-stab {:polarity :balancing :delay-steps 2 :loop-gain 0.5})
+                 over (eval-stab {:polarity :balancing :delay-steps 3 :loop-gain 0.4})
+                 ovf (eval-stab {:polarity :balancing :delay-steps 1e200 :loop-gain 1e200})]
+             (is (= :oscillation-risk (:status edge)))
+             (is (= 1.0 (:product edge)))
+             (is (= :oscillation-risk (:status over)))
+             (is (= :oscillation-risk (:status ovf)))
+             (is (= :unmeasured (:product ovf)))
+             (is (= :jun-1250/delay-gain-overflow (:reason ovf)))))
+         (testing "reinforcing, non-balancing, and non-positive gain are unstable-sign"
+           (is (= :unstable-sign (:status (eval-stab {:polarity :reinforcing :delay-steps 1 :loop-gain 0.2}))))
+           (is (= :unstable-sign (:status (eval-stab {:polarity :reinforcing}))))
+           (is (= :unstable-sign (:status (eval-stab {:polarity :non-balancing :delay-steps 1 :loop-gain 0.2}))))
+           (is (= :unstable-sign (:status (eval-stab {:polarity :balancing :delay-steps 1 :loop-gain 0}))))
+           (is (= :unstable-sign (:status (eval-stab {:polarity :balancing :delay-steps 1 :loop-gain -0.2})))))
+         (testing "missing, nil, :unmeasured, NaN, Inf, and non-numeric inputs stay :unmeasured/:unverified"
+           (doseq [bad [nil :unmeasured Double/NaN Double/POSITIVE_INFINITY Double/NEGATIVE_INFINITY "0.5"]]
+             (let [rd (eval-stab {:polarity :balancing :delay-steps bad :loop-gain 0.5})
+                   rg (eval-stab {:polarity :balancing :delay-steps 1 :loop-gain bad})]
+               (is (= :unverified (:status rd)))
+               (is (= :unmeasured (:delay-steps rd)))
+               (is (= :unmeasured (:product rd)))
+               (is (= ["delaySteps"] (:unmeasured-fields rd)))
+               (is (= :unverified (:status rg)))
+               (is (= :unmeasured (:loop-gain rg)))
+               (is (= :unmeasured (:product rg)))
+               (is (= ["loopGain"] (:unmeasured-fields rg)))))
+           (is (= :unverified (:status (eval-stab {:polarity :unknown :delay-steps 1 :loop-gain 0.5}))))
+           (is (= :unverified (:status (eval-stab {:polarity :balancing :delay-steps 0 :loop-gain 0.5}))))
+           (is (= :unverified (:status (eval-stab {:polarity :balancing :delay-steps -1 :loop-gain 0.5}))))
+           (let [from-core (eval-stab (loop-fn {:id :f2 :kind :balancing :gain :unmeasured}))]
+             (is (= :unverified (:status from-core)))
+             (is (= ["delaySteps" "loopGain"] (:unmeasured-fields from-core)))))))
+
+     (deftest contract-and-payload-projection-controls
+       @loaded
+       (let [contract ((cv 'cybernetics-contract))
+             to-payload (cv 'to-cybernetics-payload)
+             leverage-score (kv 'leverage-score)]
+         (is (= "awai.cybernetics-feedback.v1" (:schema contract)))
+         (is (= "codex:JUN-1876" (:policyScope contract)))
+         (assert-authority-invariants contract)
+         (let [hostile (to-payload {:id :hostile
+                                    :band :band/C
+                                    :polarity :balancing
+                                    :delay-steps 1
+                                    :loop-gain 0.5
+                                    :target 10
+                                    :measured 8
+                                    :proposalOnly false
+                                    :grantsAuthority true
+                                    :dataEqualsAuthority true
+                                    :maxStartsWhenHeld 10})]
+           (assert-authority-invariants hostile)
+           (is (= 0 (:maxStartsWhenHeld hostile)))
+           (is (= true (:preserveFourTreeState hostile)))
+           (is (= :eligible-for-bounded-proposal (:decisionHint hostile)))
+           (is (= :unmeasured (:maxStartsProposal hostile)))
+           (is (= "L8-balancing-loop" (:meadowsBand hostile)))
+           (is (= 2.0 (:error hostile))))
+         (let [held (to-payload {:band :band/D
+                                 :polarity :balancing
+                                 :delay-steps 1
+                                 :loop-gain 0.5
+                                 :target 10
+                                 :measured 8
+                                 :hold true})
+               crt (to-payload {:band :band/D
+                                :polarity :balancing
+                                :delay-steps 1
+                                :loop-gain 0.5
+                                :target 10
+                                :measured 8
+                                :crt-changed true})
+               owner (to-payload {:band :band/D
+                                  :polarity :balancing
+                                  :delay-steps 1
+                                  :loop-gain 0.5
+                                  :target 10
+                                  :measured 8
+                                  :requires-owner true})
+               bad-vsm (to-payload {:band :band/D
+                                    :polarity :balancing
+                                    :delay-steps 1
+                                    :loop-gain 0.5
+                                    :target 10
+                                    :measured 8
+                                    :vsm-layer "S9-unknown"})]
+           (is (= :hold (:decisionHint held)))
+           (is (= 0 (:maxStartsProposal held)))
+           (is (= :hold (:decisionHint crt)))
+           (is (= 0 (:maxStartsProposal crt)))
+           (is (= :hold (:decisionHint owner)))
+           (is (= "S5-owner-gate" (:vsmLayer owner)))
+           (is (= :hold (:decisionHint bad-vsm)))
+           (is (= :unmeasured (:vsmLayer bad-vsm))))
+         (let [tap (leverage-score {:band :band/B :tractability 0.5
+                                    :pool-size 1000 :conversion-rate nil})
+               proj (to-payload tap)]
+           (is (= :uncomputable-until-measured (:expectedYield proj)))
+           (is (= :unverified (:stabilityStatus proj)))
+           (is (= :hold (:decisionHint proj)))
+           (assert-authority-invariants proj))))
+
+     (deftest xmile-delay-metadata-and-composition
+       @loaded
+       (let [acq (xv 'acquisition-model)
+             steps-fn (xv 'delay-spec->steps)
+             meta-fn (xv 'delay-steps-metadata)
+             to-payload (cv 'to-cybernetics-payload)]
+         (let [m (acq fake-xmile-ns {:name "funnel" :inflow-rate 10 :conversion-rate 0.1
+                                     :initial-stock 0 :sim-days 30})]
+           (is (= "funnel" (:xmile/name m)))
+           (let [md (meta-fn m)]
+             (is (= :unmeasured (:delay-steps md)))
+             (is (= :delay-unspecified (:reason md)))
+             (assert-authority-invariants md)
+             (is (= :unverified (:stabilityStatus (to-payload {:band :band/D :polarity :balancing
+                                                               :loop-gain 0.4 :xmile-delay md}))))))
+         (is (= 3.0 (steps-fn 6.0 2.0)))
+         (is (= :unmeasured (steps-fn 6.0 0.0)))
+         (is (= :unmeasured (steps-fn -6.0 2.0)))
+         (is (= :unmeasured (steps-fn Double/NaN 2.0)))
+         (let [d3 (meta-fn {:delay-time 6.0 :dt 2.0 :delay-kind :delay3})
+               composed (to-payload {:band :band/D :polarity :balancing
+                                     :loop-gain 0.4 :xmile-delay d3})]
+           (is (= 3.0 (:delay-steps d3)))
+           (is (= 3 (:order d3)))
+           (is (= :measured (:reason d3)))
+           (is (= :oscillation-risk (:stabilityStatus composed)))
+           (is (= (* 3.0 0.4) (:stabilityProduct composed)))
+           (is (< (Math/abs (- 1.2 (:stabilityProduct composed))) 1e-12)))
+         (let [no-dt (meta-fn {:delay-time 6.0})
+               multi (meta-fn {:xmile/sim-specs {:xmile/dt 1.0}
+                               :xmile/variables {"A" {:xmile/kind :stock :xmile/delay-time 2.0}
+                                                 "B" {:xmile/kind :stock :xmile/delay-time 4.0}}})
+               conveyor (meta-fn {:xmile/sim-specs {:xmile/dt 2.0}
+                                  :xmile/variables {"Pipe" {:xmile/kind :stock
+                                                            :xmile/stock-type :conveyor
+                                                            :xmile/transit-time 6.0}}})
+               eqn-only (meta-fn {:xmile/sim-specs {:xmile/dt 1.0}
+                                  :xmile/variables {"Out" {:xmile/kind :aux
+                                                           :xmile/eqn "DELAY3(Inflow, 6)"}}})]
+           (is (= :unmeasured (:delay-steps no-dt)))
+           (is (= :dt-unspecified (:reason no-dt)))
+           (is (= :unmeasured (:delay-steps multi)))
+           (is (= :multiple-delay-variables-topology-unspecified (:reason multi)))
+           (is (= 3.0 (:delay-steps conveyor)))
+           (is (= :measured (:reason conveyor)))
+           (is (= :unmeasured (:delay-steps eqn-only)))
+           (is (= :delay-expression-unmeasured (:reason eqn-only)))
+           (is (= ["DELAY3"] (:constructs (first (:detected-delay-constructs eqn-only))))))))))
