@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-21
-- Tracking: Linear KOTOBA-1034, related AWAI-4602, KOTOBA-1012, KOTOBA-985, JUN-1841
+- Tracking: Linear KOTOBA-1034, KOTOBA-1102, related KOTOBA-238, AWAI-4602, KOTOBA-1012, KOTOBA-985, JUN-1841
 - Primary key: kotoba-lang/kotoba-lang:docs/adr/ADR-typed-mts-osdk-lowering-and-capability-kit.md
 - Builds on: ADR-target-portable-canonical-form.md, ADR-safe-capability-language.md, ADR-portable-effect-host-profile.md, ADR-wasi-0.3-wit-component-platform.md, ADR-kotoba-code-identity-and-abilities.md
 - Research: docs/research/kotoba-osdk-ts-lowering-research-20261221.ja.md
@@ -74,6 +74,62 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 - @osdk/vite-plugin-oac の blockData mismatch は上流未修正である。plugin を既定経路にしない。
 - cost-performance は未計測であり、費用対効果の主張はできない。
 
+## Slice Status & Acceptance Gate Audit (2026-12-27)
+
+上記 2026-12-21 の各セクションは初版設計記録としてそのまま保持する。KOTOBA-1102 で実リポジトリと GitHub 上の merge 済み PR・`elaboration-pipeline.edn` SHA-256・KOTOBA-238 受入条件を再監査した結果を以下に記録する。**Status は `Proposed`（`lang/typed-mts-osdk.edn` の `:status :proposed`）を維持する。**
+
+### 1. Merged PRs & Slice Status
+
+| Slice / Scope | PR | Merge commit | Merged at (UTC) | Status | Verification / Notes |
+| --- | --- | --- | --- | --- | --- |
+| Spec / ADR baseline | [kotoba-lang/kotoba-lang#1025](https://github.com/kotoba-lang/kotoba-lang/pull/1025) | `d60d91fb38906ad81a6e13d37acdcef7b1ab4749` | 2026-12-21T08:15:42Z | Merged | `lang/typed-mts-osdk.edn` と本 ADR の初版 |
+| S-A (`:typed-mts` lowering + v3 SourceMap) | [kotoba-lang/amu#1981](https://github.com/kotoba-lang/amu/pull/1981) | `e7de972b4778920f06ea9386e63af488c2c954fd` | 2026-12-21T10:14:59Z | **Merged (Partial)** | `tools/typed-mts/` で `node --test` 17 pass / 0 fail（非必須 CI `typed-mts.yml`）。offline stub で E1 が `TS2561` x2 を出し、実生成 `@osdk/client` SDK での規範 `TS2353` + `TS2551` parity は未検証 |
+| S-B (`:restricted-mts` scan & integrity) | [kotoba-lang/amu#1981](https://github.com/kotoba-lang/amu/pull/1981) | `e7de972b4778920f06ea9386e63af488c2c954fd` | 2026-12-21T10:14:59Z | Merged | `restricted.mts` + `integrity.mts` が S3 ambient JS、S4 reader macro / forbidden heads、S5 tampered `.mts` CID mismatch を拒否 |
+| S-C & S-D (Capability Kit & host revalidation) | [kotoba-lang/kotoba#1447](https://github.com/kotoba-lang/kotoba/pull/1447) | `34abc99bae13e862c068e76fa903328a6c3ba512` | 2026-12-21T10:37:51Z | Merged | `src/kotoba/capability_kit.cljk`・`src/kotoba/host_revalidation.cljk`・`test/kotoba/capability_kit_test.cljk`（9 tests / 89 assertions）で S1/S2/S6/S7、attenuation-only delegation、環境要因失敗の分離、ADR-0093 sealed receipts を検証 |
+| S-E Part 1 (authority + local copy) | [kotoba-lang/kotoba-lang#1026](https://github.com/kotoba-lang/kotoba-lang/pull/1026) | `7149b88f789166058bf8d57a5efe51895658b199` | 2026-12-21T11:05:07Z | Merged | `lang/elaboration-pipeline.edn`、`resources/kotoba/lang/elaboration-pipeline.edn`、`lang/site-registries.kotoba` を同期（contract versions 不変） |
+| S-E Part 2 (`amu` vendored sync) | [kotoba-lang/amu#1982](https://github.com/kotoba-lang/amu/pull/1982) | `ee68f4733af02e04b488a1c9fa4154ff3b82aeae` | 2026-12-21T11:34:26Z | Merged | `kotoba-lang/amu` `resources/kotoba/lang/elaboration-pipeline.edn` を SHA-256 `75f28d9a...` へ byte-match 同期。`:w1-slice :tests` の `.clj` 表記は正本からのメタデータ継承（`amu` 側実ファイルは `w1_elaboration_test.cljk`、参照コードなし） |
+
+補足: [kotoba-lang/kotoba-lang#1037](https://github.com/kotoba-lang/kotoba-lang/pull/1037)（`29e037a2f406a514283fa98a807bc122fd83aa12`、2026-12-24T18:06:21Z）が `lang/vendored-copies.edn` を更新し PR 検査 `scripts/check-local-vendored-copies.bb` を追加した。`elaboration-pipeline.edn` に関して drift および deferral は **0 件**（`lang/vendored-copies.edn` には無関係の 4 件の deferral が残る: `grammar/guest-grammar.edn`、`kotoba` `lib/kotoba.kotobaSema/resources/kotoba/lang/capability-catalog.edn`、`amu` `resources/kotoba/lang/capability-catalog.edn`、`amu` `resources/kotoba/lang/limits.edn`）。
+
+### 2. Cross-repo `elaboration-pipeline.edn` SHA-256 parity (read-only verified 2026-12-27)
+
+| Repository | Path | SHA-256 | Bytes | Result |
+| --- | --- | --- | ---: | --- |
+| `kotoba-lang/kotoba-lang` | `lang/elaboration-pipeline.edn` | `75f28d9a2525266746cd9c845e4a946c1683e9d1a33f6f9685b85c258af90eff` | 7,851 | Authority |
+| `kotoba-lang/kotoba-lang` | `resources/kotoba/lang/elaboration-pipeline.edn` | `75f28d9a2525266746cd9c845e4a946c1683e9d1a33f6f9685b85c258af90eff` | 7,851 | Match |
+| `kotoba-lang/amu` | `resources/kotoba/lang/elaboration-pipeline.edn` | `75f28d9a2525266746cd9c845e4a946c1683e9d1a33f6f9685b85c258af90eff` | 7,851 | Match |
+| `kotoba-lang/kotoba` | （copy なし） | — | — | Not registered in `lang/vendored-copies.edn` |
+
+### 3. `KOTOBA-238` Deterministic ADR Acceptance Gate Audit
+
+| Gate / Criterion | Evidence | Verdict |
+| --- | --- | --- |
+| Primary key (`repo:path`, Rule 11 / `:oac/valid-adr-key`) | `kotoba-lang/kotoba-lang:docs/adr/ADR-typed-mts-osdk-lowering-and-capability-kit.md`（空白なし、owned repo、リナンバリングなし） | **PASS** |
+| Linear tracking key (Rule 8) | `KOTOBA-1034`, `KOTOBA-1102`（Kotoba Labs） | **PASS** |
+| Numeric ADR ID binding (`evaluateAdrTransition`: `^ADR-\d{3,10}$`) | 本ファイルは slug 命名であり数値 `ADR-<digits>` を持たない。昇格時はファイルを改名せず、Rule 11 の `repo:path` 主キーに対する自動採番 registry binding または OaC `:accepted` projection を用いる | **NOTE (required at promotion)** |
+| Owner-reserved topics (`ADR_OWNER_RESERVED_TOPICS`) | 該当なし（topic 自体は `requiresOwner: false`）。ただし `design-default@2026-12-18.2` の `kotoba.cost-performance` は `:missing-score`（`:route :owner-decides`） | **TOPIC PASS / SCORE BLOCKED** |
+| L1 device evidence (`requiresL1DeviceEvidence: false`) | 対象外 | **PASS (N/A)** |
+| Fail-closed conformance & required CI gate (`:accepted` / `unresolvedRuleConflicts === 0`) | E1 実 SDK parity 未検証、`amu` `typed-mts.yml` は非必須、`cost-performance` 未計測 | **BLOCKED** |
+
+**判定**: `Status: Proposed`（および `lang/typed-mts-osdk.edn` の `:status :proposed`）を維持する。
+
+### 4. Residual Risks Verification Status
+
+| Risk ID | Current Status | Verification / Remaining Gap |
+| --- | --- | --- |
+| `:direct-node-execution-bypass` | Partial | `kotoba#1447` の host revalidation と `amu#1981` の restricted scan は merge 済みだが、未 admission の直接 `node` 実行を end-to-end で遮断する host admission 境界は未接続 |
+| `:osdk-npm-supply-chain-pin-drift` | Partial | `network-awai/network-awai-apex#522`（2026-12-21 merged）が `@osdk/maker@0.103.0` を exact pin し、`amu` CI が `typescript@5.8.3` を `RUNNER_TEMP` に pin 済み。一方 `amu` `tools/typed-mts/` には実 `@osdk/client` / 生成 SDK の pinned lockfile がまだ無い |
+| `:generated-mts-tampering-without-cid-verification` | Partial | `amu#1981` `integrity.mts` が S5（source-block-CID 対 generated hash 照合）の単体拒否を実装済み。`kotoba` S-D host admission への end-to-end 接続は未完 |
+| `:vite-plugin-oac-blockdata-mismatch-unfixed-upstream` | Mitigated by architecture / Open upstream | `cloud-itonami/itonami#360`（2026-12-21 merged）が再現記録と upgrade guard を置き plugin を既定経路から除外済み。本 lowering 経路は `vite-plugin-oac` を経由しない |
+| `:cost-performance-unmeasured` | **Open / Blocker** | `design-default@2026-12-18.2` の重み 3 が `:missing-score`（`:route :owner-decides`）。`AWAI-18` / `JUN-1841` に沿った再現可能な生計測データが未提出 |
+
+### 5. Exact Remaining Blockers for `Proposed -> Accepted`
+
+1. 並列の `kotoba-lang/amu` E1 実 SDK parity PR が merge され、pinned な実 `@osdk/client` + 生成 SDK `.d.ts` に対して `positive-parity`（`tsc --noEmit --strict` 0 errors）・E1（`TS2353` + `TS2551`）・E2（`TS2322`）・E3（`TS2322` x2）と列精度 v3 SourceMap 逆写像が実証されること。
+2. `design-default@2026-12-18.2` の `cost-performance` について、再現手順・生データ・ハッシュを備えた実測（`AWAI-18` / `JUN-1841`）が記録されるか、または owner が `:missing-score` の扱いを明示決定すること。
+3. S5 改ざん検証と S-C/S-D host admission が end-to-end で接続され、admission 済み経路での `:direct-node-execution-bypass` と `KOTOBA-238` `unresolvedRuleConflicts === 0`（および numeric ADR registry binding）が確認されること。
+4. 昇格後も `ADR-target-portable-canonical-form.md` の `Priority: Deferred`（D1–D7 / S1–S5 不変）、generated `.mts` が Definition CID を主張しない境界、および Amu selfhost / Kotoba native gate を required route とする契約を維持すること。
+
 ## Alternatives considered
 
 SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する目的では runtime が厚く診断が遠くなる。Squint は oracle として有用だが strict 0 error に手動 JSDoc が要る実測がある。Mithril AST の手書きは冗長で strict と両立しない出力になった実測がある。ambient interop は classification と exact imports を崩すため採用しない。
@@ -83,4 +139,7 @@ SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する�
 - docs/research/kotoba-osdk-ts-lowering-research-20261221.ja.md
 - docs/osdk-ts-kotoba-mith-squint-research-20261207.ja.md
 - lang/pure-form.ipldsch, lang/pure-form.edn, lang/capability-catalog.edn, lang/code-identity.edn, lang/form-ontology.edn
-- network-awai/network-awai-apex#522, cloud-itonami/itonami#360
+- network-awai/network-awai-apex#522（merged 2026-12-21）, cloud-itonami/itonami#360（merged 2026-12-21）
+- kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037
+- kotoba-lang/amu#1981, kotoba-lang/amu#1982
+- kotoba-lang/kotoba#1447
