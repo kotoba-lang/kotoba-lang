@@ -72,7 +72,7 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 - @osdk/* の npm supply chain は exact pin と lockfile で固定する。floating range を置かない。
 - generated .mts が改ざんされると SourceMap と CID の前提が崩れる。verify は source block CID と generated hash の照合を要求する。
 - @osdk/vite-plugin-oac の blockData mismatch は上流未修正である。plugin を既定経路にしない。
-- cost-performance は未計測であり、費用対効果の主張はできない。
+- cost-performance の生計測は 2026-12-27 に `kotoba-lang/amu#2051`（`bf3a44ef`、`tools/typed-mts/benchmarks/cost-performance-20261227.json` SHA-256 `f3405e6150d5ad1719a6bdd4194559e7f7284ddb6e8f06cce7ed0faeb657072f`、`proposalOnly: true`、`grantsAuthority: false`）で記録済み。ただし `design-default@2026-12-18.2` による代替案比較 scoring は未再実行であり、cost-performance による自動承認や費用対効果の結論は主張できない。
 
 ## Slice Status & Acceptance Gate Audit (2026-12-27)
 
@@ -83,7 +83,9 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 | Slice / Scope | PR | Merge commit | Merged at (UTC) | Status | Verification / Notes |
 | --- | --- | --- | --- | --- | --- |
 | Spec / ADR baseline | [kotoba-lang/kotoba-lang#1025](https://github.com/kotoba-lang/kotoba-lang/pull/1025) | `d60d91fb38906ad81a6e13d37acdcef7b1ab4749` | 2026-12-21T08:15:42Z | Merged | `lang/typed-mts-osdk.edn` と本 ADR の初版 |
-| S-A (`:typed-mts` lowering + v3 SourceMap) | [kotoba-lang/amu#1981](https://github.com/kotoba-lang/amu/pull/1981) | `e7de972b4778920f06ea9386e63af488c2c954fd` | 2026-12-21T10:14:59Z | **Merged (Partial)** | `tools/typed-mts/` で `node --test` 17 pass / 0 fail（非必須 CI `typed-mts.yml`）。offline stub で E1 が `TS2561` x2 を出し、実生成 `@osdk/client` SDK での規範 `TS2353` + `TS2551` parity は未検証 |
+| S-A (`:typed-mts` lowering + v3 SourceMap) | [kotoba-lang/amu#1981](https://github.com/kotoba-lang/amu/pull/1981) | `e7de972b4778920f06ea9386e63af488c2c954fd` | 2026-12-21T10:14:59Z | Merged (followed by amu#2051) | `tools/typed-mts/` で `node --test` 17 pass / 0 fail（非必須 CI `typed-mts.yml`）。初版 offline stub は E1 が `TS2561` x2 を出していたが、後続の `amu#2051` で実 `@osdk/client@2.107.0` 検証と生計測を完了 |
+| S-A follow-up (Real SDK E1/E2/E3 + cost-performance) | [kotoba-lang/amu#2051](https://github.com/kotoba-lang/amu/pull/2051) | `bf3a44ef3e5310c70b35a326797e072848896ba4` | 2026-12-27T12:32:13Z | Merged | `real-sdk-evidence.json`（SHA-256 `967b4a2ac42a54b1c673c01d928a4090d0953ec37d3a5c2fa0c32c939095a804`）と `osdk-real-shape-fixture.mts`（SHA-256 `4b609f796d7fc4049bcf8e6da3c6d247bfb33456cf35330d19459f2b2eb03c75`）を exact-pinned `@osdk/client@2.107.0` + `@osdk/generator@2.107.0` + `@osdk/api@2.107.0` + `tsc@5.8.3` で検証（`node --test` 21 pass / 0 fail on Node 24 & 26）: positive-parity 0 errors + runtime parity passed、E1 `["TS2353", "TS2353"]`（`11:55`, `12:33`, `user-source-error`、`WhereClause<Task>` 5-member union による仕様差。旧規範 `["TS2353", "TS2551"]`・legacy stub `["TS2561", "TS2561"]` を置換）、E2 `TS2322`（`10:42`）、E3 `TS2322` x2（`11:40`, `11:51`）、negative control `TS9999`（`generated-wrapper-error`）。併せて `cost-performance-20261227.json`（SHA-256 `f3405e6150d5ad1719a6bdd4194559e7f7284ddb6e8f06cce7ed0faeb657072f`、Apple M1 Max darwin arm64、node v26.0.0、tsc 5.8.3、2 warmup + 7 measured runs、proposal-only / `grantsAuthority: false`）を記録: 4 fixtures `1945 B -> 5274 B .mts + 3287 B .mts.map`、median 合計 lowering `0.458 ms`・offline `tsc` `846.239 ms`・real SDK `tsc` `1860.604 ms`・SourceMap reverse-map `0.047 ms`、peak RSS lowering `90,619,904 B`・offline `tsc` max `125,845,504 B`・real SDK `tsc` max `241,483,776 B` |
+| Spec/ADR audit sync | [kotoba-lang/kotoba-lang#1056](https://github.com/kotoba-lang/kotoba-lang/pull/1056) | `a9bd7c88d513c27001e984cfa02797d71a54f366` | 2026-12-27T12:07:37Z | Merged | `lang/typed-mts-osdk.edn` の `:pipeline-reflection`・`:follow-up-slices` と本 ADR の 2026-12-27 監査記録を同期 |
 | S-B (`:restricted-mts` scan & integrity) | [kotoba-lang/amu#1981](https://github.com/kotoba-lang/amu/pull/1981) | `e7de972b4778920f06ea9386e63af488c2c954fd` | 2026-12-21T10:14:59Z | Merged | `restricted.mts` + `integrity.mts` が S3 ambient JS、S4 reader macro / forbidden heads、S5 tampered `.mts` CID mismatch を拒否 |
 | S-C & S-D (Capability Kit & host revalidation) | [kotoba-lang/kotoba#1447](https://github.com/kotoba-lang/kotoba/pull/1447) | `34abc99bae13e862c068e76fa903328a6c3ba512` | 2026-12-21T10:37:51Z | Merged | `src/kotoba/capability_kit.cljk`・`src/kotoba/host_revalidation.cljk`・`test/kotoba/capability_kit_test.cljk`（9 tests / 89 assertions）で S1/S2/S6/S7、attenuation-only delegation、環境要因失敗の分離、ADR-0093 sealed receipts を検証 |
 | S-E Part 1 (authority + local copy) | [kotoba-lang/kotoba-lang#1026](https://github.com/kotoba-lang/kotoba-lang/pull/1026) | `7149b88f789166058bf8d57a5efe51895658b199` | 2026-12-21T11:05:07Z | Merged | `lang/elaboration-pipeline.edn`、`resources/kotoba/lang/elaboration-pipeline.edn`、`lang/site-registries.kotoba` を同期（contract versions 不変） |
@@ -107,9 +109,9 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 | Primary key (`repo:path`, Rule 11 / `:oac/valid-adr-key`) | `kotoba-lang/kotoba-lang:docs/adr/ADR-typed-mts-osdk-lowering-and-capability-kit.md`（空白なし、owned repo、リナンバリングなし） | **PASS** |
 | Linear tracking key (Rule 8) | `KOTOBA-1034`, `KOTOBA-1102`（Kotoba Labs） | **PASS** |
 | Numeric ADR ID binding (`evaluateAdrTransition`: `^ADR-\d{3,10}$`) | 本ファイルは slug 命名であり数値 `ADR-<digits>` を持たない。昇格時はファイルを改名せず、Rule 11 の `repo:path` 主キーに対する自動採番 registry binding または OaC `:accepted` projection を用いる | **NOTE (required at promotion)** |
-| Owner-reserved topics (`ADR_OWNER_RESERVED_TOPICS`) | 該当なし（topic 自体は `requiresOwner: false`）。ただし `design-default@2026-12-18.2` の `kotoba.cost-performance` は `:missing-score`（`:route :owner-decides`） | **TOPIC PASS / SCORE BLOCKED** |
+| Owner-reserved topics (`ADR_OWNER_RESERVED_TOPICS`) | 該当なし（topic 自体は `requiresOwner: false`）。`kotoba.cost-performance` の生計測は `amu#2051`（`proposalOnly: true`, `grantsAuthority: false`）で記録済みだが、`design-default@2026-12-18.2` の代替案比較 scoring は未再実行（`:winner :missing-score`, `:route :owner-decides`） | **TOPIC PASS / SCORING PENDING** |
 | L1 device evidence (`requiresL1DeviceEvidence: false`) | 対象外 | **PASS (N/A)** |
-| Fail-closed conformance & required CI gate (`:accepted` / `unresolvedRuleConflicts === 0`) | E1 実 SDK parity 未検証、`amu` `typed-mts.yml` は非必須、`cost-performance` 未計測 | **BLOCKED** |
+| Fail-closed conformance & required CI gate (`:accepted` / `unresolvedRuleConflicts === 0`) | 実 `@osdk/client@2.107.0` E1/E2/E3/positive-parity と生 `cost-performance` 計測は `amu#2051` で完了し conformance EDN へ同期済み。ただし `amu` `typed-mts.yml` は非必須 CI、S5 改ざん検証と S-C/S-D host admission の end-to-end 接続（`:direct-node-execution-bypass` 解消）および昇格時の numeric ADR ID binding が未完 | **BLOCKED** |
 
 **判定**: `Status: Proposed`（および `lang/typed-mts-osdk.edn` の `:status :proposed`）を維持する。
 
@@ -118,16 +120,18 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 | Risk ID | Current Status | Verification / Remaining Gap |
 | --- | --- | --- |
 | `:direct-node-execution-bypass` | Partial | `kotoba#1447` の host revalidation と `amu#1981` の restricted scan は merge 済みだが、未 admission の直接 `node` 実行を end-to-end で遮断する host admission 境界は未接続 |
-| `:osdk-npm-supply-chain-pin-drift` | Partial | `network-awai/network-awai-apex#522`（2026-12-21 merged）が `@osdk/maker@0.103.0` を exact pin し、`amu` CI が `typescript@5.8.3` を `RUNNER_TEMP` に pin 済み。一方 `amu` `tools/typed-mts/` には実 `@osdk/client` / 生成 SDK の pinned lockfile がまだ無い |
+| `:osdk-npm-supply-chain-pin-drift` | Partial | `network-awai/network-awai-apex#522`（2026-12-21 merged）が `@osdk/maker@0.103.0` を exact pin し、`amu` CI が `typescript@5.8.3` を `RUNNER_TEMP` に pin 済み。`amu#2051` で isolated scratch の exact-pinned `@osdk/maker@0.103.0` / `@osdk/generator@2.107.0` / `@osdk/client@2.107.0` / `@osdk/api@2.107.0` / `typescript@5.8.3` 検証と offline `osdk-real-shape-fixture.mts` を追加したが、`tools/typed-mts/` 自体に checked-in npm lockfile はまだ無い |
 | `:generated-mts-tampering-without-cid-verification` | Partial | `amu#1981` `integrity.mts` が S5（source-block-CID 対 generated hash 照合）の単体拒否を実装済み。`kotoba` S-D host admission への end-to-end 接続は未完 |
 | `:vite-plugin-oac-blockdata-mismatch-unfixed-upstream` | Mitigated by architecture / Open upstream | `cloud-itonami/itonami#360`（2026-12-21 merged）が再現記録と upgrade guard を置き plugin を既定経路から除外済み。本 lowering 経路は `vite-plugin-oac` を経由しない |
-| `:cost-performance-unmeasured` | **Open / Blocker** | `design-default@2026-12-18.2` の重み 3 が `:missing-score`（`:route :owner-decides`）。`AWAI-18` / `JUN-1841` に沿った再現可能な生計測データが未提出 |
+| `:cost-performance-comparative-scoring-pending` | **Measured (Scoring Pending)** | `amu#2051` `tools/typed-mts/benchmarks/cost-performance-20261227.json`（SHA-256 `f3405e6150d5ad1719a6bdd4194559e7f7284ddb6e8f06cce7ed0faeb657072f`、`proposalOnly: true`、`grantsAuthority: false`）が `AWAI-18` の再現可能な生計測公開を完了。`design-default@2026-12-18.2` の重みを使った代替案比較 scoring（または `:missing-score` の明示的 owner 決定）は重みを勝手に作らず未完のまま維持 |
 
 ### 5. Exact Remaining Blockers for `Proposed -> Accepted`
 
-1. 並列の `kotoba-lang/amu` E1 実 SDK parity PR が merge され、pinned な実 `@osdk/client` + 生成 SDK `.d.ts` に対して `positive-parity`（`tsc --noEmit --strict` 0 errors）・E1（`TS2353` + `TS2551`）・E2（`TS2322`）・E3（`TS2322` x2）と列精度 v3 SourceMap 逆写像が実証されること。
-2. `design-default@2026-12-18.2` の `cost-performance` について、再現手順・生データ・ハッシュを備えた実測（`AWAI-18` / `JUN-1841`）が記録されるか、または owner が `:missing-score` の扱いを明示決定すること。
-3. S5 改ざん検証と S-C/S-D host admission が end-to-end で接続され、admission 済み経路での `:direct-node-execution-bypass` と `KOTOBA-238` `unresolvedRuleConflicts === 0`（および numeric ADR registry binding）が確認されること。
+`kotoba-lang/amu#2051`（`bf3a44ef`）により、実 `@osdk/client@2.107.0` での `positive-parity` / E1（`["TS2353", "TS2353"]` へ同期済み）/ E2 / E3 / 列精度 v3 SourceMap 逆写像検証と、生 `cost-performance` 計測（`cost-performance-20261227.json`）は完了した。残る blocker は以下のとおり。
+
+1. `amu#2051` の生計測を用い、正本 policy 重みを創作せずに `design-default@2026-12-18.2` の代替案比較 scoring（`JUN-1841`）を実行して記録するか、または owner が `:missing-score` の扱いを明示決定すること。
+2. S5 改ざん検証（`integrity.mts`）と S-C/S-D host admission（`kotoba#1447`）を end-to-end で接続し、`:direct-node-execution-bypass` と `:generated-mts-tampering-without-cid-verification` を解消すること。
+3. `KOTOBA-238` `unresolvedRuleConflicts === 0`、numeric ADR ID registry binding（ファイルを改名せず Rule 11 の `repo:path` 主キーに対する `^ADR-\d{3,10}$` binding）、および CI gate 適格化判定（`amu` `typed-mts.yml` の扱い）を完了すること。
 4. 昇格後も `ADR-target-portable-canonical-form.md` の `Priority: Deferred`（D1–D7 / S1–S5 不変）、generated `.mts` が Definition CID を主張しない境界、および Amu selfhost / Kotoba native gate を required route とする契約を維持すること。
 
 ## Alternatives considered
@@ -140,6 +144,6 @@ SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する�
 - docs/osdk-ts-kotoba-mith-squint-research-20261207.ja.md
 - lang/pure-form.ipldsch, lang/pure-form.edn, lang/capability-catalog.edn, lang/code-identity.edn, lang/form-ontology.edn
 - network-awai/network-awai-apex#522（merged 2026-12-21）, cloud-itonami/itonami#360（merged 2026-12-21）
-- kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037
-- kotoba-lang/amu#1981, kotoba-lang/amu#1982
+- kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037, kotoba-lang/kotoba-lang#1056
+- kotoba-lang/amu#1981, kotoba-lang/amu#1982, kotoba-lang/amu#2051 (`tools/typed-mts/testdata/real-sdk-evidence.json`, `tools/typed-mts/testdata/osdk-real-shape-fixture.mts`, `tools/typed-mts/benchmarks/cost-performance-20261227.json`)
 - kotoba-lang/kotoba#1447
