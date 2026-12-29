@@ -758,3 +758,29 @@ test("2026-12-29 aiueos#558 sync records all 5 receipts, os-webview oracle disti
   assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
   assert.deepEqual(route.zeroGainUnrouted, ["os-cometq-7735hs-inventory"]);
 });
+
+test("2026-12-29 aiueos#559 and kotoba#1485 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const cts = byId.get("os-cts-vts-full")!.stateRef;
+  for (const s of ["aiueos#559", "30006f06d", "9/0/1", "7/7 APEX", "5/5 features", "4/4 swcodec MIMEs", "GLES 196609", "Seccomp=2", "bafyreiaaxpipbtqhx7ljaf7hgfrwcxqhqooehgae7uenrkizzk6gdq4fym", "24 child receipts", "bafyreiglv5qz3wzi5j7wlveacxi6vsk4op74s5ymkohllmoaowg7hxkpy4", "aiueos#144/#148/#320/#406", "a6116ec6b"]) {
+    assert.ok(cts.includes(s), `os-cts-vts-full missing ${s}`);
+  }
+  const cometQ = byId.get("os-cometq-7735hs-inventory")!.stateRef;
+  for (const s of ["aiueos#559", "docs/schemas/7735hs-cometq-owner-inventory.template.json", "hardwareDrivers<=15"]) {
+    assert.ok(cometQ.includes(s), `os-cometq-7735hs-inventory missing ${s}`);
+  }
+  const x86 = byId.get("os-x86-kernel-codegen")!.stateRef;
+  for (const s of ["aiueos#559", "aiueos#148", "aiueos#320", "aiueos#406"]) {
+    assert.ok(x86.includes(s), `os-x86-kernel-codegen missing ${s}`);
+  }
+  const pmm = byId.get("os-cfree-pmm-vmm")!;
+  assert.equal(pmm.state, "open");
+  for (const s of ["kotoba#1485 MERGED c0bb0c1b", "checks=206", "602,512 B", "99.83%", "14/14 mutants trapped"]) {
+    assert.ok(pmm.stateRef.includes(s), `os-cfree-pmm-vmm missing ${s}`);
+  }
+  assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
+  assert.equal(route.route.length, 18);
+  assert.equal(route.ownerGated.length, 14);
+  assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
+});
