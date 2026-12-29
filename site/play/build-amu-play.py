@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Deterministically build site/play/amu-play.wasm from kotoba-lang/amu.
 
-Uses the pinned Amu commit d7254d11e0be188c0d49ac9c088532f1d210bb30
+Uses the pinned Amu commit cac604cadad5467736e236245ad5b4b11175c3cb
 (seed/FULL-MANIFEST, 63 files). Builds a compact browser compiler (~127.4 MiB
-compiler + ~51.9 MiB guest = ~179.3 MiB combined, vs 551.4 + 294.4 MiB
+compiler + ~51.9 MiB guest = ~179.2 MiB combined, vs 551.4 + 294.4 MiB
 unshrunk) by modifying only copies in the output folder, never the amu repo:
 1. out-write-v: stream compiled Wasm bytes as lowercase hex on stdout and
    register the output file via FS2 op 66, because seed/82-wasm32-rt.kotoba
@@ -29,11 +29,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-AMU_COMMIT = "d7254d11e0be188c0d49ac9c088532f1d210bb30"
-EXPECTED_UNITY_SHA256 = "f82ddb987189b68ed8d2d789d5d36b2cccec7e93e30e00ae024d7440b6151608"
-EXPECTED_STAGE1_SHA256 = "6ffbb0a8d7292512f2cb2cf737b3dda956871bf39f5b00ebd792cbae39a6e8c4"
-EXPECTED_PATCHED_SHA256 = "bef6b70bc95369538fe53954e926976261d83bef905b9a5ab430a5f6f79bbacb"
-EXPECTED_WASM_SHA256 = "43789d69eb3c80fc860e04792abac2c6c20997619bb129f14ffc996b27174837"
+AMU_COMMIT = "cac604cadad5467736e236245ad5b4b11175c3cb"
+EXPECTED_UNITY_SHA256 = "d5ec37265fe71b518c71945fb5634c809d04b3b573075af309193611d0d3fa2f"
+EXPECTED_STAGE1_SHA256 = "d717eadf47aeda668224f18d27eb3eeba1230bbd6c3d29762dd60a6793e0b571"
+EXPECTED_PATCHED_SHA256 = "85bb54e4277e8c857ce20f39d11be0cf32df09a97f7540b377c3cb616a28dd4f"
+EXPECTED_WASM_SHA256 = "32899df5843d348557d956ceb2b81dc74f0ee07c86bcf7965fff9acd8bd8d1ca"
 
 OLD_OUT_WRITE_V = """(defn- out-write-v [V :vector-i64 path :string a :i64 n :i64] :i64
   (let [RF (if (> n out-wchunk) (out-rq-new path 1 out-wchunk) (vector-alloc 1))]
@@ -248,7 +248,7 @@ def main():
         "unitySha256": unity_sha,
         "stage1SourceSha256": stage1_sha,
         "patchedSourceSha256": patched_sha,
-        "patchSummary": "Compact browser compiler build (127.4 MiB compiler + 51.9 MiB guest = 179.3 MiB combined, vs 551.4 + 294.4 MiB unshrunk): (1) out-write-v streams compiled Wasm bytes as lowercase hex lines on stdout framed by KOTOBA_PLAY_HEX_BEGIN/END and registers output existence via FS2 op 66; (2) io-not-text returns 0 because KOTOBA-1094 calls :fs/app-data :string :bytes on wire 35 which seed/82-wasm32-rt.kotoba refuses; (3) seed/00-ns.kotoba tables shrunk ~1/4 with 1 MiB output buffer and 512K heap words (MM-WORDS 19,267,584 -> 4,900,096); (4) wasi=true compiler arena shrunk (KXRT-ITEMS 10M) via 2-stage bootstrap and wasi=false guest arena shrunk (KXRT-ITEMS 2M, still passing the 1,000,000 sieve example).",
+        "patchSummary": "Compact browser compiler build (127.4 MiB compiler + 51.9 MiB guest = 179.2 MiB combined, vs 551.4 + 294.4 MiB unshrunk): (1) out-write-v streams compiled Wasm bytes as lowercase hex lines on stdout framed by KOTOBA_PLAY_HEX_BEGIN/END and registers output existence via FS2 op 66; (2) io-not-text returns 0 because KOTOBA-1094 calls :fs/app-data :string :bytes on wire 35 which seed/82-wasm32-rt.kotoba refuses; (3) seed/00-ns.kotoba tables shrunk ~1/4 with 1 MiB output buffer and 512K heap words (MM-WORDS 19,267,584 -> 4,900,096); (4) wasi=true compiler arena shrunk (KXRT-ITEMS 10M) via 2-stage bootstrap and wasi=false guest arena shrunk (KXRT-ITEMS 2M, still passing the 1,000,000 sieve example).",
         "output": {
             "file": "amu-play.wasm",
             "sha256": wasm_sha,

@@ -8,7 +8,7 @@ Amu compiles Kotoba (a Lisp whose programs are checked as data before code gener
 
 ## Run the first example
 
-Install the preview (`v0.1.0-preview.4`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
+Install the preview (`v0.1.0-preview.5`, SHA-256 checksums only / unsigned, not notarized) on an Apple Silicon Mac with Homebrew, then run a program that returns `42`:
 
 ```sh
 brew install kotoba-lang/kotoba/amu
@@ -20,21 +20,23 @@ amu check /tmp/hello.kotoba
 amu run /tmp/hello.kotoba
 ```
 
-The commands print `ok` and `42`. For `curl` (about 2.3 MB) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.4 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.4). See the [instructions and observations for all examples](examples/README.md).
+The commands print `ok` and `42`. For `curl` (about 2.3 MB) and Linux x86_64 static ELF64 instructions, see the [v0.1.0-preview.5 release notes](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.5). See the [instructions and observations for all examples](examples/README.md).
 
 ## Current measured build and runtime numbers (Apple M4, median)
 
 These figures come from published raw data with reproduction steps and SHA-256 hashes, not from superlative rankings. Slower conditions are shown beside faster ones.
 
-| Condition (Apple M4, median of 24 runs) | Amu preview.4 | Apple Clang 17 | rustc 1.98 | Source (`kotoba-lang/amu`) |
+| Condition (Apple M4, median of 24 runs) | Amu preview.5 | Apple Clang 17 | rustc 1.98 | Source (`kotoba-lang/amu`) |
 |---|---|---|---|---|
-| Optimized build of 4 files from scratch (`refactor-suite`; `clang -O2`, `rustc -O`) | 116.0 ms | 221.1 ms | 265.2 ms | [preview4-20261226](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) |
-| The same after a change in one file (`make` with `clang -O0`, `cargo` without optimization) | 54.4 ms | 53.8 ms | 108.1 ms | same |
-| The same without a change (`make`, `cargo`) | 5.5 ms | 5.8 ms | 108.3 ms | same |
-| **Slower**: 4 files from scratch, Clang without optimization | 116.0 ms | 85.7 ms | 117.5 ms | same |
-| **Slower**: one file with 1,024 functions that call each other (`clang -O2`, `rustc -O`) | 215.5 ms | 75.2 ms | 205.9 ms | same |
-| **Slower**: running `refactor-suite` | 15.2 ms, 48 MiB | 6.3 ms, 1.8 MiB | 6.7 ms, 2.2 MiB | same |
-| **Slower**: 19 small kernels modelled on Embench (against C `-O2`) | 1.3655× on Apple M4, 1.5729× on x86-64 (AMD Ryzen AI Max+ 395) | 1× | — | same |
+| Optimized build of 4 files from scratch without cache (`refactor-suite`; `clang -O2`) | 89.0 ms | 207.0 ms | — (preview.4: 265.2 ms) | [preview5-20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview5-20261225) |
+| Optimized build of 4 files from scratch (`refactor-suite`, preview.4 run with `rustc -O`) | 116.0 ms (preview.4) | 221.1 ms | 265.2 ms | [preview4-20261226](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) |
+| The same after a change in one file (`make` with `clang -O0`, `cargo` without optimization) | 54.4 ms (preview.4) | 53.8 ms | 108.1 ms | same |
+| The same without a change (`make`, `cargo`) | 5.5 ms (preview.4) | 5.8 ms | 108.3 ms | same |
+| **Slower**: 4 files from scratch without cache, Clang without optimization | 89.0 ms | 79.3 ms | — | [preview5-20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview5-20261225) |
+| **Slower**: one file with 1,024 functions that call each other (`clang -O2`, `rustc -O`) | 215.5 ms (preview.4) | 75.2 ms | 205.9 ms | [preview4-20261226](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) |
+| **Slower**: running `refactor-suite` | 12.2 ms, 48.2 MB (2.806×) | 4.3 ms, 1.8 MB | — | [preview5-20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview5-20261225) |
+| **Slower**: 19 small kernels modelled on Embench (against C `-O2`) | 1.2935× on Apple M4, 1.5460× on x86-64 (AMD Ryzen AI Max+ 395) | 1× | — | same |
+| **Slower**: `top` on 10 MB text (24 rounds) | 240.5 ms, 76.5 MB M4 / 281.8 ms, 82.4 MB Linux | 68.8 ms M4 / 24.9 ms Linux | — (Python: 218.0 ms / 172.4 ms) | same |
 
 **Can a compiler add two constants before your code runs?** Try adding one to the largest signed 64-bit integer. [Check the Lean proof](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) that folding this sum preserves the result even at overflow. The proof covers one SIR rule within a single block.
 
