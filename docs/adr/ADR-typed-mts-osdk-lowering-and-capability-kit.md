@@ -192,6 +192,51 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 
 `ADR-target-portable-canonical-form.md` は `Priority: Deferred`（D1–D7 / S1–S5 不変）、generated `.mts` は Definition CID を主張しない境界、Amu selfhost / Kotoba native gate を required route とする決定は引き続き不変である。
 
+### 4. Same-Condition 4-Way Benchmark & `design-default@2026-12-18.2` Re-Evaluation (2026-12-29, item 1693)
+
+上記 §1 の `missing-score` 監査時点の記録はそのまま保持する。Bot item 1693（`e31895`, 2026-12-29）の「代替 3 案も同条件で実測してから決める」に従い、同一ホスト（Apple M1 Max darwin arm64, 10 CPUs）・`node v26.0.0`・`tsc 5.8.3`・`@osdk/client@2.107.0`・`warmupRuns: 2`・`measuredRuns: 7`・`/usr/bin/time -l` peak RSS で 4 案すべてを同一セッション内で実測し、`docs/evidence/typed-mts-cost-performance-4way-20261229/results.json`（SHA-256 `c1cbef1b371ca28ab0c711f323e01e6cf7b10e8e17d43bd28d6ab6f5f04ff712`、`bench-4way.mts` SHA-256 `71dd8805488e8c3ee8f7c1929fd48ec8129a5cdd3ec79c137bbd64b4dab6ff9f`）に収録した。
+
+| Option | Compile / Emit (ms) | `tsc --noEmit --strict` (ms) | Primary Bytes (B) | Peak RSS Max (B) | Valid Errors | Probes | `cost-performance` (`0..10`) | Total (of 160) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| `a-thin-typed-mts-lowering` | `125.574` (CLI; in-proc `0.475`) | `2,056.789` (real SDK; offline `1,554.513`) | `5,274` (+`3,287` map) | `246,513,664` | `0` | 3/3 | **9** (`2+1+2+2+2`) | **139** |
+| `c-squint-cljs-compile` (`jsdoc+shim`) | `166.211` | `1,898.502` (plain `2,121.672`) | `3,562` (+`4,954` map) | `247,070,720` | `0` (plain `5`) | 3/3 | **9** (`2+2+2+2+1`) | **94** |
+| `b-sir-lowlevel-esm` (`js-browser`, closed SIR) | `119.499` | `2,206.553` (closed SIR) | `560,369` (const `139,311`) | `253,100,032` | N/A (`E1005` on OSDK) | 0/3 | **5** (`2+1+0+2+0`) | **88** |
+| `d-mithril-inert-ast` (`nbb`, read-only `34314cf6`) | `1,996.818` | `1,920.966` | `3,926` (`.mjs->.js`) | `242,270,208` | `9` (`TS2695`/`TS7006`) | noisy | **6** (`0+2+2+2+0`) | **59** |
+
+正本 `com-junkawasaki/west-manifest@3c8c5641a6d1c8326ab42c296b49692289eb4bd9` `docs/process-cycle/ontology/design-decision-policy.mts`（SHA-256 `5ffd333ed93c052a1b97dea75e003c5c436069d9a8dab7b4f841ecc5031d56da`、`design-default@2026-12-18.2` 重み不変）の実行結果:
+
+```json
+{
+  "decisionId": "kotoba.transpile-strategy.cost-performance",
+  "criteriaSetId": "design-default@2026-12-18.2",
+  "evaluatedAt": "2026-12-29T09:32:01.939Z",
+  "outcome": "agent-executes",
+  "ownerReason": null,
+  "winner": "a-thin-typed-mts-lowering",
+  "ranking": [
+    "a-thin-typed-mts-lowering",
+    "c-squint-cljs-compile",
+    "b-sir-lowlevel-esm",
+    "d-mithril-inert-ast"
+  ],
+  "totals": {
+    "a-thin-typed-mts-lowering": 139,
+    "b-sir-lowlevel-esm": 88,
+    "c-squint-cljs-compile": 94,
+    "d-mithril-inert-ast": 59
+  },
+  "requiresOwner": false,
+  "autoExecute": true,
+  "inputsDigest": "ea53c3689410d6b7c68b007d6de15fbb749eb754b0d889addd1b8b4fcd520f4d",
+  "recomputeOk": true,
+  "proposalOnly": true,
+  "grantsAuthority": false
+}
+```
+
+- 限界と誠実な記録（`AWAI-18`）: `b-sir-lowlevel-esm` は `parity.kotoba` を `E1005` で拒否するため閉じた SIR 4 課題で計測した。`c-squint-cljs-compile` は最良の `jsdoc+shim` 変種で採点（`plain` も記録）し、`d-mithril-inert-ast` は読み取り専用コピー上で計測した。単一ホスト（Apple M1 Max）スナップショットである。
+- **判定**: `cost-performance` の `missing-score` は解消したが、残り 3 件の `KOTOBA-238` ゲート（S5 + S-C/S-D host admission E2E / `amu#2054` merge、numeric ADR ID registry スキーマと binding、`amu` `typed-mts.yml` CI gate 適格化）が未完のため、**`Status: Proposed`（および `lang/typed-mts-osdk.edn` の `:status :proposed`）を維持する**。
+
 ## Alternatives considered
 
 SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する目的では runtime が厚く診断が遠くなる。Squint は oracle として有用だが strict 0 error に手動 JSDoc が要る実測がある。Mithril AST の手書きは冗長で strict と両立しない出力になった実測がある。ambient interop は classification と exact imports を崩すため採用しない。
@@ -200,6 +245,7 @@ SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する�
 
 - docs/research/kotoba-osdk-ts-lowering-research-20261221.ja.md
 - docs/osdk-ts-kotoba-mith-squint-research-20261207.ja.md
+- docs/evidence/typed-mts-cost-performance-4way-20261229/ (`bench-4way.mts`, `results.json`, `README.md`)
 - lang/pure-form.ipldsch, lang/pure-form.edn, lang/capability-catalog.edn, lang/code-identity.edn, lang/form-ontology.edn
 - network-awai/network-awai-apex#522（merged 2026-12-21）, cloud-itonami/itonami#360（merged 2026-12-21）
 - kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037, kotoba-lang/kotoba-lang#1056, kotoba-lang/kotoba-lang#1057
