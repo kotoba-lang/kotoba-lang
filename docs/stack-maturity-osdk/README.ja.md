@@ -57,12 +57,13 @@
 
 - **`kotoba-lang/amu`**:
   - `#1910` (`a4c3bed6b`, 2026-12-22, `KOTOBA-999`): AArch64 固定長ベクタ読み出しの即値 `ADD` 置換検証器 + `kotoba999-amu1910-f1-f2-f3-fixedpoint-20261222.json`（`amu-s1` / `amu-s4` の `stateRef` に記録）。
-  - `#1976` (`0061f0c9`, ADR 0427 part A): `amu-x86-uefi-pe32-application` は part B マージ済み（`#2053`）・part C のみ残存のため `in-progress` 維持。
-  - `#2053` (`1b18b5aa706022d624b1c965ed26c67eeb786320`, `2026-12-29T09:07:28Z`, ADR 0433): UEFI PE32+ **Part B**（`kernel-jump-to`, scratch/alloc regions, `ucs2`/`guid`/`bytes-literal`, `kfa` & `seed/74` compaction, `11/11` non-UEFI byte-identity, `gad` OVMF KVM `status=0`, `72/72` CI + `merge_group` green）。**Part C のみ残存・作業中**（`os-uefi-pe32-boot` 解除待ち、`in-progress` 維持・スコア不変）。
+  - `#1976` (`0061f0c9`, ADR 0427 part A): `amu-x86-uefi-pe32-application` の part A（part B `#2053`・part C `#2055` の完了により **`done`**）。
+  - `#2053` (`1b18b5aa706022d624b1c965ed26c67eeb786320`, `2026-12-29T09:07:28Z`, ADR 0433): UEFI PE32+ **Part B**（`kernel-jump-to`, scratch/alloc regions, `ucs2`/`guid`/`bytes-literal`, `kfa` & `seed/74` compaction, `11/11` non-UEFI byte-identity, `gad` OVMF KVM `status=0`, `72/72` CI + `merge_group` green、スコア不変）。
+  - `#2055` (`c8e7c5f895acf8308527591cbf55189035286172`, `2026-12-29T10:10:41Z`, ADR 0434): UEFI PE32+ **Part C**（multi-module `--source-path`/`--source-lock` ローダー・クロスモジュール安全性、`5/5` 変異捕捉、`s3`/`s5` パリティ、full CI + `merge_group` green）。**`amu-x86-uefi-pe32-application` を `done` へ遷移し、`os-uefi-pe32-boot` をアンブロック**（`os-uefi-pe32-boot` 自体は新 Amu での AIUEOS ローダー実機ブートまで `open` 維持・スコア不変）。
   - `#1977` (`b0e2fba2`, ADR 0428): `amu-s4` レバー 4 記録済み。
   - `#2049` (`d7254d11e`, 2026-12-25): `v0.1.0-preview.4`（ファイル/標準入出力、クロスコンパイル、ADR 0432 インプレース `conj`、大きい map/set）。`x86_64 <= 1.20x` 未達（`#2050` open）・`native-product.json` 未適格のためスコア不変。
   - `#2051` (`bf3a44ef3`, 2026-12-27, `KOTOBA-1102`): `tools/typed-mts/` のみ（`seed/` 無変更）、`@osdk/client@2.107.0` 検証証跡（`kotoba-lang#1057` 同期済み）。
-- **`kotoba-lang/kotoba`**: `#1450`（GHSA-941）・`#1451`（`os-cfree-pmm-vmm` 部分スライス）は記録済み。新規に **`#1466`** (`80c00a4bb`, `aiueos#108` C スケジューラのタイマーマスク時ロック保持者保護 + `aiueos#321` QEMU UEFI リトライ前の ESP 復元) と **`#1467`** (`dcee7880d`, `aiueos#149` CI でのカーネルオブジェクト再現ラチェット `134/161` on `ce982703` / `151/161` on `07231151a`, `6/6` 改ざん拒否) を `gap-toc.mts`・`maturity-data.mts` に追記（いずれも C-TCB/来歴確認のためスコア不変）。加えて **`#1485`** (`c0bb0c1b3f5cf86ec6df26036aa87a59ec243220`, `2026-12-29T07:18:08Z`, `os-cfree-pmm-vmm` `.bss` バックエンド純 Kotoba PMM/VMM/PTE/CoW エンジン、`gad` KVM `exit 85` `checks=206`・`602,512 B`・純 Kotoba `.text` `99.83%`・変異 `14/14` 捕捉・macOS merge queue green、未完スライスのため `open` 維持・スコア不変) と **`#1486`** (`b2568c8ac24b25c0cbf116c68f2a314ae62c2ecf`, `2026-12-29T08:13:02Z`, `os-smp-sched-syscall` 純 Kotoba `.bss` バックエンドエンジン `native/o1_smp_sched_live.kotoba`、M3 stage bit 13、`41` 新規チェック → `checks=247`・`676,864 B`・純 Kotoba `.text` `99.85%`・no-NIC `exit=87`・変異 `16/16` 捕捉・`sonzai-aiueos-driver` 16 変異同期・C/asm 編集ゼロ; Amu `e7d3786b` では `aarch64` `E7102 detail 1` のため `x86_64` のみ・ローカル macOS TCG は既存の `vec 14` 残存; `in-progress`/partial 維持・スコア不変) を記録。
+- **`kotoba-lang/kotoba`**: `#1450`（GHSA-941）・`#1451`（`os-cfree-pmm-vmm` 部分スライス）は記録済み。新規に **`#1466`** (`80c00a4bb`, `aiueos#108` C スケジューラのタイマーマスク時ロック保持者保護 + `aiueos#321` QEMU UEFI リトライ前の ESP 復元) と **`#1467`** (`dcee7880d`, `aiueos#149` CI でのカーネルオブジェクト再現ラチェット `134/161` on `ce982703` / `151/161` on `07231151a`, `6/6` 改ざん拒否) を `gap-toc.mts`・`maturity-data.mts` に追記（いずれも C-TCB/来歴確認のためスコア不変）。加えて **`#1485`** (`c0bb0c1b3f5cf86ec6df26036aa87a59ec243220`, `2026-12-29T07:18:08Z`, `os-cfree-pmm-vmm` `.bss` バックエンド純 Kotoba PMM/VMM/PTE/CoW エンジン、`gad` KVM `exit 85` `checks=206`・`602,512 B`・純 Kotoba `.text` `99.83%`・変異 `14/14` 捕捉・macOS merge queue green、未完スライスのため `open` 維持・スコア不変)、**`#1486`** (`b2568c8ac24b25c0cbf116c68f2a314ae62c2ecf`, `2026-12-29T08:13:02Z`, `os-smp-sched-syscall` 純 Kotoba `.bss` バックエンドエンジン `native/o1_smp_sched_live.kotoba`、M3 stage bit 13、`41` 新規チェック → `checks=247`・`676,864 B`・純 Kotoba `.text` `99.85%`・no-NIC `exit=87`・変異 `16/16` 捕捉・`sonzai-aiueos-driver` 16 変異同期・C/asm 編集ゼロ; Amu `e7d3786b` では `aarch64` `E7102 detail 1` のため `x86_64` のみ・ローカル macOS TCG は既存の `vec 14` 残存; `in-progress`/partial 維持・スコア不変)、および **`#1487`** (`81e2bfcf85dc157b339d04c9f9d7b7e6fceb31c1`, `2026-12-29T09:47:54Z`, `os-binder-ashmem` 純 Kotoba `.bss` バックエンドエンジン `native/o1_binder_ashmem_live.kotoba`、M3 stage bit 14、`checks=287`・`759,432 B`・`aiueos_m3_bss_end=0x1cfb00`・純 Kotoba `.text` `99.86%`・no-NIC `exit=87`・変異 `18/18` 捕捉・`sonzai-aiueos-driver` CID `bafyreihm4wdtadnjb35qsiwsmeybvk6qcc4f5pj2pvtivrj2eatvjllfly`・Dual-ISA O1 3/3 pass・C/asm 編集ゼロ; Amu `e7d3786b` では `aarch64` `E7102 detail 1` のため `x86_64` のみ・ローカル macOS TCG は既存の `vec 14` 残存; `in-progress`/partial 維持・スコア不変) を記録。
 - **`kotoba-lang/aiueos`**: `#553`（Gate K ベースライン）・`#554`（`e8f524469`, KOTOBA-1048/1049 W^X/SMP/TCB/IPC 検証器）・`#555`（`c41e2ebd0`, Gate K K5–K9 参照 `31/0/7`）・`#556`（`c906c6af9`, K4 Green-Cross 経路表厳格化）・`#557`（`540ac5f1a`, AIUEOS 主体 Gate K `2/0/58`）に加え、**`#558`**（`b8fdc461e237c361471f20d36a24d37ad5566bc7`, 2026-12-29, スコア不変）の 5 レシートを記録:
   - 隔離 Awai OS RC147 Cuttlefish（`127.0.0.1:6521`）K4: as-booted `8/0/0`・egress-off-control `8/0/0`（WebView `157.0.8103.78`、`docs/evidence/7735hs-cts-vts-k4-green-cross-rerun-20261229.json`、CID `bafyreidqrxqvus25qiy3vkctddw75znyi72lq5vhxzykrt4gpkxs4gc5p4`、`recordedReplay` `6520` は `1/1/6` 維持）。
   - K5–K9: `5/5` ドメイン `33/0/5`（K7 `7/0/0`、`docs/evidence/7735hs-cts-vts-widened-20261229.json`、CID `bafyreifuiv3glhv2kg3rcbhzipzd5x7j6n7acr3hykerj76ttqftomnnzi`）。
@@ -75,28 +76,27 @@
     - Comet Q 10 項目オーナーインベントリ JSON スキーマ／テンプレート: `docs/schemas/7735hs-cometq-owner-inventory.template.json` / `.schema.json`（空テンプレート dry-run は `blocked-unverified-inventory`、`physicalScorePct=0`・`strictHardwareVerified=false`・`hardwareGateScore=0`・`hardwareDrivers<=15`）。
     - `aiueos#144/#148/#320/#406` 2026-12-29 再監査: 4 件すべて `kotoba-lang/kotoba` `main` `a6116ec6b` で未解決継続を確認。
 
-#### 現行 `gap-toc.mts` Agent 経路（18 ノード）と `requiresOwner` 境界
+#### 現行 `gap-toc.mts` Agent 経路（17 ノード）と `requiresOwner` 境界
 
 - **並列実行可能な先頭 2 ノード（`parallelSafe=true`, `blockedBy=[]`）**:
   1. `amu-s4-opt-regalloc-release-cli-qual` `[amu]` (`in-progress`, `cost=14`, `engDelta=+2.53`, `w=5.53`)
-  2. `amu-x86-uefi-pe32-application` `[amu]` (`in-progress`, `cost=10`, `engDelta=0`, `w=24.08`, part B `#2053` merged; only part C active)
+  2. `os-uefi-pe32-boot` `[aiueos]` (`open`, `cost=15`, `engDelta=+0.55`, `w=17.8`、`amu-x86-uefi-pe32-application` `#1976/#2053/#2055` 完了でアンブロック)
 - **前提待ちの直列 OS レーン（`parallelSafe=false`）**:
-  3. `os-uefi-pe32-boot` (`blockedBy: amu-x86-uefi-pe32-application`)
-  4. `os-cfree-pmm-vmm` (`blockedBy: os-uefi-pe32-boot`)
-  5. `os-avb2-ab-kvm` (`blockedBy: os-uefi-pe32-boot`)
-  6. `os-smp-sched-syscall` (`blockedBy: os-cfree-pmm-vmm`)
-  7. `os-binder-ashmem` (`blockedBy: os-cfree-pmm-vmm, os-smp-sched-syscall`)
-  8. `os-selinux-keymint` (`blockedBy: os-binder-ashmem`)
-  9. `os-virtio-e1000e` (`blockedBy: os-smp-sched-syscall`)
-  10. `os-vfs-proc-sys-dev` (`blockedBy: os-smp-sched-syscall, os-virtio-e1000e`)
-  11. `os-init-netstack` (`blockedBy: os-vfs-proc-sys-dev`)
-  12. `os-bionic-linker` (`blockedBy: os-smp-sched-syscall`)
-  13. `os-zygote-art-apk` (`blockedBy: os-binder-ashmem, os-bionic-linker, os-selinux-keymint`)
-  14. `os-treble-hal` (`blockedBy: os-binder-ashmem, os-selinux-keymint, os-virtio-e1000e`)
-  15. `os-system-server` (`blockedBy: os-binder-ashmem, os-init-netstack, os-treble-hal, os-zygote-art-apk`)
-  16. `os-webview` (`blockedBy: os-treble-hal, os-zygote-art-apk`; Awai OS RC147 オラクルは WebView `157.0.8103.78`［`aiueos#558` K4 `8/0/0`］、標準 AOSP `17174557` は `149`、AIUEOS ネイティブ WebView は `amu-xg-scalar-and-legacy-provenance` とカーネルレーン待ちで `blocked` 維持)
-  17. `os-awai-apps` (`blockedBy: os-selinux-keymint, os-system-server, os-webview, os-zygote-art-apk`)
-  18. `os-ext-native-libs` (`blockedBy: os-bionic-linker`)
+  3. `os-cfree-pmm-vmm` (`blockedBy: os-uefi-pe32-boot`, `cost=19`, `engDelta=+1.36`, `w=17.8`)
+  4. `os-avb2-ab-kvm` (`blockedBy: os-uefi-pe32-boot`, `cost=30`, `engDelta=+1.07`, `w=28.04`)
+  5. `os-smp-sched-syscall` (`blockedBy: os-cfree-pmm-vmm`, `cost=50`, `engDelta=+1.51`, `w=33.11`)
+  6. `os-binder-ashmem` (`blockedBy: os-cfree-pmm-vmm, os-smp-sched-syscall`, `cost=43`, `engDelta=+0.96`, `w=44.79`)
+  7. `os-selinux-keymint` (`blockedBy: os-binder-ashmem`, `cost=44`, `engDelta=+0.87`, `w=50.57`)
+  8. `os-virtio-e1000e` (`blockedBy: os-smp-sched-syscall`, `cost=44`, `engDelta=0`, `w=96.3`)
+  9. `os-vfs-proc-sys-dev` (`blockedBy: os-smp-sched-syscall, os-virtio-e1000e`, `cost=32`, `engDelta=+0.59`, `w=96.3`)
+  10. `os-init-netstack` (`blockedBy: os-vfs-proc-sys-dev`, `cost=25`, `engDelta=+0.49`, `w=96.3`)
+  11. `os-bionic-linker` (`blockedBy: os-smp-sched-syscall`, `cost=53`, `engDelta=+0.45`, `w=117.78`)
+  12. `os-zygote-art-apk` (`blockedBy: os-binder-ashmem, os-bionic-linker, os-selinux-keymint`, `cost=64`, `engDelta=+0.5`, `w=128`)
+  13. `os-treble-hal` (`blockedBy: os-binder-ashmem, os-selinux-keymint, os-virtio-e1000e`, `cost=74`, `engDelta=+0.49`, `w=151.02`)
+  14. `os-system-server` (`blockedBy: os-binder-ashmem, os-init-netstack, os-treble-hal, os-zygote-art-apk`, `cost=87`, `engDelta=+0.55`, `w=152.53`)
+  15. `os-webview` (`blockedBy: os-treble-hal, os-zygote-art-apk`, `cost=32`, `engDelta=+0.16`, `w=152.53`; Awai OS RC147 オラクルは WebView `157.0.8103.78`［`aiueos#558` K4 `8/0/0`］、標準 AOSP `17174557` は `149`、AIUEOS ネイティブ WebView は `amu-xg-scalar-and-legacy-provenance` とカーネルレーン待ちで `blocked` 維持)
+  16. `os-awai-apps` (`blockedBy: os-selinux-keymint, os-system-server, os-webview, os-zygote-art-apk`, `cost=32`, `engDelta=+0.28`, `w=152.53`)
+  17. `os-ext-native-libs` (`blockedBy: os-bionic-linker`, `cost=32`, `engDelta=+0.1`, `w=320`)
 - **`requiresOwner: true` 隔離ノード（計 14 件、経路外・非計上）**:
   - `amu-adr0400-port-allowlist` (`class=a`, `owner-hold`)
   - `amu-s2-l1-android-physical` (`class=b`, `hardware-power-and-cabling`)
