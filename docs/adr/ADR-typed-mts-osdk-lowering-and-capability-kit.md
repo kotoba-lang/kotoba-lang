@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-21
-- Tracking: Linear KOTOBA-1034, KOTOBA-1102, related KOTOBA-238, AWAI-4602, KOTOBA-1012, KOTOBA-985, JUN-1841
+- Tracking: Linear KOTOBA-1034, KOTOBA-1102, KOTOBA-1105, related KOTOBA-238, AWAI-4602, KOTOBA-1012, KOTOBA-985, JUN-1841
 - Primary key: kotoba-lang/kotoba-lang:docs/adr/ADR-typed-mts-osdk-lowering-and-capability-kit.md
 - Builds on: ADR-target-portable-canonical-form.md, ADR-safe-capability-language.md, ADR-portable-effect-host-profile.md, ADR-wasi-0.3-wit-component-platform.md, ADR-kotoba-code-identity-and-abilities.md
 - Research: docs/research/kotoba-osdk-ts-lowering-research-20261221.ja.md
@@ -72,7 +72,7 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 - @osdk/* の npm supply chain は exact pin と lockfile で固定する。floating range を置かない。
 - generated .mts が改ざんされると SourceMap と CID の前提が崩れる。verify は source block CID と generated hash の照合を要求する。
 - @osdk/vite-plugin-oac の blockData mismatch は上流未修正である。plugin を既定経路にしない。
-- cost-performance の生計測は 2026-12-27 に `kotoba-lang/amu#2051`（`bf3a44ef`、`tools/typed-mts/benchmarks/cost-performance-20261227.json` SHA-256 `f3405e6150d5ad1719a6bdd4194559e7f7284ddb6e8f06cce7ed0faeb657072f`、`proposalOnly: true`、`grantsAuthority: false`）で記録済み。ただし `design-default@2026-12-18.2` による代替案比較 scoring は未再実行であり、cost-performance による自動承認や費用対効果の結論は主張できない。
+- cost-performance の生計測は 2026-12-27 に `kotoba-lang/amu#2051`（`bf3a44ef`、`tools/typed-mts/benchmarks/cost-performance-20261227.json` SHA-256 `f3405e6150d5ad1719a6bdd4194559e7f7284ddb6e8f06cce7ed0faeb657072f`、`proposalOnly: true`、`grantsAuthority: false`）で記録済み。2026-12-29 の `design-default@2026-12-18.2` 正本評価（`kotoba.transpile-strategy.cost-performance`、`inputsDigest` `4bd053c9521885a79e5bfadd3c1f3b9c71f7aa358a5297d4730433c4d4055440`）は代替案の比較可能な wall-time/RSS・月額コスト区間が欠測のため `outcome: "owner-decides"` / `ownerReason: "missing-score"` を返しており、自動承認や費用対効果の結論は主張できない。
 
 ## Slice Status & Acceptance Gate Audit (2026-12-27)
 
@@ -134,6 +134,64 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 3. `KOTOBA-238` `unresolvedRuleConflicts === 0`、numeric ADR ID registry binding（ファイルを改名せず Rule 11 の `repo:path` 主キーに対する `^ADR-\d{3,10}$` binding）、および CI gate 適格化判定（`amu` `typed-mts.yml` の扱い）を完了すること。
 4. 昇格後も `ADR-target-portable-canonical-form.md` の `Priority: Deferred`（D1–D7 / S1–S5 不変）、generated `.mts` が Definition CID を主張しない境界、および Amu selfhost / Kotoba native gate を required route とする契約を維持すること。
 
+## KOTOBA-1105 Gate & Scoring Audit (2026-12-29)
+
+上記 2026-12-21 初版と 2026-12-27 監査記録はそのまま保持する。`KOTOBA-1105` として `com-junkawasaki/west-manifest@a5bd703f42b5a94e26fee66f6550eb948b8f2571` の正本評価器（`design-decision-policy.mts`、`owner-gates-policy.mts`、`engine.mts`、`rules.data.mts`）を直接実行し、`design-default@2026-12-18.2` scoring・`KOTOBA-238` numeric ADR ID binding・`unresolvedRuleConflicts` を監査した。**`Status: Proposed`（および `lang/typed-mts-osdk.edn` の `:status :proposed`）を維持する。**
+
+### 1. Canonical `design-default@2026-12-18.2` Scoring (`kotoba.transpile-strategy.cost-performance`)
+
+- 正本 policy pin: `com-junkawasaki/west-manifest@a5bd703f42b5a94e26fee66f6550eb948b8f2571` (`docs/process-cycle/ontology/design-decision-policy.mts`)
+- 重み（創作なし）: `verified-goal-throughput: 4`, `reversibility: 3`, `canonical-source-alignment: 3`, `impact-containment: 2`, `operational-simplicity: 1`, `cost-performance: 3`
+- 根拠ハッシュ: `cost-performance-20261227.json` SHA-256 `f3405e6150d5ad1719a6bdd4194559e7f7284ddb6e8f06cce7ed0faeb657072f`（`amu#2051`）、`comparison-results.json` SHA-256 `08dbeb9258f9b30ed6655edcc42c3247a10310e1a710527e377c44d37913bf1b`（`kotoba-lang#943`）
+
+| Option | `verified-goal-throughput` (w=4) | `reversibility` (w=3) | `canonical-source-alignment` (w=3) | `impact-containment` (w=2) | `operational-simplicity` (w=1) | Non-cost subtotal | `cost-performance` (w=3) | Total | Cost / missing-data evidence |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | --- |
+| `a-thin-typed-mts-lowering` | 9 | 9 | 9 | 8 | 6 | 112 | `null` | `null` | `amu#2051` 7-run wall-time/RSS 実測済み（lowering `0.458 ms`, real SDK `tsc` `1860.604 ms`, max RSS `241,483,776 B`）だが、代替案との比較可能区間・月額コスト区間が欠落のため単独スコアを創作しない |
+| `b-sir-lowlevel-esm` | 5 | 6 | 7 | 6 | 2 | 73 | `null` | `null` | OSDK-TS 計測なし（`target-portable-core-20261107/README.md` は定数 `main` `83,472 B` / 129 関数と 29/86 compile のみ） |
+| `c-squint-cljs-compile` | 6 | 7 | 3 | 5 | 3 | 67 | `null` | `null` | `kotoba-lang#943` の `@osdk/client@2.96.0` 単発計測（8 本合算 `226.64 ms`, runtime `1.02-4.24 ms`）のみ。`tsc` 時間・RSS・月額コストなし |
+| `d-mithril-inert-ast` | 2 | 5 | 2 | 4 | 4 | 41 | `null` | `null` | `kotoba-lang#943` の `@osdk/client@2.96.0` 単発計測（4 本+decl `2,585.29 ms`, runtime `1.35 ms`）のみ。`tsc` 時間・RSS・月額コストなし |
+
+```json
+{
+  "decisionId": "kotoba.transpile-strategy.cost-performance",
+  "criteriaSetId": "design-default@2026-12-18.2",
+  "evaluatedAt": "2026-12-29T08:54:42.401Z",
+  "outcome": "owner-decides",
+  "ownerReason": "missing-score",
+  "winner": null,
+  "requiresOwner": true,
+  "autoExecute": false,
+  "inputsDigest": "4bd053c9521885a79e5bfadd3c1f3b9c71f7aa358a5297d4730433c4d4055440",
+  "minimalActionDecision": "requires-owner-gate",
+  "minimalActionDigest": "1e241b51c8c27ab7e0be32c3c80e7f78cd1d6255bd474d17ba4cd0226a410703",
+  "recomputeOk": true,
+  "proposalOnly": true,
+  "grantsAuthority": false
+}
+```
+
+- **Analytical sensitivity note（権限付与なし）**: 非コスト合計は `112 / 73 / 67 / 41`、最小差は `112 - 73 = 39` であり、`cost-performance` の最大寄与 `3 × 10 = 30` より大きい。したがってどのような `0..10` のコストスコアでも首位は入れ替わらないが、この観察は `missing-score` / `owner-decides` を上書きしない。
+
+### 2. `KOTOBA-238` Numeric ADR ID Binding & `unresolvedRuleConflicts` Audit
+
+- **Primary key (Rule 11)**: `kotoba-lang/kotoba-lang:docs/adr/ADR-typed-mts-osdk-lowering-and-capability-kit.md`（**改名なし**、`:oac/valid-adr-key` 準拠）。
+- **Numeric ADR ID registry 調査結果**: `docs/adr/` には全 70 ファイル（slug 命名 `ADR-*.md` 69 件 + 日付接頭辞の非 ADR `2609081105-seo-agent-entry.md` 1 件）があり、`docs/adr/README.md` や `^ADR-\d{3,10}$` を `repo:path` 主キーへ割り当てる canonical registry / OSDK `ArchitectureDecisionRecord` 表は **`kotoba-lang/kotoba-lang` に存在しない**。OaC 検査は `:kotoba/adr-key`（`repo:path`）のみを扱う。したがって架空の registry や番号を新設せず、**欠落スキーマを blocker として正直に記録**する。
+- **`evaluateAdrTransition` 実測結果**: 改名前の slug ID `ADR-typed-mts-osdk-lowering-and-capability-kit`・本文 SHA-256 `166082ba2febbaaea25ca74925ca580b515094aee81eabb690e27d9d0f5ef81e`・`linearKey: "KOTOBA-1105"`・`unresolvedRuleConflicts: 0` で `accept-adr` を評価すると、`decision: "fail-closed-block"`, `reasons: ["invalid adrId (ADR-<digits>)"]`, `digest: "91288b3c2e0c2a78e6b8978892508fcce7c1c08ab4ad73518176671708259fa0"` を返す。
+- **`unresolvedRuleConflicts === 0` 検証**:
+  - `com-junkawasaki/west-manifest@a5bd703f` `engine.findConflicts(buildModel(rulesJson, itemsPsv))`: 全 167 ルール / 競合 2 件（解決済み）/ **`unresolved: 0` / `typed-mts` 関連競合 `0`**。
+  - リポジトリ検証: `lang/typed-mts-osdk.edn` 整合性、`elaboration-pipeline.edn` SHA-256 一致、`check-local-vendored-copies.bb` drift 0、OaC/spec-markdown 適合、7 static ratchets、Golden Journeys v1 がすべて PASS。
+
+### 3. Verdict & Exact Remaining Blockers (`Proposed -> Accepted`)
+
+`kotoba-lang/amu` `main`（`tools/typed-mts/`・`.github/workflows/typed-mts.yml`）および `kotoba-lang/kotoba` `main`（`capability_kit.cljk`・`host_revalidation.cljk`）に 2026-12-27 以降の新規変更はなく、以下 4 件が未完のため **`Status: Proposed` / `:status :proposed` を維持**する。
+
+1. `design-default@2026-12-18.2` `cost-performance` の `missing-score` / `owner-decides` 解消（代替案の比較可能な wall-time/RSS・月額コスト計測の追加、または `inputsDigest` `4bd053c9...` を添付した owner の一回決定）。
+2. S5 改ざん検証（`integrity.mts`）と S-C/S-D host admission（`kotoba#1447`）の end-to-end 接続（`:direct-node-execution-bypass` / `:generated-mts-tampering-without-cid-verification` 解消）および `tools/typed-mts/` への checked-in lockfile 整備。
+3. `kotoba-lang/kotoba-lang` における canonical numeric ADR ID registry スキーマ整備と、ファイルを改名しない `repo:path -> ^ADR-\d{3,10}$` binding（`evaluateAdrTransition` 通過）。
+4. `kotoba-lang/amu` `typed-mts.yml` の CI gate 適格化判定（現在は非必須 CI）。
+
+`ADR-target-portable-canonical-form.md` は `Priority: Deferred`（D1–D7 / S1–S5 不変）、generated `.mts` は Definition CID を主張しない境界、Amu selfhost / Kotoba native gate を required route とする決定は引き続き不変である。
+
 ## Alternatives considered
 
 SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する目的では runtime が厚く診断が遠くなる。Squint は oracle として有用だが strict 0 error に手動 JSDoc が要る実測がある。Mithril AST の手書きは冗長で strict と両立しない出力になった実測がある。ambient interop は classification と exact imports を崩すため採用しない。
@@ -144,6 +202,7 @@ SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する�
 - docs/osdk-ts-kotoba-mith-squint-research-20261207.ja.md
 - lang/pure-form.ipldsch, lang/pure-form.edn, lang/capability-catalog.edn, lang/code-identity.edn, lang/form-ontology.edn
 - network-awai/network-awai-apex#522（merged 2026-12-21）, cloud-itonami/itonami#360（merged 2026-12-21）
-- kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037, kotoba-lang/kotoba-lang#1056
+- kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037, kotoba-lang/kotoba-lang#1056, kotoba-lang/kotoba-lang#1057
+- com-junkawasaki/west-manifest@a5bd703f42b5a94e26fee66f6550eb948b8f2571 (`docs/process-cycle/ontology/design-decision-policy.mts`, `owner-gates-policy.mts`, `engine.mts`, `rules.data.mts`, `docs/process-cycle/rules.json`, `docs/agents-audit/items.psv`)
 - kotoba-lang/amu#1981, kotoba-lang/amu#1982, kotoba-lang/amu#2051 (`tools/typed-mts/testdata/real-sdk-evidence.json`, `tools/typed-mts/testdata/osdk-real-shape-fixture.mts`, `tools/typed-mts/benchmarks/cost-performance-20261227.json`)
 - kotoba-lang/kotoba#1447
