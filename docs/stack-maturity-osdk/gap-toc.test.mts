@@ -542,7 +542,7 @@ test("os-aarch64-smp-kernel is done on the HVF run, chosen by unique scores; its
   // No node on the agent route waits on the bare-metal part.
   for (const n of nodes) if (n.id !== bare.id) assert.ok(!n.prerequisites.includes(bare.id), n.id);
   const next = route.route.find((s) => s.nodeId === "os-uefi-pe32-boot")!;
-  assert.deepEqual(next.blockedBy, ["amu-x86-uefi-pe32-application"]); // [] until the native seed was found to emit no UEFI application
+  assert.deepEqual(next.blockedBy, []); // unblocked once amu-x86-uefi-pe32-application finished (parts A #1976, B #2053, C #2055)
   assert.deepEqual(route.ceiling.aiueos, { eng: 73.87, full: 38.47 }); // 74.06 / 38.55 before the bare-metal part left the agent route
   const ev = decisions.find((d) => d.input.decisionId === "kotoba-1045-os-a64-evidence-class")!;
   assert.deepEqual(ev.totals, { "hvf-split-physical": 122, "tcg-split-physical": 70, "hold-node": 110 });
@@ -626,7 +626,7 @@ test("os-uefi-pe32-boot waits on amu-x86-uefi-pe32-application, chosen by a uniq
   const { nodes, route, decisions } = computeGapToc(ROOT);
   const amu = nodes.find((n) => n.id === "amu-x86-uefi-pe32-application")!;
   assert.equal(amu.stack, "amu");
-  assert.equal(amu.state, "in-progress");
+  assert.equal(amu.state, "done");
   assert.equal(requiresOwner(amu), false);
   assert.match(amu.stateRef, /x86_64-aiueos-uefi-v1 -> E1/);
   assert.match(amu.stateRef, /part A amu#1976 merged 0061f0c9/);
@@ -634,8 +634,8 @@ test("os-uefi-pe32-boot waits on amu-x86-uefi-pe32-application, chosen by a uniq
   assert.ok(os.prerequisites.includes(amu.id));
   assert.equal(os.state, "open");
   const ids = route.route.map((s) => s.nodeId);
-  assert.ok(ids.indexOf(amu.id) >= 0 && ids.indexOf(amu.id) < ids.indexOf(os.id));
-  assert.deepEqual(route.route.find((s) => s.nodeId === os.id)!.blockedBy, [amu.id]);
+  assert.ok(!ids.includes(amu.id) && ids.includes(os.id));
+  assert.deepEqual(route.route.find((s) => s.nodeId === os.id)!.blockedBy, []);
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-os-uefi-loader-route")!;
   assert.deepEqual(d.totals, { "amu-uefi-application-first": 122, "object-route-asm-thunks": 114, "count-nbb-route": 70, "leave-open": 110 });
   assert.equal(d.decidedOption, d.computedBest);
@@ -674,7 +674,7 @@ test("2026-12-29 reconciliation records amu#1910/#1976/#1977/#2049/#2051, kotoba
   assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#1977 b0e2fba2/);
   assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#2049 merged d7254d11e/);
   assert.match(byId.get("amu-s5-dwarf-defcid-cache-ksl2")!.stateRef, /amu#2051 merged bf3a44ef3/);
-  assert.equal(byId.get("amu-x86-uefi-pe32-application")!.state, "in-progress");
+  assert.equal(byId.get("amu-x86-uefi-pe32-application")!.state, "done");
   assert.match(byId.get("amu-x86-uefi-pe32-application")!.stateRef, /part A amu#1976 merged 0061f0c9/);
   assert.match(byId.get("amu-s7-external-compiler-slo")!.stateRef, /amu#2049 \(d7254d11e/);
 
@@ -687,11 +687,7 @@ test("2026-12-29 reconciliation records amu#1910/#1976/#1977/#2049/#2051, kotoba
     assert.ok(cts.includes(ref), `os-cts-vts-full missing ${ref}`);
   }
 
-  assert.deepEqual(route.ceiling, {
-    kotoba: { eng: 94.78, full: 60.2 },
-    amu: { eng: 97.96, full: 52.28 },
-    aiueos: { eng: 73.87, full: 38.47 },
-  });
+  assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
   assert.equal(route.ownerGated.length, 14);
   assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
   assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
@@ -720,12 +716,8 @@ test("2026-12-29 aiueos#558 sync records all 5 receipts, os-webview oracle disti
     assert.ok(cometQ.stateRef.includes(needle), `os-cometq-7735hs-inventory missing ${needle}`);
   }
 
-  assert.deepEqual(route.ceiling, {
-    kotoba: { eng: 94.78, full: 60.2 },
-    amu: { eng: 97.96, full: 52.28 },
-    aiueos: { eng: 73.87, full: 38.47 },
-  });
-  assert.equal(route.route.length, 18);
+  assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
+  assert.equal(route.route.length, 17);
   assert.equal(route.ownerGated.length, 14);
   assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
   assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
@@ -753,7 +745,7 @@ test("2026-12-29 aiueos#559 and kotoba#1485 sync with zero score inflation", () 
     assert.ok(pmm.stateRef.includes(s), `os-cfree-pmm-vmm missing ${s}`);
   }
   assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
-  assert.equal(route.route.length, 18);
+  assert.equal(route.route.length, 17);
   assert.equal(route.ownerGated.length, 14);
   assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
 });
@@ -762,8 +754,8 @@ test("2026-12-29 amu#2053 UEFI part B and kotoba#1486 os-smp-sched-syscall sync 
   const { nodes, route } = computeGapToc(ROOT);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const uefi = byId.get("amu-x86-uefi-pe32-application")!;
-  assert.equal(uefi.state, "in-progress");
-  for (const s of ["part A amu#1976 merged 0061f0c9", "part B amu#2053 MERGED 1b18b5aa7", "ADR 0433", "kernel-jump-to", "11/11 non-UEFI byte-identity", "status=0", "72/72 CI", "only part C"]) {
+  assert.equal(uefi.state, "done");
+  for (const s of ["part A amu#1976 merged 0061f0c9", "part B amu#2053 MERGED 1b18b5aa7", "ADR 0433", "kernel-jump-to", "11/11 non-UEFI byte-identity", "status=0", "72/72 CI", "part C amu#2055 MERGED c8e7c5f89"]) {
     assert.ok(uefi.stateRef.includes(s), `amu-x86-uefi-pe32-application missing ${s}`);
   }
   const boot = byId.get("os-uefi-pe32-boot")!;
@@ -775,7 +767,28 @@ test("2026-12-29 amu#2053 UEFI part B and kotoba#1486 os-smp-sched-syscall sync 
     assert.ok(sxs.stateRef.includes(s), `os-smp-sched-syscall missing ${s}`);
   }
   assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
-  assert.equal(route.route.length, 18);
+  assert.equal(route.route.length, 17);
+  assert.equal(route.ownerGated.length, 14);
+  assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
+});
+
+test("2026-12-29 amu#2055 UEFI part C unblocks os-uefi-pe32-boot and kotoba#1487 records os-binder-ashmem with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const uefi = byId.get("amu-x86-uefi-pe32-application")!;
+  assert.equal(uefi.state, "done");
+  assert.equal(uefi.heldBy, undefined);
+  for (const s of ["part C amu#2055 MERGED c8e7c5f89", "ADR 0434", "5/5 mutants killed", "s3/s5 parity", "unblocks os-uefi-pe32-boot"]) assert.ok(uefi.stateRef.includes(s), s);
+  assert.ok(!route.route.some((r) => r.nodeId === uefi.id));
+  const bootEntry = route.route.find((r) => r.nodeId === "os-uefi-pe32-boot")!;
+  assert.deepEqual(bootEntry.blockedBy, []);
+  assert.equal(bootEntry.parallelSafe, true);
+  assert.equal(byId.get("os-uefi-pe32-boot")!.state, "open");
+  const bnd = byId.get("os-binder-ashmem")!;
+  assert.equal(bnd.state, "in-progress");
+  for (const s of ["kotoba#1487 MERGED 81e2bfcf8", "native/o1_binder_ashmem_live.kotoba", "checks=287", "759,432 B", "aiueos_m3_bss_end=0x1cfb00", "99.86%", "18/18 mutants trapped", "bafyreihm4wdtadnjb35qsiwsmeybvk6qcc4f5pj2pvtivrj2eatvjllfly", "E7102 detail 1", "vec 14"]) assert.ok(bnd.stateRef.includes(s), s);
+  assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
+  assert.equal(route.route.length, 17);
   assert.equal(route.ownerGated.length, 14);
   assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
 });
