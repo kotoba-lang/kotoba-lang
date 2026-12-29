@@ -664,3 +664,35 @@ test("amu-x86-uefi-pe32-application part A: three design choices are decided by 
   assert.equal(get("kotoba-1045-amu-uefi-acceptance").metrics["amend-allowlist"]!.ownerGateClass, "a");
   assert.equal(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!.state, "blocked");
 });
+
+test("2026-12-29 reconciliation records amu#1910/#1976/#1977/#2049/#2051, kotoba#1451/#1466/#1467 and aiueos#554-#557 with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+
+  assert.match(byId.get("amu-s1-f1f2f3-and-lean4-verify")!.stateRef, /amu#1910 merged a4c3bed6b/);
+  assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#1910 merged a4c3bed6b/);
+  assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#1977 b0e2fba2/);
+  assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#2049 merged d7254d11e/);
+  assert.match(byId.get("amu-s5-dwarf-defcid-cache-ksl2")!.stateRef, /amu#2051 merged bf3a44ef3/);
+  assert.equal(byId.get("amu-x86-uefi-pe32-application")!.state, "in-progress");
+  assert.match(byId.get("amu-x86-uefi-pe32-application")!.stateRef, /part A amu#1976 merged 0061f0c9/);
+  assert.match(byId.get("amu-s7-external-compiler-slo")!.stateRef, /amu#2049 \(d7254d11e/);
+
+  assert.match(byId.get("os-cfree-pmm-vmm")!.stateRef, /kotoba#1451 MERGED caf7aa3c/);
+  assert.match(byId.get("os-smp-sched-syscall")!.stateRef, /kotoba#1466 merged 80c00a4bb/);
+  assert.match(byId.get("os-uefi-pe32-boot")!.stateRef, /kotoba#1466 merged 80c00a4bb/);
+  assert.match(byId.get("os-x86-kernel-codegen")!.stateRef, /kotoba#1467 merged dcee7880d/);
+  const cts = byId.get("os-cts-vts-full")!.stateRef;
+  for (const ref of ["aiueos#554", "aiueos#555", "aiueos#556", "aiueos#557"]) {
+    assert.ok(cts.includes(ref), `os-cts-vts-full missing ${ref}`);
+  }
+
+  assert.deepEqual(route.ceiling, {
+    kotoba: { eng: 94.78, full: 60.2 },
+    amu: { eng: 97.96, full: 52.28 },
+    aiueos: { eng: 73.87, full: 38.47 },
+  });
+  assert.equal(route.ownerGated.length, 14);
+  assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
+  assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
+});
