@@ -696,3 +696,65 @@ test("2026-12-29 reconciliation records amu#1910/#1976/#1977/#2049/#2051, kotoba
   assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
   assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
 });
+
+test("2026-12-29 aiueos#558 sync records all 5 receipts, os-webview oracle distinction, and Comet Q 10 missing fields with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+
+  const cts = byId.get("os-cts-vts-full")!.stateRef;
+  for (const needle of [
+    "aiueos#558",
+    "b8fdc461e",
+    "8/0/0",
+    "33/0/5",
+    "2/0/58",
+    "countedAsCtsVts=false",
+    "23 child receipts",
+    "liveCtsVtsVerifiedSurfaceCount=17",
+    "bafyreidqrxqvus25qiy3vkctddw75znyi72lq5vhxzykrt4gpkxs4gc5p4",
+    "bafyreifuiv3glhv2kg3rcbhzipzd5x7j6n7acr3hykerj76ttqftomnnzi",
+    "bafyreidy5tsfnateal45upqxjq6gro5luknzirwtl4fl67dshem7rdhhgy",
+    "bafyreibkqppzpwn3te5s2nmpe4s6uisgfhsqg6vggcvcihnp5fodv5o3iu",
+  ]) {
+    assert.ok(cts.includes(needle), `os-cts-vts-full missing ${needle}`);
+  }
+
+  const webview = byId.get("os-webview")!;
+  assert.equal(webview.state, "blocked");
+  for (const needle of ["157.0.8103.78", "17174557", "149", "amu-xg-scalar-and-legacy-provenance"]) {
+    assert.ok(webview.title.includes(needle), `os-webview.title missing ${needle}`);
+    assert.ok(webview.stateRef.includes(needle), `os-webview.stateRef missing ${needle}`);
+  }
+
+  const cometQ = byId.get("os-cometq-7735hs-inventory")!;
+  assert.equal(cometQ.state, "open");
+  assert.equal(cometQ.bp, 0);
+  for (const needle of [
+    "aiueos#558",
+    "bafyreib4hh6iw7xroph65dzyjtnnvbvysvmsynlwwudcrfz3g3e7oulmz4",
+    "blocked-unverified-inventory",
+    "compatibilityVerified",
+    "imageSha256",
+    "rollbackPathVerified",
+    "targetDeviceConfirmed",
+    "inventory.inventoryId",
+    "inventory.inventoriedAt",
+    "inventory.serialSha256",
+    "observed.serialSha256",
+    "inventory.imageSha256",
+    "observed.imageSha256",
+  ]) {
+    assert.ok(cometQ.stateRef.includes(needle), `os-cometq-7735hs-inventory missing ${needle}`);
+  }
+
+  assert.deepEqual(route.ceiling, {
+    kotoba: { eng: 94.78, full: 60.2 },
+    amu: { eng: 97.96, full: 52.28 },
+    aiueos: { eng: 73.87, full: 38.47 },
+  });
+  assert.equal(route.route.length, 18);
+  assert.equal(route.ownerGated.length, 14);
+  assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
+  assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
+  assert.deepEqual(route.zeroGainUnrouted, ["os-cometq-7735hs-inventory"]);
+});

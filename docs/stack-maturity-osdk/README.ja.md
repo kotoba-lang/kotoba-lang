@@ -62,7 +62,12 @@
   - `#2049` (`d7254d11e`, 2026-12-25): `v0.1.0-preview.4`（ファイル/標準入出力、クロスコンパイル、ADR 0432 インプレース `conj`、大きい map/set）。`x86_64 <= 1.20x` 未達（`#2050` open）・`native-product.json` 未適格のためスコア不変。
   - `#2051` (`bf3a44ef3`, 2026-12-27, `KOTOBA-1102`): `tools/typed-mts/` のみ（`seed/` 無変更）、`@osdk/client@2.107.0` 検証証跡（`kotoba-lang#1057` 同期済み）。
 - **`kotoba-lang/kotoba`**: `#1450`（GHSA-941）・`#1451`（`os-cfree-pmm-vmm` 部分スライス）は記録済み。新規に **`#1466`** (`80c00a4bb`, `aiueos#108` C スケジューラのタイマーマスク時ロック保持者保護 + `aiueos#321` QEMU UEFI リトライ前の ESP 復元) と **`#1467`** (`dcee7880d`, `aiueos#149` CI でのカーネルオブジェクト再現ラチェット `134/161` on `ce982703` / `151/161` on `07231151a`, `6/6` 改ざん拒否) を `gap-toc.mts`・`maturity-data.mts` に追記（いずれも C-TCB/来歴確認のためスコア不変）。
-- **`kotoba-lang/aiueos`**: `#553`（Gate K ベースライン）・`#554`（`e8f524469`, KOTOBA-1048/1049 W^X/SMP/TCB/IPC 検証器）・`#555`（`c41e2ebd0`, Gate K K5–K9 参照 `31/0/7`）・`#556`（`c906c6af9`, K4 Green-Cross 経路表厳格化）・`#557`（`540ac5f1a`, AIUEOS 主体 Gate K `2/0/58`）を `os-cts-vts-full` へ記録（スコア不変）。
+- **`kotoba-lang/aiueos`**: `#553`（Gate K ベースライン）・`#554`（`e8f524469`, KOTOBA-1048/1049 W^X/SMP/TCB/IPC 検証器）・`#555`（`c41e2ebd0`, Gate K K5–K9 参照 `31/0/7`）・`#556`（`c906c6af9`, K4 Green-Cross 経路表厳格化）・`#557`（`540ac5f1a`, AIUEOS 主体 Gate K `2/0/58`）に加え、**`#558`**（`b8fdc461e237c361471f20d36a24d37ad5566bc7`, 2026-12-29, スコア不変）の 5 レシートを記録:
+  - 隔離 Awai OS RC147 Cuttlefish（`127.0.0.1:6521`）K4: as-booted `8/0/0`・egress-off-control `8/0/0`（WebView `157.0.8103.78`、`docs/evidence/7735hs-cts-vts-k4-green-cross-rerun-20261229.json`、CID `bafyreidqrxqvus25qiy3vkctddw75znyi72lq5vhxzykrt4gpkxs4gc5p4`、`recordedReplay` `6520` は `1/1/6` 維持）。
+  - K5–K9: `5/5` ドメイン `33/0/5`（K7 `7/0/0`、`docs/evidence/7735hs-cts-vts-widened-20261229.json`、CID `bafyreifuiv3glhv2kg3rcbhzipzd5x7j6n7acr3hykerj76ttqftomnnzi`）。
+  - AIUEOS 主体 v2（`kotoba` `a6116ec6b`）: CTS/VTS `2/0/58` + 分離カーネル検査 `8/0/0`（`countedAsCtsVts=false`、`docs/evidence/7735hs-cts-vts-aiueos-subject-20261229.json`、CID `bafyreidy5tsfnateal45upqxjq6gro5luknzirwtl4fl67dshem7rdhhgy`）。
+  - Composite P5: `23` 子レシート、`31/0/5` サーフェス、`liveCtsVtsVerifiedSurfaceCount=17`（`docs/evidence/7735hs-p5-readiness-20261216.json`、CID `bafyreibkqppzpwn3te5s2nmpe4s6uisgfhsqg6vggcvcihnp5fodv5o3iu`）。
+  - Comet Q 読み取り専用事前確認: `status=blocked-unverified-inventory`、`cometQReachable=false`、`admissibleForPhysicalFlash=false`、欠落/未検証 10 項目（`compatibilityVerified`, `imageSha256`, `rollbackPathVerified`, `targetDeviceConfirmed`, `inventory.inventoryId`, `inventory.inventoriedAt`, `inventory.serialSha256`, `observed.serialSha256`, `inventory.imageSha256`, `observed.imageSha256`、`docs/evidence/7735hs-cometq-inventory-20261229.json`、CID `bafyreib4hh6iw7xroph65dzyjtnnvbvysvmsynlwwudcrfz3g3e7oulmz4`）。全レシート `physicalScorePct=0`・`strictHardwareVerified=false`・`hardwareGateScore=0`・`hardwareDrivers<=15`（`JUN-1841` / `KOTOBA-296`）。
 
 #### 現行 `gap-toc.mts` Agent 経路（18 ノード）と `requiresOwner` 境界
 
@@ -83,7 +88,7 @@
   13. `os-zygote-art-apk` (`blockedBy: os-binder-ashmem, os-bionic-linker, os-selinux-keymint`)
   14. `os-treble-hal` (`blockedBy: os-binder-ashmem, os-selinux-keymint, os-virtio-e1000e`)
   15. `os-system-server` (`blockedBy: os-binder-ashmem, os-init-netstack, os-treble-hal, os-zygote-art-apk`)
-  16. `os-webview` (`blockedBy: os-treble-hal, os-zygote-art-apk`)
+  16. `os-webview` (`blockedBy: os-treble-hal, os-zygote-art-apk`; Awai OS RC147 オラクルは WebView `157.0.8103.78`［`aiueos#558` K4 `8/0/0`］、標準 AOSP `17174557` は `149`、AIUEOS ネイティブ WebView は `amu-xg-scalar-and-legacy-provenance` とカーネルレーン待ちで `blocked` 維持)
   17. `os-awai-apps` (`blockedBy: os-selinux-keymint, os-system-server, os-webview, os-zygote-art-apk`)
   18. `os-ext-native-libs` (`blockedBy: os-bionic-linker`)
 - **`requiresOwner: true` 隔離ノード（計 14 件、経路外・非計上）**:
@@ -391,7 +396,7 @@
   - `aiueos#553`: **Gate K**（`docs/evidence/7735hs-cts-vts-oracle-20261216.json`、CID `bafyreihpxfkogcmyzor5iy7bxatri3scw7fcf6q5hjwshuxiv2lddykodi`）を `gad` Cuttlefish（`127.0.0.1:6520`, `vsoc_x86_64_only`, Android 17）で読み取り専用実行し、CTS/VTS サブセット 4 ドメイン `4/4`（Binder `365` サービス、SELinux Enforcing + `kotoba.grant` 既定拒否、`linker64` 名前空間 + `libc` `PT_TLS`、ART `dalvikvm64` + APK v2/v3、SurfaceFlinger + WebView `157.0.8103.78` + Green-Cross）を確認。**11-Gate 統合スイート**（Gates A–K、20 子レシート、CID `bafyreiaqyactu3cfck27cpl6z2qnd3ic3pbdq6qive6m6qz2uqbtarl2qe`、LineageOS 24 `31/0/5`、tools テスト `114/114`）。Comet Q Rule (1)/(8) 事前確認（`docs/evidence/7735hs-cometq-inventory-20261216.json`）は `status=blocked-unverified-inventory`・`admissibleForPhysicalFlash=false`（NVMe 書き込み・OS 書き込みなし）であり、スコアには計上しない。
   - `kotoba#1430`: O1 純 Kotoba モジュール 3 本（`o1_pmm_vmm_pt_wx`, `o1_smp_irq_sched`, `o1_gki_binder_grant_dispatch`、新規 24 エクスポート、計 17 オブジェクト / 133 エクスポート）を `x86_64` と `aarch64` の `ET_REL` に生成し、`KERNEL_M3_7735HS.ELF` を `gad` KVM（`370,912 B`、純 Kotoba `.text` `96.05%`）と macOS QEMU TCG（`96.16%`）でブート（`exit 85`、`145` チェック、変異 `11/11` 捕捉）。`m3_harness.c` は `164` → `187` 行、`m3_entry.S` `202` 行が残るため、カーネルはまだ C-free ではない。
   - **`hardwareDrivers: 14 <= 15`・`hardwareGateScore: 0`・`strictHardwareVerified: false` は KOTOBA-296 により据え置き**。
-  - **訂正（`aiueos#556` `c906c6af`）**: Gate K K4 の Green-Cross 判定はメイン経路表のみを読んでいた。全経路表と ConnectivityService のネットワーク別経路を読む厳格化後、記録済み 6520 の出力にはネットワーク別の `0.0.0.0/0 -> 192.168.97.1` 既定経路があり、K4 の Green-Cross 合格は数えない（ベースライン `3/4` ドメイン、`L4.3` は Gate K の証拠から外れる）。隔離した標準 Cuttlefish（`127.0.0.1:6521`、build `17174557`）での K4 再実行は、起動時 `fail` 5/3/0、機内モードの egress-off 対照 `fail` 7/1/0（WebView `149` < `157` のみ不合格）。スコアは Green-Cross に依存しないため変更なし。
+  - **訂正（`aiueos#556` `c906c6af`）**: Gate K K4 の Green-Cross 判定はメイン経路表のみを読んでいた。全経路表と ConnectivityService のネットワーク別経路を読む厳格化後、記録済み 6520 の出力にはネットワーク別の `0.0.0.0/0 -> 192.168.97.1` 既定経路があり、K4 の Green-Cross 合格は数えない（ベースライン `3/4` ドメイン、`L4.3` は Gate K の証拠から外れる）。隔離した標準 Cuttlefish（`127.0.0.1:6521`、build `17174557`）での K4 再実行は、起動時 `fail` 5/3/0、機内モードの egress-off 対照 `fail` 7/1/0（WebView `149` < `157` のみ不合格）。スコアは Green-Cross に依存しないため変更なし。後続の `aiueos#558`（`b8fdc461e`, 2026-12-29）では隔離 Awai OS RC147 `127.0.0.1:6521` で WebView `157.0.8103.78` により K4 as-booted `8/0/0`・egress-off-control `8/0/0` を確認したが、`6520` ベースラインは無効維持・スコア不変。
 
 ### Wave 7 完了条件の判定
 

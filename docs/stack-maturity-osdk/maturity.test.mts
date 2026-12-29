@@ -193,6 +193,30 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(aiueosRaw.evidenceBasis.includes("Wave 4 69/1000"));
     assert.ok(aiueosRaw.evidenceBasis.includes("kotoba#1466 (80c00a4bb"));
     assert.ok(aiueosRaw.evidenceBasis.includes("kotoba#1467 (dcee7880d"));
+    for (const needle of [
+      "aiueos#558 (b8fdc461e",
+      "bafyreidqrxqvus25qiy3vkctddw75znyi72lq5vhxzykrt4gpkxs4gc5p4",
+      "bafyreifuiv3glhv2kg3rcbhzipzd5x7j6n7acr3hykerj76ttqftomnnzi",
+      "bafyreidy5tsfnateal45upqxjq6gro5luknzirwtl4fl67dshem7rdhhgy",
+      "bafyreibkqppzpwn3te5s2nmpe4s6uisgfhsqg6vggcvcihnp5fodv5o3iu",
+      "bafyreib4hh6iw7xroph65dzyjtnnvbvysvmsynlwwudcrfz3g3e7oulmz4",
+      "liveCtsVtsVerifiedSurfaceCount=17",
+      "countedAsCtsVts=false",
+      "157.0.8103.78",
+      "17174557",
+      "compatibilityVerified",
+      "imageSha256",
+      "rollbackPathVerified",
+      "targetDeviceConfirmed",
+      "inventory.inventoryId",
+      "inventory.inventoriedAt",
+      "inventory.serialSha256",
+      "observed.serialSha256",
+      "inventory.imageSha256",
+      "observed.imageSha256",
+    ]) {
+      assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
+    }
     assert.deepEqual(osReport.targetScore.zeroDimensions, ["hardwareGateScore"]);
     assert.equal(osReport.targetScore.engineeringReadiness, 63.94);
     assert.equal(osReport.targetScore.engineeringReadinessArithmetic, 73.14);
