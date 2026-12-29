@@ -157,6 +157,9 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(amuRaw.evidenceBasis.includes("amu#1910 (a4c3bed6b"));
     assert.ok(amuRaw.evidenceBasis.includes("amu#2049 (d7254d11e"));
     assert.ok(amuRaw.evidenceBasis.includes("amu#2051 (bf3a44ef3"));
+    for (const needle of ["amu#2053 (1b18b5aa7", "ADR 0433", "11/11 non-UEFI byte-identity", "only part C"]) {
+      assert.ok(amuRaw.evidenceBasis.includes(needle), `amuRaw.evidenceBasis missing ${needle}`);
+    }
     assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 51.20 >= 50 (51.00 before amu#1967, 50.79 before amu#1964, 50.01 after amu#1960) (classifyMaturityLevel)
     assert.equal(compReport.targetScore.trl, "TRL 6");
     assert.deepEqual(compReport.targetScore.zeroDimensions, ["hardwareValidationSignoff"]);
@@ -229,6 +232,14 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "602,512 B",
       "99.83%",
       "14/14 mutants trapped",
+      "kotoba#1486 (b2568c8ac",
+      "o1_smp_sched_live.kotoba",
+      "checks=247",
+      "676,864 B",
+      "99.85%",
+      "16/16 mutants trapped",
+      "E7102 detail 1",
+      "vec 14",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
