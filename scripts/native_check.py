@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import urllib.request
@@ -334,7 +335,9 @@ def main():
         check = subprocess.run([str(cli), 'check', str(entry), '--source-lock', str(lock)],
                                capture_output=True, text=True, timeout=900)
         check_text = (check.stdout + check.stderr).strip()
-        ok = check.returncode != 0 and f"seed: {case['code']} " in check_text
+        first_line = check_text.splitlines()[0] if check_text else ''
+        code_re = re.compile(rf'(?:^seed: |:\d+:\d+: ){re.escape(case["code"])} ')
+        ok = check.returncode != 0 and bool(code_re.search(first_line))
         failed += 0 if ok else 1
         annotate('notice' if ok else 'error', f'native refusal {name}',
                  f"expected {case['code']} | exit {check.returncode} | check: {check_text[:600]}")
