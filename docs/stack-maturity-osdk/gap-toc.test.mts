@@ -702,20 +702,7 @@ test("2026-12-29 aiueos#558 sync records all 5 receipts, os-webview oracle disti
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
   const cts = byId.get("os-cts-vts-full")!.stateRef;
-  for (const needle of [
-    "aiueos#558",
-    "b8fdc461e",
-    "8/0/0",
-    "33/0/5",
-    "2/0/58",
-    "countedAsCtsVts=false",
-    "23 child receipts",
-    "liveCtsVtsVerifiedSurfaceCount=17",
-    "bafyreidqrxqvus25qiy3vkctddw75znyi72lq5vhxzykrt4gpkxs4gc5p4",
-    "bafyreifuiv3glhv2kg3rcbhzipzd5x7j6n7acr3hykerj76ttqftomnnzi",
-    "bafyreidy5tsfnateal45upqxjq6gro5luknzirwtl4fl67dshem7rdhhgy",
-    "bafyreibkqppzpwn3te5s2nmpe4s6uisgfhsqg6vggcvcihnp5fodv5o3iu",
-  ]) {
+  for (const needle of ["aiueos#558", "b8fdc461e", "8/0/0", "33/0/5", "2/0/58", "countedAsCtsVts=false", "23 child receipts", "liveCtsVtsVerifiedSurfaceCount=17", "bafyreidqrxqvus25qiy3vkctddw75znyi72lq5vhxzykrt4gpkxs4gc5p4", "bafyreifuiv3glhv2kg3rcbhzipzd5x7j6n7acr3hykerj76ttqftomnnzi", "bafyreidy5tsfnateal45upqxjq6gro5luknzirwtl4fl67dshem7rdhhgy", "bafyreibkqppzpwn3te5s2nmpe4s6uisgfhsqg6vggcvcihnp5fodv5o3iu"]) {
     assert.ok(cts.includes(needle), `os-cts-vts-full missing ${needle}`);
   }
 
@@ -729,21 +716,7 @@ test("2026-12-29 aiueos#558 sync records all 5 receipts, os-webview oracle disti
   const cometQ = byId.get("os-cometq-7735hs-inventory")!;
   assert.equal(cometQ.state, "open");
   assert.equal(cometQ.bp, 0);
-  for (const needle of [
-    "aiueos#558",
-    "bafyreib4hh6iw7xroph65dzyjtnnvbvysvmsynlwwudcrfz3g3e7oulmz4",
-    "blocked-unverified-inventory",
-    "compatibilityVerified",
-    "imageSha256",
-    "rollbackPathVerified",
-    "targetDeviceConfirmed",
-    "inventory.inventoryId",
-    "inventory.inventoriedAt",
-    "inventory.serialSha256",
-    "observed.serialSha256",
-    "inventory.imageSha256",
-    "observed.imageSha256",
-  ]) {
+  for (const needle of ["aiueos#558", "bafyreib4hh6iw7xroph65dzyjtnnvbvysvmsynlwwudcrfz3g3e7oulmz4", "blocked-unverified-inventory", "compatibilityVerified", "imageSha256", "rollbackPathVerified", "targetDeviceConfirmed", "inventory.inventoryId", "inventory.inventoriedAt", "inventory.serialSha256", "observed.serialSha256", "inventory.imageSha256", "observed.imageSha256"]) {
     assert.ok(cometQ.stateRef.includes(needle), `os-cometq-7735hs-inventory missing ${needle}`);
   }
 
@@ -778,6 +751,28 @@ test("2026-12-29 aiueos#559 and kotoba#1485 sync with zero score inflation", () 
   assert.equal(pmm.state, "open");
   for (const s of ["kotoba#1485 MERGED c0bb0c1b", "checks=206", "602,512 B", "99.83%", "14/14 mutants trapped"]) {
     assert.ok(pmm.stateRef.includes(s), `os-cfree-pmm-vmm missing ${s}`);
+  }
+  assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
+  assert.equal(route.route.length, 18);
+  assert.equal(route.ownerGated.length, 14);
+  assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
+});
+
+test("2026-12-29 amu#2053 UEFI part B and kotoba#1486 os-smp-sched-syscall sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const uefi = byId.get("amu-x86-uefi-pe32-application")!;
+  assert.equal(uefi.state, "in-progress");
+  for (const s of ["part A amu#1976 merged 0061f0c9", "part B amu#2053 MERGED 1b18b5aa7", "ADR 0433", "kernel-jump-to", "11/11 non-UEFI byte-identity", "status=0", "72/72 CI", "only part C"]) {
+    assert.ok(uefi.stateRef.includes(s), `amu-x86-uefi-pe32-application missing ${s}`);
+  }
+  const boot = byId.get("os-uefi-pe32-boot")!;
+  assert.equal(boot.state, "open");
+  assert.ok(boot.stateRef.includes("amu#2053 merged 1b18b5aa7"));
+  const sxs = byId.get("os-smp-sched-syscall")!;
+  assert.equal(sxs.state, "in-progress");
+  for (const s of ["kotoba#1486 MERGED b2568c8ac", "native/o1_smp_sched_live.kotoba", "checks=247", "676,864 B", "99.85%", "16/16 mutants trapped", "E7102 detail 1", "vec 14"]) {
+    assert.ok(sxs.stateRef.includes(s), `os-smp-sched-syscall missing ${s}`);
   }
   assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
   assert.equal(route.route.length, 18);
