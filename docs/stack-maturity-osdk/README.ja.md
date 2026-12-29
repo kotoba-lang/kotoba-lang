@@ -80,6 +80,8 @@
   - **`#560`**（`764d9a7ff499feef40e14d607c2c1d449e7de5d9`, `2026-12-29T11:32:10Z`, スコア不変）:
     - Gate K11 Framework/LineageOS 24 & L9 Meiji パリティ検証器（`KOTOBA-1051`/`KOTOBA-1052`, 隔離 Awai OS RC147 `127.0.0.1:6521`）: **`8 pass / 4 fail / 0 not-run`**（`docs/evidence/7735hs-cts-vts-k11-framework-meiji-20261229.json`、CID `bafyreidlp4a32bvv3uasiyhhzqzoip3itc72mn74kpiv5heizune4xstci`；RC147 に欠落する `network.awai.home` / `network.awai.store` / `network.itonami.app` / Awai FS・WNFS マウントを誠実に不合格検出、`os-awai-apps`・`os-system-server`・`os-cts-vts-full` は `open` 維持）。
     - Composite P5: **`25` 子レシート**、`31/36` オラクルサーフェス（`31/0/5`、`docs/evidence/7735hs-p5-readiness-20261216.json`、CID `bafyreigtyx4xyt4vl4nfqvexus2lk7fvmnpev2ajvaoef44353due3mzom`）、`162/162` テスト・`9/9` レシート検証通過（`physicalScorePct=0`・`strictHardwareVerified=false`・`hardwareGateScore=0`・`hardwareDrivers<=15`・14 `requiresOwner` ノード隔離維持）。
+  - **`#561`**（`be55dec4a5465bee051ee66ecc9287648d1e4f67`, `2026-12-29T13:57:47Z`, スコア不変）:
+    - Wave 4 10-GHSA トリアージ監査レシート & fail-closed DAG-CBOR 検証器（`docs/evidence/aiueos-ghsa-triage-20261229.json`、SHA-256 `aa2c8d9426f888c3df5028aefa21e371b9c963fd61b0a6ff36a0e818b1fe3603`、`receiptCid` `bafyreidmltgufaqagwhru3f6csr6adt67cerncii3zxyine5dwzrwq3wvm`、`gad` テスト **`165/165`** pass）: `aiueos` 内残存 **`0`** 件、上流修正済み **`1`** 件（`GHSA-ggpq-3qpq-qpjq`, `kotoba#1036`）、`kotoba-lang/kotoba` 上流に未修正残存 **`9`** 件（High 3 件 TLS 1.3、Medium 4 件 DHCP/TCP/DNS/ECDSA、Low 2 件 WM/Virtio）。外部開示ゼロ・アドバイザリ状態変更ゼロの proposal-only（`requiresOwnerDisclosureGate=true`、`physicalScorePct=0`・`strictHardwareVerified=false`・`hardwareGateScore=0`・`hardwareDrivers<=15`）。
 
 #### 現行 `gap-toc.mts` Agent 経路（17 ノード）と `requiresOwner` 境界
 

@@ -665,40 +665,30 @@ test("amu-x86-uefi-pe32-application part A: three design choices are decided by 
   assert.equal(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!.state, "blocked");
 });
 
-test("2026-12-29 reconciliation records amu#1910/#1976/#1977/#2049/#2051, kotoba#1451/#1466/#1467 and aiueos#554-#557 with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-
-  assert.match(byId.get("amu-s1-f1f2f3-and-lean4-verify")!.stateRef, /amu#1910 merged a4c3bed6b/);
-  assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#1910 merged a4c3bed6b/);
-  assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#1977 b0e2fba2/);
-  assert.match(byId.get("amu-s4-opt-regalloc-release-cli-qual")!.stateRef, /amu#2049 merged d7254d11e/);
-  assert.match(byId.get("amu-s5-dwarf-defcid-cache-ksl2")!.stateRef, /amu#2051 merged bf3a44ef3/);
-  assert.equal(byId.get("amu-x86-uefi-pe32-application")!.state, "done");
-  assert.match(byId.get("amu-x86-uefi-pe32-application")!.stateRef, /part A amu#1976 merged 0061f0c9/);
-  assert.match(byId.get("amu-s7-external-compiler-slo")!.stateRef, /amu#2049 \(d7254d11e/);
-
-  assert.match(byId.get("os-cfree-pmm-vmm")!.stateRef, /kotoba#1451 MERGED caf7aa3c/);
-  assert.match(byId.get("os-smp-sched-syscall")!.stateRef, /kotoba#1466 merged 80c00a4bb/);
-  assert.match(byId.get("os-uefi-pe32-boot")!.stateRef, /kotoba#1466 merged 80c00a4bb/);
-  assert.match(byId.get("os-x86-kernel-codegen")!.stateRef, /kotoba#1467 merged dcee7880d/);
-  const cts = byId.get("os-cts-vts-full")!.stateRef;
-  for (const ref of ["aiueos#554", "aiueos#555", "aiueos#556", "aiueos#557"]) {
-    assert.ok(cts.includes(ref), `os-cts-vts-full missing ${ref}`);
-  }
-
-  assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
-  assert.equal(route.ownerGated.length, 14);
-  assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
-  assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
-});
-
 const assertWaveRoute = (route: ReturnType<typeof computeGapToc>["route"]) => {
   assert.deepEqual(route.ceiling, { kotoba: { eng: 94.78, full: 60.2 }, amu: { eng: 97.96, full: 52.28 }, aiueos: { eng: 73.87, full: 38.47 } });
   assert.equal(route.route.length, 17);
   assert.equal(route.ownerGated.length, 14);
   assert.equal(route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")?.route, "owner-hold");
 };
+
+test("2026-12-29 reconciliation records amu#1910/#1976/#1977/#2049/#2051, kotoba#1451/#1466/#1467 and aiueos#554-#557 with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const [id, re] of [
+    ["amu-s1-f1f2f3-and-lean4-verify", /amu#1910 merged a4c3bed6b/], ["amu-s4-opt-regalloc-release-cli-qual", /amu#1910 merged a4c3bed6b/],
+    ["amu-s4-opt-regalloc-release-cli-qual", /amu#1977 b0e2fba2/], ["amu-s4-opt-regalloc-release-cli-qual", /amu#2049 merged d7254d11e/],
+    ["amu-s5-dwarf-defcid-cache-ksl2", /amu#2051 merged bf3a44ef3/], ["amu-x86-uefi-pe32-application", /part A amu#1976 merged 0061f0c9/],
+    ["amu-s7-external-compiler-slo", /amu#2049 \(d7254d11e/], ["os-cfree-pmm-vmm", /kotoba#1451 MERGED caf7aa3c/],
+    ["os-smp-sched-syscall", /kotoba#1466 merged 80c00a4bb/], ["os-uefi-pe32-boot", /kotoba#1466 merged 80c00a4bb/],
+    ["os-x86-kernel-codegen", /kotoba#1467 merged dcee7880d/],
+  ] as const) assert.match(byId.get(id)!.stateRef, re);
+  assert.equal(byId.get("amu-x86-uefi-pe32-application")!.state, "done");
+  const cts = byId.get("os-cts-vts-full")!.stateRef;
+  for (const ref of ["aiueos#554", "aiueos#555", "aiueos#556", "aiueos#557"]) assert.ok(cts.includes(ref), `os-cts-vts-full missing ${ref}`);
+  assertWaveRoute(route);
+  assert.deepEqual(route.isolatedByOwnerDependency, ["os-asm-free-entry", "os-cts-vts-full"]);
+});
 
 test("2026-12-29 aiueos#558 sync records all 5 receipts, os-webview oracle distinction, and Comet Q 10 missing fields with zero score inflation", () => {
   const { nodes, route } = computeGapToc(ROOT);
@@ -790,5 +780,17 @@ test("2026-12-29 kotoba#1489 os-selinux-keymint, amu#2050 preview.5 and amu#2054
   for (const s of ["amu#2050 MERGED cac604cad", "v0.1.0-preview.5", "1.5460x", "1.2935x"]) assert.ok(s4.stateRef.includes(s), s);
   assert.match(byId.get("amu-s7-external-compiler-slo")!.stateRef, /amu#2050 \(cac604cad, v0\.1\.0-preview\.5\)/);
   for (const s of ["amu#2054 merged 1ec244c06", "KOTOBA-1105", "tools/typed-mts/"]) assert.ok(byId.get("amu-s5-dwarf-defcid-cache-ksl2")!.stateRef.includes(s), s);
+  assertWaveRoute(route);
+});
+
+test("2026-12-29 aiueos#561 Wave 4 10-GHSA triage audit receipt sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const cts = byId.get("os-cts-vts-full")!;
+  const net = byId.get("os-init-netstack")!;
+  assert.equal(cts.state, "open");
+  assert.equal(net.state, "open");
+  for (const s of ["aiueos#561", "be55dec4a5465bee051ee66ecc9287648d1e4f67", "docs/evidence/aiueos-ghsa-triage-20261229.json", "aa2c8d9426f888c3df5028aefa21e371b9c963fd61b0a6ff36a0e818b1fe3603", "bafyreidmltgufaqagwhru3f6csr6adt67cerncii3zxyine5dwzrwq3wvm", "165/165 pass on gad", "0 live in aiueos", "GHSA-ggpq-3qpq-qpjq", "kotoba#1036", "9 still live upstream in kotoba-lang/kotoba", "High 3 TLS 1.3", "Medium 4 DHCP/TCP/DNS/ECDSA", "Low 2 WM/Virtio", "zero external disclosure", "zero advisory state mutation"]) assert.ok(cts.stateRef.includes(s), s);
+  for (const s of ["aiueos#561", "bafyreidmltgufaqagwhru3f6csr6adt67cerncii3zxyine5dwzrwq3wvm", "GHSA-ggpq-3qpq-qpjq", "High 3 TLS 1.3", "Medium 4 DHCP/TCP/DNS/ECDSA", "Low 2 WM/Virtio"]) assert.ok(net.stateRef.includes(s), s);
   assertWaveRoute(route);
 });
