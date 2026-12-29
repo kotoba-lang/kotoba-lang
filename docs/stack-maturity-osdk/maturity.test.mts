@@ -151,6 +151,9 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(amuRaw.evidenceBasis.includes("14-kernel subset 1.642529x"));
     assert.ok(amuRaw.evidenceBasis.includes("the <= 1.20x target is NOT met"));
     assert.ok(amuRaw.evidenceBasis.includes("devicePassCounted=false"));
+    assert.ok(amuRaw.evidenceBasis.includes("amu#1910 (a4c3bed6b"));
+    assert.ok(amuRaw.evidenceBasis.includes("amu#2049 (d7254d11e"));
+    assert.ok(amuRaw.evidenceBasis.includes("amu#2051 (bf3a44ef3"));
     assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 51.20 >= 50 (51.00 before amu#1967, 50.79 before amu#1964, 50.01 after amu#1960) (classifyMaturityLevel)
     assert.equal(compReport.targetScore.trl, "TRL 6");
     assert.deepEqual(compReport.targetScore.zeroDimensions, ["hardwareValidationSignoff"]);
@@ -183,6 +186,10 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(aiueosRaw.evidenceBasis.includes("aiueos#553 (068031088ab80d3db8e14ad3ee07f45dcf596743"));
     assert.ok(aiueosRaw.evidenceBasis.includes("kotoba#1430 (1a2a5ee52a33dae613ff85a30be168e8b5935715"));
     assert.ok(aiueosRaw.evidenceBasis.includes("status=blocked-unverified-inventory"));
+    assert.ok(aiueosRaw.evidenceBasis.includes("strict-compat-bp=103/1000"));
+    assert.ok(aiueosRaw.evidenceBasis.includes("Wave 4 69/1000"));
+    assert.ok(aiueosRaw.evidenceBasis.includes("kotoba#1466 (80c00a4bb"));
+    assert.ok(aiueosRaw.evidenceBasis.includes("kotoba#1467 (dcee7880d"));
     assert.deepEqual(osReport.targetScore.zeroDimensions, ["hardwareGateScore"]);
     assert.equal(osReport.targetScore.engineeringReadiness, 63.94);
     assert.equal(osReport.targetScore.engineeringReadinessArithmetic, 73.14);

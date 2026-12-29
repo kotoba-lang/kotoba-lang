@@ -31,7 +31,78 @@
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|
 | `language` | **Kotoba** | `52.48` / `37.52` | `62.36` / `43.07` | `65.23` / `44.64` | `80.12` / `52.63` | `86.54` / `55.98` | `89.69` / `57.60` | **`94.78`** (`94.83`) **`#1/10`** | **`60.20`** (`77.87`) `#10/10` | **`L3 / TRL 6`** | `none` | `94.78`（到達済み、`effort=0`） | `60.20 -> 95.90` (`effort=116`, `ownerGates=true`) |
 | `compiler` | **Amu** | `49.66` / `30.36` | `63.92` / `37.16` | `65.42` / `37.85` | `77.07` / `43.15` | `86.27` / `47.23` | `89.64` / `48.70` | **`95.43`** (`95.59`) **`#1/10`** | **`51.20`** (`78.27`) `#10/10` | **`L3 / TRL 6`** | `hardwareValidationSignoff` | `95.43`（到達済み、`effort=0`） | `51.20 -> 97.85` (`effort=106`, `ownerGates=true`) |
-| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.07`** (`71.97`) **`#8/10`** | **`33.90`** (`58.38`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.07 -> 67.60` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `33.90 -> 95.68` (`effort=156`, `ownerGates=true`) |
+| `os` | **AIUEOS** | `25.99` / `16.68` | `37.96` / `22.58` | `44.20` / `25.51` | `54.26` / `30.05` | `59.94` / `32.55` | `62.39` / `33.61` | **`63.94`** (`73.14`) **`#8/10`** | **`34.27`** (`59.31`) `#9/10` | **`L2 / TRL 4`** | `hardwareGateScore` | `63.94 -> 68.12` (`effort=16`, `reached=false`, `blockedByKotoba296Cap=true`) | `34.27 -> 96.27` (`effort=156`, `ownerGates=true`) |
+
+### 2026-12-29 照合スナップショット（KOTOBA-1045 / Item 1652、スコア非膨張）
+
+`compute.mts`・`gap-toc.mts`・`network-maturity.mts`・`lang/aiueos-aosp-compat-ontology.kotoba` および 3 リポジトリ（`amu`・`kotoba`・`aiueos`）のマージ済み `main` を照合した結果をまとめる。**数値スコア・重み・ルーブリック・ロードマップ差分・`requiresOwner` 隔離はすべて据え置き（ゼロ膨張、`JUN-1841` / `KOTOBA-296`）**。
+
+#### 現在スコア・上限・Network (`proposalOnly`)
+
+| 対象 | Eng Geo (Arith) / Rank | Full Geo (Arith) / Rank | Level / TRL | Zero Dims | Agent 上限 Eng / Full | Owner 込み上限 Eng / Full |
+|---|---:|---:|---|---|---:|---:|
+| **Kotoba** | `94.78` (`94.83`) `#1/10` | `60.20` (`77.87`) `#10/10` | `L3 / TRL 6` | `none` | `94.78` / `60.20` | `97.43` / `95.90` |
+| **Amu** | `95.43` (`95.59`) `#1/10` | `51.20` (`78.27`) `#10/10` | `L3 / TRL 6` | `hardwareValidationSignoff` | `97.96` / `52.28` | `99.37` / `97.85` |
+| **AIUEOS** | `63.94` (`73.14`) `#8/10` | `34.27` (`59.31`) `#9/10` | `L2 / TRL 4` | `hardwareGateScore` | `73.87` / `38.47` | `100.00` / `98.35` |
+
+- **Network (`network-maturity.mts`, `proposalOnly: true`, `dataIsNotAuthority: true`, `grantsAuthority: false`)**: `arithmeticMean=27.9`, `geometricMeanStrict=0`, `geometricMeanFloored=16.52`, `ownerGateCount=2`（`independent-multi-operator`, `network-physical-and-slo`）、`staleReceipts=0`。
+
+#### `strict-compat-bp` 照合結果
+
+- `lang/aiueos-aosp-compat-ontology.kotoba` の 36 `CompatSurface` 合計は **`strict-compat-bp=103/1000 bp`**（残り **`897 bp`**）、`foundation-qemu-bp=570/1000 bp`（`:cid/ontology=bafyreiceer7wxac4noyovxe23a2e5kgj53pc3gusg2w23jz2sxgrhsdsy4`）。
+- 推移: Wave 4 `69/1000`（`foundation-qemu-bp=420/1000`）→ Wave 6 `85/1000`（`565/1000`）→ `kotoba#1440` `89/1000` → `kotoba#1441/#1442` **`103/1000`**（`570/1000`）。
+- 解消した文書ドリフト: `maturity-data.mts` 冒頭の `69/1000` 表記、および `lang/aiueos-aosp-compat-ontology.kotoba` の `forbidden-claim` / `claim` 見出しに残っていた `89/1000`・`911 bp` 表記を `103/1000`・`897 bp` へ揃えた。数値フィールドは不変。
+
+#### 上流マージ済み PR 監査（すべてスコア変更なし）
+
+- **`kotoba-lang/amu`**:
+  - `#1910` (`a4c3bed6b`, 2026-12-22, `KOTOBA-999`): AArch64 固定長ベクタ読み出しの即値 `ADD` 置換検証器 + `kotoba999-amu1910-f1-f2-f3-fixedpoint-20261222.json`（`amu-s1` / `amu-s4` の `stateRef` に記録）。
+  - `#1976` (`0061f0c9`, ADR 0427 part A): `amu-x86-uefi-pe32-application` は part B/C が未マージのため `in-progress` 維持。
+  - `#1977` (`b0e2fba2`, ADR 0428): `amu-s4` レバー 4 記録済み。
+  - `#2049` (`d7254d11e`, 2026-12-25): `v0.1.0-preview.4`（ファイル/標準入出力、クロスコンパイル、ADR 0432 インプレース `conj`、大きい map/set）。`x86_64 <= 1.20x` 未達（`#2050` open）・`native-product.json` 未適格のためスコア不変。
+  - `#2051` (`bf3a44ef3`, 2026-12-27, `KOTOBA-1102`): `tools/typed-mts/` のみ（`seed/` 無変更）、`@osdk/client@2.107.0` 検証証跡（`kotoba-lang#1057` 同期済み）。
+- **`kotoba-lang/kotoba`**: `#1450`（GHSA-941）・`#1451`（`os-cfree-pmm-vmm` 部分スライス）は記録済み。新規に **`#1466`** (`80c00a4bb`, `aiueos#108` C スケジューラのタイマーマスク時ロック保持者保護 + `aiueos#321` QEMU UEFI リトライ前の ESP 復元) と **`#1467`** (`dcee7880d`, `aiueos#149` CI でのカーネルオブジェクト再現ラチェット `134/161` on `ce982703` / `151/161` on `07231151a`, `6/6` 改ざん拒否) を `gap-toc.mts`・`maturity-data.mts` に追記（いずれも C-TCB/来歴確認のためスコア不変）。
+- **`kotoba-lang/aiueos`**: `#553`（Gate K ベースライン）・`#554`（`e8f524469`, KOTOBA-1048/1049 W^X/SMP/TCB/IPC 検証器）・`#555`（`c41e2ebd0`, Gate K K5–K9 参照 `31/0/7`）・`#556`（`c906c6af9`, K4 Green-Cross 経路表厳格化）・`#557`（`540ac5f1a`, AIUEOS 主体 Gate K `2/0/58`）を `os-cts-vts-full` へ記録（スコア不変）。
+
+#### 現行 `gap-toc.mts` Agent 経路（18 ノード）と `requiresOwner` 境界
+
+- **並列実行可能な先頭 2 ノード（`parallelSafe=true`, `blockedBy=[]`）**:
+  1. `amu-s4-opt-regalloc-release-cli-qual` `[amu]` (`in-progress`, `cost=14`, `engDelta=+2.53`, `w=5.53`)
+  2. `amu-x86-uefi-pe32-application` `[amu]` (`in-progress`, `cost=10`, `engDelta=0`, `w=24.08`, parts B/C open)
+- **前提待ちの直列 OS レーン（`parallelSafe=false`）**:
+  3. `os-uefi-pe32-boot` (`blockedBy: amu-x86-uefi-pe32-application`)
+  4. `os-cfree-pmm-vmm` (`blockedBy: os-uefi-pe32-boot`)
+  5. `os-avb2-ab-kvm` (`blockedBy: os-uefi-pe32-boot`)
+  6. `os-smp-sched-syscall` (`blockedBy: os-cfree-pmm-vmm`)
+  7. `os-binder-ashmem` (`blockedBy: os-cfree-pmm-vmm, os-smp-sched-syscall`)
+  8. `os-selinux-keymint` (`blockedBy: os-binder-ashmem`)
+  9. `os-virtio-e1000e` (`blockedBy: os-smp-sched-syscall`)
+  10. `os-vfs-proc-sys-dev` (`blockedBy: os-smp-sched-syscall, os-virtio-e1000e`)
+  11. `os-init-netstack` (`blockedBy: os-vfs-proc-sys-dev`)
+  12. `os-bionic-linker` (`blockedBy: os-smp-sched-syscall`)
+  13. `os-zygote-art-apk` (`blockedBy: os-binder-ashmem, os-bionic-linker, os-selinux-keymint`)
+  14. `os-treble-hal` (`blockedBy: os-binder-ashmem, os-selinux-keymint, os-virtio-e1000e`)
+  15. `os-system-server` (`blockedBy: os-binder-ashmem, os-init-netstack, os-treble-hal, os-zygote-art-apk`)
+  16. `os-webview` (`blockedBy: os-treble-hal, os-zygote-art-apk`)
+  17. `os-awai-apps` (`blockedBy: os-selinux-keymint, os-system-server, os-webview, os-zygote-art-apk`)
+  18. `os-ext-native-libs` (`blockedBy: os-bionic-linker`)
+- **`requiresOwner: true` 隔離ノード（計 14 件、経路外・非計上）**:
+  - `amu-adr0400-port-allowlist` (`class=a`, `owner-hold`)
+  - `amu-s2-l1-android-physical` (`class=b`, `hardware-power-and-cabling`)
+  - `amu-s2-l1-ios` (`class=b`, `credential-provisioning`)
+  - `amu-s2-l1-windows-pe32` (`class=c`, `external-contract-or-submission`)
+  - `amu-s6-7735hs-physical-boot-signoff` (`class=b`, `hardware-power-and-cabling`)
+  - `amu-s7-external-compiler-slo` (`class=c`, `contact-individual`)
+  - `lang-s2-marketplace-publish` (`class=b`, `credential-provisioning`)
+  - `lang-s3-kotoba-989-io-registry-envelopes` (`class=b`, `credential-provisioning`)
+  - `lang-s4-d6-external-human-study` (`class=c`, `contact-individual`)
+  - `lang-s5-external-ecosystem-slo` (`class=c`, `contact-individual`)
+  - `os-aarch64-baremetal-boot` (`class=b`, `hardware-power-and-cabling`)
+  - `os-o2-7735hs-p5-baremetal-boot` (`class=b`, `hardware-power-and-cabling`)
+  - `os-o5-external-fleet-ota-slo` (`class=c`, `contact-individual`)
+  - `os-vendor-bsp-7735hs` (`class=b`, `hardware-power-and-cabling`)
+- **Owner 依存により隔離（2 件）**: `os-asm-free-entry`, `os-cts-vts-full`
+- **得点 0 の未経路ノード（1 件）**: `os-cometq-7735hs-inventory`
 
 ### KOTOBA-1045 os-uefi-pe32-boot は amu 待ち（新ノード `amu-x86-uefi-pe32-application`）
 
@@ -340,11 +411,11 @@
 ### 2026-12-16 オーナー常設判断ルール（`owner-gates-policy.mts`）と KOTOBA-296 の分離
 
 - 2026-12-16 発効の [`owner-gates-policy.mts`](https://github.com/com-junkawasaki/west-manifest/blob/main/docs/process-cycle/ontology/gemini-policy.mts) 常設決定（`KOTOBA-296`, `KOTOBA-1036`, `KOTOBA-238`, `AWAI-18`, `KOTOBA-262`, `KOTOBA-164`, `KOTOBA-154`, `KOTOBA-160`）により、保有実機（`gad`・7735HS・登録済み Android 実機）での検証・受入実行、再現手順・生データ・ハッシュ付きベンチマーク公開、ならびに決定論的受入条件に基づくオントロジ制御の ADR / L1 デバイス記録更新は常設承認された（Hermes 依存は恒久禁止）。
-- ただし、**事前承認（実行権）と完了証明（スコア計上）は厳格に分離**する。AMD Ryzen 7 7735HS 上で互換性・イメージハッシュ・停止条件・ロールバック経路を検証した物理 P5 署名レシートが実際に封印されるまでは、`physicalP5Verified: false`・`strictHardwareVerified: false`・`hardwareGateScore: 0`・`hardwareValidationSignoff: 0`・`hardwareDrivers: 14 <= 15` を引き続き厳格維持する。
+- ただし、**事前承認（実行権）と完了証明（スコア計上）は厳格に分離**する。AMD Ryzen 7 7735HS 上で互換性・イメージハッシュ・停止条件・ロールバック経路を検証した物理 P5 署名レシートが実際に封印されるまでは、`physicalP5Verified: false`・`strictHardwareVerified: false`・`hardwareGateScore: 0`・`hardwareValidationSignoff: 0`・`hardwareDrivers: 15 <= 15` を引き続き厳格維持する。
 
 ### 残存 `requiresOwner` / 物理実機封印ゲート
 
-1. **物理 AMD Ryzen 7 7735HS P5 実機ブート封印 (`KOTOBA-1036` / `KOTOBA-296`)**: `strictHardwareVerified: false`, `hardwareGateScore: 0`, `hardwareValidationSignoff: 0`, `hardwareDrivers: 14 <= 15`, `physicalScorePct=0`。`owner-gates-policy.mts` により検証実行自体は常設承認済みだが、実際の物理 7735HS P5 署名レシート（デバイス・ハッシュ・ロールバック確認・第三者 readback）が封印されるまでスコア上限を維持。
+1. **物理 AMD Ryzen 7 7735HS P5 実機ブート封印 (`KOTOBA-1036` / `KOTOBA-296`)**: `strictHardwareVerified: false`, `hardwareGateScore: 0`, `hardwareValidationSignoff: 0`, `hardwareDrivers: 15 <= 15`, `physicalScorePct=0`。`owner-gates-policy.mts` により検証実行自体は常設承認済みだが、実際の物理 7735HS P5 署名レシート（デバイス・ハッシュ・ロールバック確認・第三者 readback）が封印されるまでスコア上限を維持。
 2. **D6 外部人間ユーザー検証 (`>= 3` 名)**: `externalUserValidation: 12`（`docs/user-validation.edn` にて独立外部人間 3 名以上による 4 タスク検証が必要、オントロジ定義の撤回可能オプトインのみ・エージェント代理不可、`KOTOBA-154` / `KOTOBA-164`）。
 3. **外部本番 SLO / 独立リリース適格化**: `ecosystemProductionSlo: 8`・`releaseEcosystemSlo: 18`（`native-product.json` qualified フラグ `false`）・`externalProductionSlo: 8`。
 
@@ -361,12 +432,12 @@
 
 - [`ontology.mts`](ontology.mts): Palantir OSDK ObjectType / LinkType / ActionType スキーマおよび型定義
 - [`maturity-data.mts`](maturity-data.mts): 3 領域 × 8 次元（1,000 bp）・計 30 対象（対象 3 + 比較 27）・TOC/Dijkstra ロードマップ・7735HS 確定仕様
-- [`compute.mts`](compute.mts): デュアルスコア計算・TOC ボトルネック・Dijkstra 最短工数経路・リポジトリ整合性検証（`lang/surface-status.edn`, `native/native.json` stdlib 12 スイート + ツーリング 2 スイート, `tools/kotoba-pkg-registry.mts` & `tools/kotoba-fmt-lint.mts` & `tools/kotoba-conformance-runner.mts` & `tools/kotoba-async-io-host.mts` & `tools/kotoba-d6-slo-kit.mts` 実在確認, `lang/aiueos-aosp-compat-ontology.kotoba`, `docs/maturity.md`）
+- [`compute.mts`](compute.mts): デュアルスコア計算・TOC ボトルネック・Dijkstra 最短工数経路・リポジトリ整合性検証（`lang/surface-status.edn`, `native/native.json` stdlib 13 スイート + ツーリング 2 スイート, `tools/kotoba-pkg-registry.mts` & `tools/kotoba-fmt-lint.mts` & `tools/kotoba-conformance-runner.mts` & `tools/kotoba-async-io-host.mts` & `tools/kotoba-d6-slo-kit.mts` 実在確認, `lang/aiueos-aosp-compat-ontology.kotoba`, `docs/maturity.md`）
 - [`network-maturity.mts`](network-maturity.mts) / [`network-maturity.test.mts`](network-maturity.test.mts): Network maturity の提案専用モジュール（`codex:KOTOBA-1045`、`proposalOnly: true`、`dataIsNotAuthority: true`）。正本の Kotoba / Amu / AIUEOS の重み・スコア・`compute.mts` の式・`maturity-data.mts` は一切変更しない。10 次元（`murakumo-fleet-live` / `murakumo-model-readiness` / `kusanagi-single-node-engine` / `inga-consensus-core` / `engi-gossip-warrants` / `grant-dango-delegation` / `torihiki-exchange-state` / `kotobase-control-plane` / `independent-multi-operator` / `network-physical-and-slo`）を、観測レシート（PR・SHA・日付・live probe）付きで保守的に採点し、fail-closed（欠損・陳腐化・未来レシート、`requiresOwner` の正スコア、hypothesis の上限超過を拒否）で算術平均・厳密幾何平均（0 次元があれば 0）・床付き診断幾何平均・オーナーゲート数・陳腐化レシート検査を決定論的に返す。canonical location は `network-maturity.mts` の `NETWORK_COMPONENT_LOCATIONS` が正本である。`ingaCore` / `engi` / `grant` / `dango` / `kotobaProtocol` は退役した独立リポジトリではなく `kotoba-lang/kotoba` の `lib/kotoba.*` 配下にあり、Kusanagi（推論エンジン）は `kotoba-lang/kusanagi`、Murakumo（ネットワーク）は `kotoba-lang/murakumo` と `network-awai/cloud-murakumo`（`api.murakumo.cloud` / x402 D1）と `network-awai/cloud-murakumo-api`（kotobase.net 背後の CF Worker cljs API）と `network-awai/app-murakumo`、Yamata（フリートルーター）は `network-awai/app-itonami-yamata`、Torihiki は `kotoba-lang/torihiki`、Kotobase 制御面は `network-awai/kotobase-control-plane` である。
 - [`network-maturity.test.mts`](network-maturity.test.mts): 再計算の決定性、オーナーゲートの隔離、レシート欠損・陳腐化・未来・範囲外スコア・hypothesis 膨張の fail-closed 負例、正本スコア非変更
-- [`gap-toc.mts`](gap-toc.mts): 残ギャップのオントロジー（KOTOBA-1045, item 1172）。`GapNode`（スタック・次元別デルタ・工数・リポジトリとロックファイル・前提・状態・オーナーゲート）を `maturity-data.mts` のロードマップと `scoreVector`、`lang/aiueos-aosp-compat-ontology.kotoba` の 36 CompatSurface（残り 915 bp を次元ごとの余地に按分）から導出し、CRT / EC / FRT / NBR / PRT / TT を `GapNode` に結び付け、ADR-0012 型の多経路 Dijkstra（重み = 工数 ÷ 得点、待ち・競合ペナルティ付き）で agent 経路・並列レーン・スタック別上限・オーナーのみが供給できる点数を計算する。オーナーゲート付きノードと、それを推移的に前提とするノードは経路に載らず、点数にも数えない。KOTOBA-296 の上限（hardwareDrivers <= 15、hardwareGateScore = 0）は経路上でも維持する。提案専用で、権限を与えず、`maturity-data.mts` の点数も変えない
-- 設計判断オブジェクト（`computeDesignDecisions`、オーナー 2026-12-18 常設指示「常に設計判断は オントロジー化して、score を計算して判断」）: west-manifest `design-decision-policy.mts`（#403、2026-12-18.1）の `DesignDecisionInput` 形状で出力する。design-default 基準の 0..10 整数スコアは、gap モデルの選択肢別指標（agent が数えられる Eng/Full 点、数えない点、工数、リスク、オーナーゲート区分）から固定写像 `canonicalScores` で導出し、重み付き合計の一意最大を採る。4 判断: (1) Wave 7 目標 = 再計算した agent 上限（Kotoba 97.01 / Amu 97.96 / AIUEOS 74.06 Eng、オーナーゲート分は別管理で非計上）、(2) amu 静的 SIR 容量 589824 -> 655360 承認（`compiler-static-capacity-raise`、agent 規則判断）、(3) ADR 0400 ポート許可リストは当面変更なし（owner-hold）、(4) amu-s2 を agent ノード（aarch64+SMP MMIO、Wasm32）とオーナーゲート L1 ノード（Windows c、iOS b、Android 実機 b）に分割
-- [`gap-toc.test.mts`](gap-toc.test.mts): 再計算の決定性、オーナーゲートの隔離（注入テストを含む）、前提順序、KOTOBA-296 非膨張、911 bp 按分の厳密性、`classifyGate` の写し、TOC ツリーの参照整合性
+- [`gap-toc.mts`](gap-toc.mts): 残ギャップのオントロジー（KOTOBA-1045, item 1172）。`GapNode`（スタック・次元別デルタ・工数・リポジトリとロックファイル・前提・状態・オーナーゲート）を `maturity-data.mts` のロードマップと `scoreVector`、`lang/aiueos-aosp-compat-ontology.kotoba` の 36 CompatSurface（残り 897 bp（strict 103/1000 bp）を次元ごとの余地に按分）から導出し、CRT / EC / FRT / NBR / PRT / TT を `GapNode` に結び付け、ADR-0012 型の多経路 Dijkstra（重み = 工数 ÷ 得点、待ち・競合ペナルティ付き）で agent 経路・並列レーン・スタック別上限・オーナーのみが供給できる点数を計算する。オーナーゲート付きノードと、それを推移的に前提とするノードは経路に載らず、点数にも数えない。KOTOBA-296 の上限（hardwareDrivers <= 15、hardwareGateScore = 0）は経路上でも維持する。提案専用で、権限を与えず、`maturity-data.mts` の点数も変えない
+- 設計判断オブジェクト（`computeDesignDecisions`、オーナー 2026-12-18 常設指示「常に設計判断は オントロジー化して、score を計算して判断」）: west-manifest `design-decision-policy.mts`（#403、2026-12-18.1）の `DesignDecisionInput` 形状で出力する。design-default 基準の 0..10 整数スコアは、gap モデルの選択肢別指標（agent が数えられる Eng/Full 点、数えない点、工数、リスク、オーナーゲート区分）から固定写像 `canonicalScores` で導出し、重み付き合計の一意最大を採る。4 判断: (1) Wave 7 目標 = 再計算した agent 上限（現在値 Kotoba 94.78 / Amu 97.96 / AIUEOS 73.87 Eng；判断当時 97.01 / 97.96 / 74.06、オーナーゲート分は別管理で非計上）、(2) amu 静的 SIR 容量 589824 -> 655360 承認（`compiler-static-capacity-raise`、agent 規則判断）、(3) ADR 0400 ポート許可リストは当面変更なし（owner-hold）、(4) amu-s2 を agent ノード（aarch64+SMP MMIO、Wasm32）とオーナーゲート L1 ノード（Windows c、iOS b、Android 実機 b）に分割
+- [`gap-toc.test.mts`](gap-toc.test.mts): 再計算の決定性、オーナーゲートの隔離（注入テストを含む）、前提順序、KOTOBA-296 非膨張、897 bp 按分の厳密性、`classifyGate` の写し、TOC ツリーの参照整合性
 - [`maturity.test.mts`](maturity.test.mts): 正例・Wave 1–7 証拠整合性・リポジトリ整合性・ロードマップ上限 (`<= 100`)・Fail-Closed 負例テスト（重み != 1000 bp、スコア範囲外、KOTOBA-296 混同 3 種、Dijkstra 非正工数、依存循環）
 
 ```text
