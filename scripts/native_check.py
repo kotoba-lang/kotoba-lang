@@ -5,7 +5,9 @@ Hosted CI tooling (AGENTS.md, JUN-974). It fetches the inputs pinned in
 native/native.json (amu's Linux CLI `amuLinux` for required `native-typed` on
 Ubuntu, or macOS CLI `amu` for non-required `native-typed-macos`, plus the
 libraries the sources require), verifies every sha256, writes a KSL2 lock per
-test with scripts/native_lock.py, then asks amu to `check` and `run` it. A
+test with scripts/native_lock.py, then asks amu to `check` and `run` it (on
+Linux, `amu run` passes `--time-limit 60` so slower Ubuntu runners do not hit
+the 5-second default interactive CPU limit on `aiueos_aosp_gap_test`). A
 test's `main` returns its failure count. Every verdict is amu's; nothing falls
 back to the oracle under oracle/.
 
@@ -104,10 +106,12 @@ def stage_spec_markdown(work, spec_md):
     return root
 
 
-def echo_first(cli, entry, lock, staged):
+def echo_first(cli, entry, lock, staged, plat='macos'):
     """Run amu's diagnostic entry and echo the item it names."""
-    run = subprocess.run([str(cli), 'run', str(entry), '--source-lock', str(lock)],
-                         capture_output=True, text=True, timeout=900)
+    cmd = [str(cli), 'run', str(entry), '--source-lock', str(lock)]
+    if plat == 'linux':
+        cmd += ['--time-limit', '60']
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
     text = (run.stdout + run.stderr).strip().splitlines()
     try:
         code = int(text[-1])
@@ -308,8 +312,10 @@ def main():
         check_text = (check.stdout + check.stderr).strip()
         run_text = ''
         if check_text == 'ok':
-            run = subprocess.run([str(cli), 'run', str(entry), '--source-lock', str(lock)],
-                                 capture_output=True, text=True, timeout=900)
+            run_cmd = [str(cli), 'run', str(entry), '--source-lock', str(lock)]
+            if plat == 'linux':
+                run_cmd += ['--time-limit', '60']
+            run = subprocess.run(run_cmd, capture_output=True, text=True, timeout=900)
             run_text = (run.stdout + run.stderr).strip()
         ok = check_text == 'ok' and run_text == '0'
         failed += 0 if ok else 1
@@ -320,7 +326,7 @@ def main():
             subprocess.run([sys.executable, '-I', str(ROOT / 'scripts/native_lock.py'), str(first),
                             *[x for r in roots for x in ('--root', str(r))], '--out', str(first_lock)],
                            check=True)
-            detail = ' | ' + echo_first(cli, first, first_lock, staged)
+            detail = ' | ' + echo_first(cli, first, first_lock, staged, plat)
         annotate('notice' if ok else 'error', f'native {name}',
                  f'check: {check_text[:600]} | run (failure count): {run_text[:300]}{detail}')
         results.append(dict(test=test, check=check_text, run=run_text, ok=ok))
