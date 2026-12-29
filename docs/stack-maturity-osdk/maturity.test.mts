@@ -5,9 +5,12 @@
 //   node --test docs/stack-maturity-osdk/maturity.test.mts
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { parsePureSForms, sformNodeToJs } from "../../tools/sonzai-sdk.mts";
 
 import {
   computeDijkstraRoadmap,
@@ -312,6 +315,60 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.equal(fullReport.asOf, "2026-12-18");
     assert.equal(fullReport.domains.length, 3);
     assert.equal(fullReport.repoConsistency.ok, true);
+  });
+
+  it("keeps native aiueos_aosp_gap.kotoba 1:1 with lang/aiueos-aosp-compat-ontology.kotoba (zero drift)", () => {
+    const oacSrc = readFileSync(join(repoRoot, "lang/aiueos-aosp-compat-ontology.kotoba"), "utf8");
+    const oacTop = sformNodeToJs(parsePureSForms(oacSrc)[0]!) as unknown[];
+    const layers: Array<{ id: string; code: string }> = [];
+    const surfaces: Array<{ id: string; props: Record<string, unknown> }> = [];
+    for (const f of oacTop) {
+      if (!Array.isArray(f) || f[0] !== "instance") continue;
+      const props = Object.fromEntries((f.slice(3) as unknown[][]).map((c) => [String(c[0]), c[1]]));
+      if (f[1] === ":aiueos/SubsystemLayer") {
+        layers.push({ id: String(f[2]), code: String(props[":layer-code"]) });
+      } else if (f[1] === ":aiueos/CompatSurface") {
+        surfaces.push({ id: String(f[2]), props });
+      }
+    }
+    const layerIdx = new Map(
+      [...layers].sort((a, b) => a.code.localeCompare(b.code)).map((l, i) => [l.id, i]),
+    );
+    const sidIdx = new Map(surfaces.map((s, i) => [s.id, i]));
+    const milestoneNum: Record<string, number> = { ":m1": 1, ":m2": 2, ":m3": 3, ":m4": 4, ":m5": 5 };
+    const expected = surfaces.map(({ props: p }) => [
+      layerIdx.get(String(p[":layer-ref"])),
+      p[":surface-weight-bp"],
+      p[":strict-compat-bp"],
+      p[":foundation-qemu-bp"],
+      p[":otehon-project-count"],
+      p[":gap-kind"],
+      p[":selfhost-c-free"],
+      p[":isa-x86-64-state"],
+      p[":isa-aarch64-state"],
+      p[":effort-cost"],
+      p[":risk-weight"],
+      milestoneNum[String(p[":milestone"])],
+      ((p[":depends-on"] as unknown[]) ?? []).map((dep) => sidIdx.get(String(dep))),
+    ]);
+
+    const nativeSrc = readFileSync(join(repoRoot, "native/src/kotoba/lang/aiueos_aosp_gap.kotoba"), "utf8");
+    const matchA = /\(defn- canonical-surfaces-a \[\] :document\s+\(document-edn-read\s+"([\s\S]*?)"\)\)/.exec(nativeSrc);
+    const matchB = /\(defn- canonical-surfaces-b \[\] :document\s+\(document-edn-read\s+"([\s\S]*?)"\)\)/.exec(nativeSrc);
+    assert.ok(matchA && matchB, "expected canonical-surfaces-a and canonical-surfaces-b in aiueos_aosp_gap.kotoba");
+    const actual = [
+      ...(sformNodeToJs(parsePureSForms(matchA[1]!)[0]!) as unknown[][]),
+      ...(sformNodeToJs(parsePureSForms(matchB[1]!)[0]!) as unknown[][]),
+    ];
+
+    assert.equal(actual.length, 36);
+    assert.deepEqual(actual, expected);
+    const sum = (idx: number) => actual.reduce((acc, row) => acc + Number(row[idx]), 0);
+    assert.equal(sum(1), 1000);
+    assert.equal(sum(2), 103);
+    assert.equal(sum(3), 570);
+    assert.equal(sum(1) - sum(2), 897);
+    assert.equal(sum(4), 1264);
   });
 });
 
