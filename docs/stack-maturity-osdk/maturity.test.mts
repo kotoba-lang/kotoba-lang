@@ -214,6 +214,21 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "observed.serialSha256",
       "inventory.imageSha256",
       "observed.imageSha256",
+      "aiueos#559 (30006f06d",
+      "bafyreiaaxpipbtqhx7ljaf7hgfrwcxqhqooehgae7uenrkizzk6gdq4fym",
+      "bafyreiglv5qz3wzi5j7wlveacxi6vsk4op74s5ymkohllmoaowg7hxkpy4",
+      "24 child receipts",
+      "9/0/1",
+      "GLES 196609",
+      "Seccomp=2",
+      "docs/schemas/7735hs-cometq-owner-inventory.template.json",
+      "aiueos#144/#148/#320/#406",
+      "a6116ec6b",
+      "kotoba#1485 (c0bb0c1b",
+      "checks=206",
+      "602,512 B",
+      "99.83%",
+      "14/14 mutants trapped",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
