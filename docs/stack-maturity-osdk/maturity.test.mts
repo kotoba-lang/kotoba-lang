@@ -269,6 +269,19 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "bafyreif7je5ai6ag7oxm7movizeouzsxizp7nm3ksz5f6jd44exqjvne7u",
       "162/162 tests",
       "9/9 receipt checks green",
+      "aiueos#561 (be55dec4a5465bee051ee66ecc9287648d1e4f67",
+      "docs/evidence/aiueos-ghsa-triage-20261229.json",
+      "aa2c8d9426f888c3df5028aefa21e371b9c963fd61b0a6ff36a0e818b1fe3603",
+      "bafyreidmltgufaqagwhru3f6csr6adt67cerncii3zxyine5dwzrwq3wvm",
+      "165/165 pass on gad",
+      "0 live in aiueos",
+      "GHSA-ggpq-3qpq-qpjq",
+      "kotoba#1036",
+      "9 still live upstream in kotoba-lang/kotoba",
+      "High 3 TLS 1.3",
+      "Medium 4 DHCP/TCP/DNS/ECDSA",
+      "Low 2 WM/Virtio",
+      "proposal-only with zero external disclosure and zero advisory state mutation",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
