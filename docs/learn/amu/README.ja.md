@@ -8,7 +8,7 @@ Amu は、プログラムをデータとして検査してからネイティブ�
 
 ## 最初に動かす
 
-Apple Silicon Mac に Homebrew でプレビュー版（`v0.1.0-preview.4`、SHA-256 検証のみ・未署名・未公証）を入れ、`42` を返すプログラムを実行します:
+Apple Silicon Mac に Homebrew でプレビュー版（`v0.1.0-preview.5`、SHA-256 検証のみ・未署名・未公証）を入れ、`42` を返すプログラムを実行します:
 
 ```sh
 brew install kotoba-lang/kotoba/amu
@@ -20,21 +20,23 @@ amu check /tmp/hello.kotoba
 amu run /tmp/hello.kotoba
 ```
 
-順に `ok` と `42` が出ます。`curl`（約 2.3 MB）と Linux x86_64 静的 ELF64 の手順は [v0.1.0-preview.4 Release](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.4) を参照してください。[全例の観測手順と結果](examples/README.ja.md) も用意しています。
+順に `ok` と `42` が出ます。`curl`（約 2.3 MB）と Linux x86_64 静的 ELF64 の手順は [v0.1.0-preview.5 Release](https://github.com/kotoba-lang/amu/releases/tag/v0.1.0-preview.5) を参照してください。[全例の観測手順と結果](examples/README.ja.md) も用意しています。
 
 ## 現行の実測値（Apple M4、中央値）
 
 再現手順・生データ・ハッシュが公開済みのベンチマーク値のみを条件つきで掲載しています。遅い条件も同じ表に並べています。
 
-| 条件（Apple M4、24 回の中央値） | Amu preview.4 | Apple Clang 17 | rustc 1.98 | 出典（`kotoba-lang/amu`） |
+| 条件（Apple M4、24 回の中央値） | Amu preview.5 | Apple Clang 17 | rustc 1.98 | 出典（`kotoba-lang/amu`） |
 |---|---|---|---|---|
-| 4 ファイルを最適化して最初から作る（`refactor-suite`、`clang -O2`、`rustc -O`） | 116.0 ms | 221.1 ms | 265.2 ms | [preview4-20261226](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) |
-| 同、1 ファイルを変えた後（`make` と `clang -O0`、最適化なしの `cargo`） | 54.4 ms | 53.8 ms | 108.1 ms | 同上 |
-| 同、変更なし（`make`、`cargo`） | 5.5 ms | 5.8 ms | 108.3 ms | 同上 |
-| **遅い**: 4 ファイルを最初から、Clang は最適化なし | 116.0 ms | 85.7 ms | 117.5 ms | 同上 |
-| **遅い**: 呼び合う関数を 1,024 個入れた 1 ファイル（`clang -O2`、`rustc -O`） | 215.5 ms | 75.2 ms | 205.9 ms | 同上 |
-| **遅い**: `refactor-suite` を動かす | 15.2 ms、48 MiB | 6.3 ms、1.8 MiB | 6.7 ms、2.2 MiB | 同上 |
-| **遅い**: Embench にならった 19 個の小さな計算（C `-O2` 比） | Apple M4 で 1.3655 倍、x86-64（AMD Ryzen AI Max+ 395）で 1.5729 倍 | 1 倍 | — | 同上 |
+| 4 ファイルを最適化して最初から、キャッシュなし（`refactor-suite`、`clang -O2`） | 89.0 ms | 207.0 ms | —（preview.4: 265.2 ms） | [preview5-20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview5-20261225) |
+| 4 ファイルを最適化して最初から（preview.4、`rustc -O` 比較） | 116.0 ms（preview.4） | 221.1 ms | 265.2 ms | [preview4-20261226](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) |
+| 同、1 ファイルを変えた後（`make` と `clang -O0`、最適化なしの `cargo`） | 54.4 ms（preview.4） | 53.8 ms | 108.1 ms | 同上 |
+| 同、変更なし（`make`、`cargo`） | 5.5 ms（preview.4） | 5.8 ms | 108.3 ms | 同上 |
+| **遅い**: 4 ファイルを最初から（キャッシュなし）、Clang は最適化なし | 89.0 ms | 79.3 ms | — | [preview5-20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview5-20261225) |
+| **遅い**: 呼び合う関数を 1,024 個入れた 1 ファイル（`clang -O2`、`rustc -O`） | 215.5 ms（preview.4） | 75.2 ms | 205.9 ms | [preview4-20261226](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview4-20261226) |
+| **遅い**: `refactor-suite` を動かす | 12.2 ms、48.2 MB（2.806 倍） | 4.3 ms、1.8 MB | — | [preview5-20261225](https://github.com/kotoba-lang/amu/tree/main/docs/benchmarks/preview5-20261225) |
+| **遅い**: Embench にならった 19 個の小さな計算（C `-O2` 比） | Apple M4 で 1.2935 倍、x86-64（AMD Ryzen AI Max+ 395）で 1.5460 倍 | 1 倍 | — | 同上 |
+| **遅い**: `top`（10 MB テキスト、24 回） | M4 で 240.5 ms（76.5 MB）、Linux で 281.8 ms（82.4 MB） | M4 で 68.8 ms、Linux で 24.9 ms | —（Python: 218.0 ms / 172.4 ms） | 同上 |
 
 **定数を足すだけの最適化にも、証明できることがあります。** 64ビット符号付き整数の最大値に 1 を足したらどうなるでしょうか。[Lean の証明](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) で、同じ基本ブロック内の定数加算を結果に置き換えても、桁あふれを含めて値が保たれることを確かめられます。証明の対象はこの SIR の規則一つです。
 
