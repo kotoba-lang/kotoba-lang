@@ -2,27 +2,37 @@
 """Check and run the native typed tests under native/ (KOTOBA-1017).
 
 Hosted CI tooling (AGENTS.md, JUN-974). It fetches the inputs pinned in
-native/native.json (amu's macOS CLI and the libraries the sources require),
-verifies every sha256, writes a KSL2 lock per test with scripts/native_lock.py,
-then asks amu to `check` and `run` it. A test's `main` returns its failure
-count. Every verdict is amu's; nothing falls back to the oracle under oracle/.
+native/native.json (amu's Linux CLI `amuLinux` for required `native-typed` on
+Ubuntu, or macOS CLI `amu` for non-required `native-typed-macos`, plus the
+libraries the sources require), verifies every sha256, writes a KSL2 lock per
+test with scripts/native_lock.py, then asks amu to `check` and `run` it. A
+test's `main` returns its failure count. Every verdict is amu's; nothing falls
+back to the oracle under oracle/.
 
-  native_check.py --work DIR            fetch the pinned inputs into DIR
-  native_check.py --work DIR --amu-dir D  use an existing amu tree D instead
+  native_check.py --work DIR [--platform auto|linux|macos]
+  native_check.py --work DIR --amu-dir D [--platform auto|linux|macos]
 
 native/native.json "refusals" lists sources amu must REFUSE: `check` has to
 exit non-zero and name the expected error code. The verdict is still amu's;
 this script only compares amu's code with the one recorded beside the case.
 
-native/native.json "compileCases" (KOTOBA-1045 amu-s5) are compiled by the pinned
-CLI with --dwarf and --cache-dir: the first compile must store a cache entry,
-the second must be a cache hit with the same bytes, and a cache entry with one
-flipped byte must be refused with ECACHE. The script reads the ELF amu wrote
-only to confirm it carries DWARF and a PT_GNU_EH_FRAME segment.
+native/native.json "compileCases" (KOTOBA-1045 amu-s5) are compiled with
+--dwarf. On macOS (`amu`, non-required `native-typed-macos`), the CLI also
+runs with --cache-dir: the first compile must store a cache entry, the second
+must be a cache hit with the same bytes, and a cache entry with one flipped
+byte must be refused with ECACHE. On Linux (`amuLinux`, required
+`native-typed`), the CLI compiles twice with --dwarf (under
+KEXE_CAP_RESOURCES_35) and asserts equal bytes and ELF DWARF/PT_GNU_EH_FRAME
+sections; Linux --cache-dir parity is tracked by KOTOBA-1083. The script reads
+the ELF amu wrote only to confirm it carries DWARF and a PT_GNU_EH_FRAME
+segment.
 """
 import argparse
 import hashlib
 import json
+import os
+import platform
+import re
 import subprocess
 import sys
 import urllib.request
@@ -192,6 +202,51 @@ def compile_case(cli, case, work):
                 problems=problems, ok=ok)
 
 
+def compile_case_linux(cli, case, work):
+    """Compile twice with --dwarf on Linux (under KEXE_CAP_RESOURCES_35) and check determinism + ELF DWARF."""
+    entry = (ROOT / case['entry']).resolve()
+    name = Path(case['entry']).stem
+    case_dir = (work / 'compile' / name).resolve()
+    case_dir.mkdir(parents=True, exist_ok=True)
+    roots = list(dict.fromkeys([str(ROOT.resolve()), str(case_dir)]))
+    env = {**os.environ, 'KEXE_CAP_RESOURCES_35': ':'.join(roots)}
+    outs, texts = [], []
+    for i in (1, 2):
+        out = (case_dir / f'{name}-{i}.so').resolve()
+        out.unlink(missing_ok=True)
+        cmd = [str(cli), 'compile', str(entry), '--target', case['target'],
+               '--artifact', case['artifact'], '--dwarf', '--output', str(out)]
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=900)
+        texts.append((r.stdout + r.stderr).strip())
+        outs.append(out.read_bytes() if r.returncode == 0 and out.is_file() else None)
+    problems = []
+    if outs[0] is None:
+        problems.append('first compile failed or wrote no output')
+    if outs[1] is None:
+        problems.append('second compile failed or wrote no output')
+    deterministic = outs[0] is not None and outs[1] is not None and outs[0] == outs[1]
+    if outs[0] is not None and outs[1] is not None and outs[0] != outs[1]:
+        problems.append('second compile bytes differ from first compile')
+    facts = elf_dwarf_facts(outs[0]) if outs[0] else None
+    if not facts or facts['type'] != 3 or facts['machine'] != 62:
+        problems.append('not an x86_64 ET_DYN')
+    else:
+        for sec in ('.debug_info', '.debug_abbrev', '.eh_frame'):
+            if sec not in facts['sections']:
+                problems.append(f'missing {sec}')
+        if not facts['ehFrameHdr']:
+            problems.append('missing PT_GNU_EH_FRAME')
+    ok = not problems
+    annotate('notice' if ok else 'error', f'native compile {name}',
+             f"{' | '.join(texts)} | deterministic={deterministic} | cache=macos-only(KOTOBA-1083)"
+             + ('' if ok else ' | ' + '; '.join(problems)))
+    return dict(entry=case['entry'], target=case['target'], first=texts[0], second=texts[1],
+                deterministic=deterministic, cacheChecked=False,
+                cacheNote='Linux --cache-dir parity tracked by KOTOBA-1083; covered by native-typed-macos',
+                sections=facts and facts['sections'], ehFrameHdr=bool(facts and facts['ehFrameHdr']),
+                problems=problems, ok=ok)
+
+
 def annotate(level, title, message):
     message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
     print(f'::{level} title={title}::{message}', flush=True)
@@ -201,11 +256,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--work', type=Path, required=True)
     p.add_argument('--amu-dir', type=Path)
+    p.add_argument('--platform', choices=('auto', 'linux', 'macos'), default='auto')
     a = p.parse_args()
+    plat = ('linux' if platform.system() == 'Linux' else 'macos') if a.platform == 'auto' else a.platform
     spec = json.loads((ROOT / 'native/native.json').read_text())
     work = a.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    amu = spec['amu']
+    amu = spec['amuLinux'] if plat == 'linux' else spec['amu']
     if a.amu_dir:
         cli_dir = a.amu_dir.resolve() / amu['dir']
     else:
@@ -213,7 +270,7 @@ def main():
         for name, digest in amu['files'].items():
             fetch(amu['repo'], amu['revision'], f"{amu['dir']}/{name}", digest, cli_dir / name)
         for name in amu['files']:
-            if name.endswith('.macho'):
+            if name.endswith('.macho') or name == amu['cli']:
                 (cli_dir / name).chmod(0o755)
     for name, digest in amu['files'].items():
         if hashlib.sha256((cli_dir / name).read_bytes()).hexdigest() != digest:
@@ -278,7 +335,9 @@ def main():
         check = subprocess.run([str(cli), 'check', str(entry), '--source-lock', str(lock)],
                                capture_output=True, text=True, timeout=900)
         check_text = (check.stdout + check.stderr).strip()
-        ok = check.returncode != 0 and f"seed: {case['code']} " in check_text
+        first_line = check_text.splitlines()[0] if check_text else ''
+        code_re = re.compile(rf'(?:^seed: |:\d+:\d+: ){re.escape(case["code"])} ')
+        ok = check.returncode != 0 and bool(code_re.search(first_line))
         failed += 0 if ok else 1
         annotate('notice' if ok else 'error', f'native refusal {name}',
                  f"expected {case['code']} | exit {check.returncode} | check: {check_text[:600]}")
@@ -286,10 +345,10 @@ def main():
                              check=check_text, ok=ok))
     compiles = []
     for case in spec.get('compileCases', []):
-        row = compile_case(cli, case, work)
+        row = compile_case_linux(cli, case, work) if plat == 'linux' else compile_case(cli, case, work)
         failed += 0 if row['ok'] else 1
         compiles.append(row)
-    (work / 'summary.json').write_text(json.dumps(dict(amu=amu['revision'], results=results,
+    (work / 'summary.json').write_text(json.dumps(dict(platform=plat, amu=amu['revision'], results=results,
                                                        refusals=refusals, compiles=compiles),
                                                   indent=2) + '\n')
     print(json.dumps(dict(results=results, refusals=refusals, compiles=compiles), indent=2))
