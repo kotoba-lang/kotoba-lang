@@ -157,7 +157,8 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(amuRaw.evidenceBasis.includes("amu#1910 (a4c3bed6b"));
     assert.ok(amuRaw.evidenceBasis.includes("amu#2049 (d7254d11e"));
     assert.ok(amuRaw.evidenceBasis.includes("amu#2051 (bf3a44ef3"));
-    for (const needle of ["amu#2053 (1b18b5aa7", "ADR 0433", "11/11 non-UEFI byte-identity", "amu#2055 (c8e7c5f89", "ADR 0434", "5/5 mutants killed", "unblocks os-uefi-pe32-boot"]) {
+    assert.ok(!amuRaw.evidenceBasis.includes("#2050 open"));
+    for (const needle of ["amu#2053 (1b18b5aa7", "ADR 0433", "11/11 non-UEFI byte-identity", "amu#2055 (c8e7c5f89", "ADR 0434", "5/5 mutants killed", "unblocks os-uefi-pe32-boot", "amu#2050 (cac604cad", "v0.1.0-preview.5", "1.5460x", "1.2935x", "amu#2054 (1ec244c06", "KOTOBA-1105"]) {
       assert.ok(amuRaw.evidenceBasis.includes(needle), `amuRaw.evidenceBasis missing ${needle}`);
     }
     assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 51.20 >= 50 (51.00 before amu#1967, 50.79 before amu#1964, 50.01 after amu#1960) (classifyMaturityLevel)
@@ -258,6 +259,14 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "25 child receipts",
       "31/36 oracle surfaces",
       "bafyreigtyx4xyt4vl4nfqvexus2lk7fvmnpev2ajvaoef44353due3mzom",
+      "kotoba#1489 (d3ce9ee67",
+      "o1_selinux_keymint_live.kotoba",
+      "checks=329",
+      "817,432 B",
+      "aiueos_m3_bss_end=0x1dfb00",
+      "99.88%",
+      "20/20 mutants trapped",
+      "bafyreif7je5ai6ag7oxm7movizeouzsxizp7nm3ksz5f6jd44exqjvne7u",
       "162/162 tests",
       "9/9 receipt checks green",
     ]) {
