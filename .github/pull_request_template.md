@@ -18,7 +18,10 @@
 ## Testing & Golden Journey
 - [ ] `node scripts/static-ratchets.mts --check` (all 7 canonical ratchets)
 - [ ] `node --test scripts/static-ratchets.test.mts`
+- [ ] `node --test scripts/affected-tests-cache.test.mts`
+- [ ] `node --test tools/perf-contract-compile.test.mts`
 - [ ] `node --test tools/golden-journeys-v1.test.mts` (`gj-kotoba-01-oac-conformance`, `gj-kotoba-02-compile-sir-kexe`)
+- [ ] `node --test tools/golden-journeys-v1-part2.test.mts` (`gj-kotoba-03-murakumo-route-fallback`, `gj-kotoba-04-capability-conformance`)
 - [ ] Required CI checks green: `native-typed`, `site-release-observation`
 - [ ] OaC conformance / drift checks (when `lang/`, `docs/lang/`, or `scripts/*.bb` change)
 - Verification summary / commands run:
