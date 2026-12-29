@@ -248,6 +248,18 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "99.86%",
       "18/18 mutants trapped",
       "bafyreihm4wdtadnjb35qsiwsmeybvk6qcc4f5pj2pvtivrj2eatvjllfly",
+      "aiueos#560 (764d9a7ff",
+      "8 pass / 4 fail / 0 not-run",
+      "bafyreidlp4a32bvv3uasiyhhzqzoip3itc72mn74kpiv5heizune4xstci",
+      "network.awai.home",
+      "network.awai.store",
+      "network.itonami.app",
+      "Awai FS/WNFS",
+      "25 child receipts",
+      "31/36 oracle surfaces",
+      "bafyreigtyx4xyt4vl4nfqvexus2lk7fvmnpev2ajvaoef44353due3mzom",
+      "162/162 tests",
+      "9/9 receipt checks green",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
