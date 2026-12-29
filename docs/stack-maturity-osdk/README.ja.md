@@ -75,6 +75,9 @@
     - Composite P5: `24` 子レシート、`31/0/5` サーフェス（`docs/evidence/7735hs-p5-readiness-20261216.json`、CID `bafyreiglv5qz3wzi5j7wlveacxi6vsk4op74s5ymkohllmoaowg7hxkpy4`）。
     - Comet Q 10 項目オーナーインベントリ JSON スキーマ／テンプレート: `docs/schemas/7735hs-cometq-owner-inventory.template.json` / `.schema.json`（空テンプレート dry-run は `blocked-unverified-inventory`、`physicalScorePct=0`・`strictHardwareVerified=false`・`hardwareGateScore=0`・`hardwareDrivers<=15`）。
     - `aiueos#144/#148/#320/#406` 2026-12-29 再監査: 4 件すべて `kotoba-lang/kotoba` `main` `a6116ec6b` で未解決継続を確認。
+  - **`#560`**（`764d9a7ff499feef40e14d607c2c1d449e7de5d9`, `2026-12-29T11:32:10Z`, スコア不変）:
+    - Gate K11 Framework/LineageOS 24 & L9 Meiji パリティ検証器（`KOTOBA-1051`/`KOTOBA-1052`, 隔離 Awai OS RC147 `127.0.0.1:6521`）: **`8 pass / 4 fail / 0 not-run`**（`docs/evidence/7735hs-cts-vts-k11-framework-meiji-20261229.json`、CID `bafyreidlp4a32bvv3uasiyhhzqzoip3itc72mn74kpiv5heizune4xstci`；RC147 に欠落する `network.awai.home` / `network.awai.store` / `network.itonami.app` / Awai FS・WNFS マウントを誠実に不合格検出、`os-awai-apps`・`os-system-server`・`os-cts-vts-full` は `open` 維持）。
+    - Composite P5: **`25` 子レシート**、`31/36` オラクルサーフェス（`31/0/5`、`docs/evidence/7735hs-p5-readiness-20261216.json`、CID `bafyreigtyx4xyt4vl4nfqvexus2lk7fvmnpev2ajvaoef44353due3mzom`）、`162/162` テスト・`9/9` レシート検証通過（`physicalScorePct=0`・`strictHardwareVerified=false`・`hardwareGateScore=0`・`hardwareDrivers<=15`・14 `requiresOwner` ノード隔離維持）。
 
 #### 現行 `gap-toc.mts` Agent 経路（17 ノード）と `requiresOwner` 境界
 
