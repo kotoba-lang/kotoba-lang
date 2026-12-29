@@ -777,3 +777,18 @@ test("2026-12-29 aiueos#560 Gate K11 (8/4/0) and P5 25 child receipts sync with 
   for (const s of ["aiueos#560", "network.awai.home", "network.awai.store", "network.itonami.app", "Awai FS/WNFS"]) assert.ok(apps.stateRef.includes(s), s);
   assertWaveRoute(route);
 });
+
+test("2026-12-29 kotoba#1489 os-selinux-keymint, amu#2050 preview.5 and amu#2054 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const skm = byId.get("os-selinux-keymint")!;
+  assert.equal(skm.state, "open");
+  for (const s of ["kotoba#1489 MERGED d3ce9ee67", "o1_selinux_keymint_live.kotoba", "bit 15", "checks=329", "817,432 B", "0x1dfb00", "99.88%", "20/20 mutants trapped", "bafyreif7je5ai6ag7oxm7movizeouzsxizp7nm3ksz5f6jd44exqjvne7u", "E7102 detail 1", "vec 14"]) assert.ok(skm.stateRef.includes(s), s);
+  const s4 = byId.get("amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.equal(s4.state, "in-progress");
+  assert.ok(!s4.stateRef.includes("#2050 open"));
+  for (const s of ["amu#2050 MERGED cac604cad", "v0.1.0-preview.5", "1.5460x", "1.2935x"]) assert.ok(s4.stateRef.includes(s), s);
+  assert.match(byId.get("amu-s7-external-compiler-slo")!.stateRef, /amu#2050 \(cac604cad, v0\.1\.0-preview\.5\)/);
+  for (const s of ["amu#2054 merged 1ec244c06", "KOTOBA-1105", "tools/typed-mts/"]) assert.ok(byId.get("amu-s5-dwarf-defcid-cache-ksl2")!.stateRef.includes(s), s);
+  assertWaveRoute(route);
+});
