@@ -158,7 +158,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(amuRaw.evidenceBasis.includes("amu#2049 (d7254d11e"));
     assert.ok(amuRaw.evidenceBasis.includes("amu#2051 (bf3a44ef3"));
     assert.ok(!amuRaw.evidenceBasis.includes("#2050 open"));
-    for (const needle of ["amu#2053 (1b18b5aa7", "ADR 0433", "11/11 non-UEFI byte-identity", "amu#2055 (c8e7c5f89", "ADR 0434", "5/5 mutants killed", "unblocks os-uefi-pe32-boot", "amu#2050 (cac604cad", "v0.1.0-preview.5", "1.5460x", "1.2935x", "amu#2054 (1ec244c06", "KOTOBA-1105", "amu#2056 (7f0cc5bfe", "KOTOBA-1088 #4", "amu#2057 (7f96480cd", "KOTOBA-1088 4/4 Done", "amu#2058 (dcc41f838", "amu-s4 Lever 5", "1.5679x -> 1.4410x", "-8.1%", "1856/1856 + 224/224", "amu#2060 (7f9c67a8b", "amu-s4 Lever 6", "MM-NODE-CAP 884736", "7e32959b79402abb80757a0f0531dd0d75a17c2059fbf8c29f8b47ec0026e560", "1.4519x -> 1.4042x", "1.4041x -> 1.3686x", "0.9347x", "0.7454x", "edn-fir 0.8449x", "F1=F2=F3 edcbd621", "68/68 PR + 7/7 merge_group green"]) {
+    for (const needle of ["amu#2053 (1b18b5aa7", "ADR 0433", "11/11 non-UEFI byte-identity", "amu#2055 (c8e7c5f89", "ADR 0434", "5/5 mutants killed", "unblocks os-uefi-pe32-boot", "amu#2050 (cac604cad", "v0.1.0-preview.5", "1.5460x", "1.2935x", "amu#2054 (1ec244c06", "KOTOBA-1105", "amu#2056 (7f0cc5bfe", "KOTOBA-1088 #4", "amu#2057 (7f96480cd", "KOTOBA-1088 4/4 Done", "amu#2058 (dcc41f838", "amu-s4 Lever 5", "1.5679x -> 1.4410x", "-8.1%", "1856/1856 + 224/224", "amu#2060 (7f9c67a8b", "amu-s4 Lever 6", "MM-NODE-CAP 884736", "7e32959b79402abb80757a0f0531dd0d75a17c2059fbf8c29f8b47ec0026e560", "1.4519x -> 1.4042x", "1.4041x -> 1.3686x", "0.9347x", "0.7454x", "edn-fir 0.8449x", "F1=F2=F3 edcbd621", "68/68 PR + 7/7 merge_group green", "amu#2063 (963366c7c", "amu-s4 Lever 7", "slot 209", "19ef826f617c911af9d9c5d0c518e06661ace15b332f9e561a106db649d84a61", "e14b74ad071fd24a1788d6e63edc9790eb99bf44f05c7b7993efabcd9e19a586", "MM-WORDS 33128448", "1.4740x -> 1.4113x", "1.4570x -> 1.3980x", "huff-freq 0.6808x", "shellsort 0.7150x", "sglib-hash 0.8580x", "53011664582", "PASS_X86_BC_SAFETY", "contracts/ratchet-baseline.json:314"]) {
       assert.ok(amuRaw.evidenceBasis.includes(needle), `amuRaw.evidenceBasis missing ${needle}`);
     }
     assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 51.20 >= 50 (51.00 before amu#1967, 50.79 before amu#1964, 50.01 after amu#1960) (classifyMaturityLevel)
@@ -306,6 +306,41 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "929,712 B",
       "24/24 mutants trapped",
       "6/6 tampered/missing disk negative controls trapped",
+      "kotoba#1501 (1fa693ba7fc06220f4910c9a5d8fe85ceee6dfc4",
+      "aiueos#320 CLOSED",
+      "19 TCB diffs reviewed, digests updated, native CI verifier added",
+      "kotoba#1502 (350208366ddb0b55d7ec9612145132d76c1c7634",
+      "aiueos#144 CLOSED",
+      "forbid-effects derived from imports & grant.net/allow-url? enforced fail-closed in provider.http/object-transport",
+      "kotoba#1503 (8b86452e0e46abd9cb3442eddcbbe16b2f42b071",
+      "aiueos#406 progress (kept OPEN honestly)",
+      "scripts/ci/check-aiueos-contract-vectors.mts",
+      "aiueos-contract-vectors.yml",
+      "7 reproduced kernel objects (100 vectors, 129 steps, 65 memory assertions, 0 errors)",
+      "cid-v1-admit E2004, value-runtime-cas-verify E2004, value-handle-arena E2101",
+      "3 non-standalone, 148/155 remaining unwired",
+      "aiueos#148 re-measured on Amu 7f96480c: 2/10 compile (incl. value-handle-plan.kotoba), 6/10 E2004, 2/10 E2101 (kept OPEN honestly",
+      "kotoba#1504 (e97acec935e6985964d1b68d95c0e457ac46ca47",
+      "M3 and UEFI ceilings raised from 2 MiB to 4 MiB",
+      "4.00 KiB .bss / 3,792 B ELF ceiling bottleneck",
+      "kotoba#1505 (f4de01296d05cc2586d80e0ea3edb76aab34fd0a",
+      "expanded 7 -> 31 standalone reproduced kernel objects",
+      "577 vectors, 698 steps, 290 memory assertions",
+      "7/7 tests with 6 negative controls on gad in 1.61s, 9/9 merge_group green",
+      "browser-reduce-v1, browser-frame2-v1, browser-ime-v2",
+      "cid-v1-admit E2004, value_runtime_cas_verify E2004, value_handle_arena E2101",
+      "aiueos#406 kept OPEN honestly",
+      "kotoba#1506 (ae4fc53f63f4ed6ac282eea20375e126dcf7b0cb",
+      "PID 1 init supervisor",
+      "write-once ro.* store",
+      "Green-Cross default-egress-off",
+      "stage bit 18, requiredMask=524287, 57 checks, total checks=455",
+      "987,744 B",
+      "b321484071c38fdd18303b28f1d3a848b1a1edc83b5526b13d16fcbb68f69771",
+      "bss_end=0x210000 with 1,984.00 KiB headroom below 0x400000",
+      "99.90% pure-Kotoba .text",
+      "26/26 mutants trapped on gad KVM",
+      "bafyreibaxkahve5wuy2ybbv3qkok2443uazwasctm7imy43udlkuqvxahe",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
