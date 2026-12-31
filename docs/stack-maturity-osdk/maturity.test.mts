@@ -306,6 +306,20 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "929,712 B",
       "24/24 mutants trapped",
       "6/6 tampered/missing disk negative controls trapped",
+      "kotoba#1501 (1fa693ba7fc06220f4910c9a5d8fe85ceee6dfc4",
+      "aiueos#320 CLOSED",
+      "19 TCB diffs reviewed, digests updated, native CI verifier added",
+      "kotoba#1502 (350208366ddb0b55d7ec9612145132d76c1c7634",
+      "aiueos#144 CLOSED",
+      "forbid-effects derived from imports & grant.net/allow-url? enforced fail-closed in provider.http/object-transport",
+      "kotoba#1503 (8b86452e0e46abd9cb3442eddcbbe16b2f42b071",
+      "aiueos#406 progress (kept OPEN honestly)",
+      "scripts/ci/check-aiueos-contract-vectors.mts",
+      "aiueos-contract-vectors.yml",
+      "7 reproduced kernel objects (100 vectors, 129 steps, 65 memory assertions, 0 errors)",
+      "cid-v1-admit E2004, value-runtime-cas-verify E2004, value-handle-arena E2101",
+      "3 non-standalone, 148/155 remaining unwired",
+      "aiueos#148 re-measured on Amu 7f96480c: 2/10 compile (incl. value-handle-plan.kotoba), 6/10 E2004, 2/10 E2101 (kept OPEN honestly",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
