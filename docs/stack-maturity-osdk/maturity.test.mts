@@ -158,7 +158,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
     assert.ok(amuRaw.evidenceBasis.includes("amu#2049 (d7254d11e"));
     assert.ok(amuRaw.evidenceBasis.includes("amu#2051 (bf3a44ef3"));
     assert.ok(!amuRaw.evidenceBasis.includes("#2050 open"));
-    for (const needle of ["amu#2053 (1b18b5aa7", "ADR 0433", "11/11 non-UEFI byte-identity", "amu#2055 (c8e7c5f89", "ADR 0434", "5/5 mutants killed", "unblocks os-uefi-pe32-boot", "amu#2050 (cac604cad", "v0.1.0-preview.5", "1.5460x", "1.2935x", "amu#2054 (1ec244c06", "KOTOBA-1105"]) {
+    for (const needle of ["amu#2053 (1b18b5aa7", "ADR 0433", "11/11 non-UEFI byte-identity", "amu#2055 (c8e7c5f89", "ADR 0434", "5/5 mutants killed", "unblocks os-uefi-pe32-boot", "amu#2050 (cac604cad", "v0.1.0-preview.5", "1.5460x", "1.2935x", "amu#2054 (1ec244c06", "KOTOBA-1105", "amu#2056 (7f0cc5bfe", "KOTOBA-1088 #4", "amu#2057 (7f96480cd", "KOTOBA-1088 4/4 Done", "amu#2058 (dcc41f838", "amu-s4 Lever 5", "1.5679x -> 1.4410x", "-8.1%", "1856/1856 + 224/224"]) {
       assert.ok(amuRaw.evidenceBasis.includes(needle), `amuRaw.evidenceBasis missing ${needle}`);
     }
     assert.equal(compReport.targetScore.maturityLevel, "L3"); // Full 51.20 >= 50 (51.00 before amu#1967, 50.79 before amu#1964, 50.01 after amu#1960) (classifyMaturityLevel)
@@ -282,6 +282,30 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "Medium 4 DHCP/TCP/DNS/ECDSA",
       "Low 2 WM/Virtio",
       "proposal-only with zero external disclosure and zero advisory state mutation",
+      "kotoba#1492 (e8b3b1ba3",
+      "stage bit 16",
+      "checks=377",
+      "879,504 B",
+      "22/22 mutants trapped",
+      "bafyreiaahab3fvqqymybge6v674lt4lggifedtwu6up3ilyg7oskrw6bj4",
+      "kotoba#1493 (7762b59a8",
+      "VULN-001/002/006/009",
+      "2,092,768 B",
+      "kotoba#1494 (64bb1bdda",
+      "QEMU_RC=0",
+      "kotoba#1495 (92b370caa",
+      "VULN-003/004/005/007/008",
+      "2,093,360 B",
+      "ALL 10/10 aiueos#561 GHSAs now code-fixed",
+      "kotoba#1496 (6867078b4",
+      "repro 155/155",
+      "PASS_SOURCE_PIN_AUDIT 1869+26",
+      "kotoba#1497 (c52c6ac4a",
+      "stage bit 17",
+      "checks=398",
+      "929,712 B",
+      "24/24 mutants trapped",
+      "6/6 tampered/missing disk negative controls trapped",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
