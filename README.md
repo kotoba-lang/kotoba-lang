@@ -5,9 +5,12 @@
 In Kotoba, programs are data. You can compose forms, transform them, and ask
 what must stay the same. When Amu, the native compiler, folds two i64
 constants into their sum, what happens at the integer limit? Check the
-[formal proof in Lean](https://github.com/kotoba-lang/amu/tree/944d8a7bff2c715f9afa721737f11f0ebabe1ed9/proofs/sir-i64-add) and its overflow example.
-The proof covers this one SIR rewrite within a block. Machine-code
-generation remains outside its scope.
+[formal proofs and checks](https://kotoba-lang.org/proofs/)
+([`proofs/` at `c65bee190`](https://github.com/kotoba-lang/amu/tree/c65bee190e4af372a732443feb8e90b217c4962c/proofs)):
+6 Lean 4.21.0 packages (156 theorems; 2 generated from one rule source and
+checked in CI, 4 hand-written models) plus the compile-time capability last
+check. The compiler as a whole and the generated machine code remain outside
+their scope.
 
 **Builds are quick; the programs are slower than C today.** On an Apple M4, `amu compile` builds a project of four files from
 scratch in 89 ms without cache (`clang -O2` 207 ms, `clang -O0` 79 ms). On 19 small kernels modelled on Embench, programs take 1.29 times as
