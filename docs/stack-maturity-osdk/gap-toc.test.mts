@@ -777,3 +777,11 @@ test("2026-12-31 kotoba#1507 aiueos#406 batch 3 (52 objects / 977 vectors / 0 dr
   for (const s of ["Handan ontology.fresh=false root cause", "2026-12-30T21:49:51.983Z", "ageMinutes=1410, hold preserved honestly"]) assert.ok(byId.get("os-cts-vts-full")!.stateRef.includes(s), `cts missing ${s}`);
   assertWaveRoute(route);
 });
+
+test("2026-12-31 kotoba#1508 os-bionic-linker stage bit 19 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const bio = nodes.find((n) => n.id === "os-bionic-linker")!;
+  assert.equal(bio.state, "open");
+  for (const s of ["constraint amu-static-elf-only", "kotoba#1508 MERGED 1c09c09de6268972336a3f0e2c5483709af57ac8", "stage bit 19", "59 checks, total checks=514", "ELF 1,049,840 B SHA-256 ed441bb1ce91bb7c93f03796d7b125f3cd99ed72504999e00ffd4583e2c94171", "bss_end=0x221000 with 1,916.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "28/28 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "static-ratchets 7/7", "bafyreibkoosyksx6o6oe4s6rf5ppai5cdhsth2t3wa22ujzw5cikiwr7oi", "zero C/asm edits"]) assert.ok(bio.stateRef.includes(s), `os-bionic-linker missing ${s}`);
+  assertWaveRoute(route);
+});
