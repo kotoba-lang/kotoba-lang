@@ -320,6 +320,16 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "cid-v1-admit E2004, value-runtime-cas-verify E2004, value-handle-arena E2101",
       "3 non-standalone, 148/155 remaining unwired",
       "aiueos#148 re-measured on Amu 7f96480c: 2/10 compile (incl. value-handle-plan.kotoba), 6/10 E2004, 2/10 E2101 (kept OPEN honestly",
+      "kotoba#1504 (e97acec935e6985964d1b68d95c0e457ac46ca47",
+      "M3 and UEFI ceilings raised from 2 MiB to 4 MiB",
+      "4.00 KiB .bss / 3,792 B ELF ceiling bottleneck",
+      "kotoba#1505 (f4de01296d05cc2586d80e0ea3edb76aab34fd0a",
+      "expanded 7 -> 31 standalone reproduced kernel objects",
+      "577 vectors, 698 steps, 290 memory assertions",
+      "7/7 tests with 6 negative controls on gad in 1.61s, 9/9 merge_group green",
+      "browser-reduce-v1, browser-frame2-v1, browser-ime-v2",
+      "cid-v1-admit E2004, value_runtime_cas_verify E2004, value_handle_arena E2101",
+      "aiueos#406 kept OPEN honestly",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
