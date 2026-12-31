@@ -785,3 +785,15 @@ test("2026-12-31 kotoba#1508 os-bionic-linker stage bit 19 sync with zero score 
   for (const s of ["constraint amu-static-elf-only", "kotoba#1508 MERGED 1c09c09de6268972336a3f0e2c5483709af57ac8", "stage bit 19", "59 checks, total checks=514", "ELF 1,049,840 B SHA-256 ed441bb1ce91bb7c93f03796d7b125f3cd99ed72504999e00ffd4583e2c94171", "bss_end=0x221000 with 1,916.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "28/28 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "static-ratchets 7/7", "bafyreibkoosyksx6o6oe4s6rf5ppai5cdhsth2t3wa22ujzw5cikiwr7oi", "zero C/asm edits"]) assert.ok(bio.stateRef.includes(s), `os-bionic-linker missing ${s}`);
   assertWaveRoute(route);
 });
+
+test("2026-12-31 kotoba#1509 aiueos#406 batch 4 (73/155 objects / 1,080 vectors / missingExternalFixture 0) sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
+    const n = byId.get(id)!;
+    assert.equal(n.state, st, id);
+    for (const s of ["kotoba#1509 MERGED 4020c24e4d077046488ac9f24b8ba2e18812d33d", "52 -> 73/155 distinct reproduced objects", "44 .edn + 29 standalone across 31 symbols, 1,080 vectors, 1,460 steps, 830 memory assertions", "9/9 gad tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green", "missingExternalFixture cleared 2 -> 0", "make_qwen35_header_fixture.py", "qwen35-matvec.o proven byte-identical (delta 0, 216,584 B) at fuel 16777216 under Amu 7f96480c", "aiueos#406 stays OPEN honestly (3 compiler-blocked, 4 byte-drift, 3 non-standalone, 82 unwired reproduced objects)"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
+  }
+  assert.ok(byId.get("os-cts-vts-full")!.stateRef.includes("Handan ontologyFresh=true, replan=false, fresh=true restored on gad@gad (CRT v139 / trees v113"));
+  assertWaveRoute(route);
+});

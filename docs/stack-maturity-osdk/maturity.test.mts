@@ -359,6 +359,15 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "Dual-ISA O1 3/3",
       "static-ratchets 7/7",
       "bafyreibkoosyksx6o6oe4s6rf5ppai5cdhsth2t3wa22ujzw5cikiwr7oi",
+      "kotoba#1509 (4020c24e4d077046488ac9f24b8ba2e18812d33d",
+      "52 -> 73/155 distinct reproduced objects",
+      "44 .edn + 29 standalone across 31 symbols, 1,080 vectors, 1,460 steps, 830 memory assertions",
+      "9/9 gad tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green",
+      "missingExternalFixture cleared 2 -> 0",
+      "make_qwen35_header_fixture.py",
+      "qwen35-matvec.o proven byte-identical (delta 0, 216,584 B) at fuel 16777216 under Amu 7f96480c",
+      "aiueos#406 stays OPEN honestly (3 compiler-blocked, 4 byte-drift, 3 non-standalone, 82 unwired reproduced objects)",
+      "Handan ontologyFresh=true, replan=false, fresh=true restored on gad@gad (CRT v139 / trees v113",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
