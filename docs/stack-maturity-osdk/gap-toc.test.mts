@@ -443,34 +443,20 @@ test("lang-s1 closeout: kotoba.set's relational half has two design choices deci
 });
 
 test("amu-exported-any-fn-param-generic-miscompile is a done amu node (ADR 0425) and not a lang-s1 prerequisite", () => {
-  const { nodes } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const { nodes } = computeGapToc(ROOT); const byId = new Map(nodes.map((n) => [n.id, n]));
   const n = byId.get("amu-exported-any-fn-param-generic-miscompile")!;
-  assert.equal(n.stack, "amu");
-  assert.equal(n.state, "done");
-  assert.match(n.stateRef, /ADR 0425/);
-  assert.equal(n.repo, "kotoba-lang/amu");
-  assert.equal(n.ownerGate, undefined);
-  assert.deepEqual(n.deltas, {});
-  assert.match(n.stateRef, /3f4ab7b1/);
+  assert.equal(n.stack, "amu"); assert.equal(n.state, "done"); assert.match(n.stateRef, /ADR 0425/); assert.equal(n.repo, "kotoba-lang/amu");
+  assert.equal(n.ownerGate, undefined); assert.deepEqual(n.deltas, {}); assert.match(n.stateRef, /3f4ab7b1/);
   assert.ok(!byId.get("lang-s1-kotoba-987-surface-stdlib")!.prerequisites.includes(n.id));
 });
 
 test("amu-x86-kernel-object-string-f64-export is done (amu#1970 c8da87e3, ADR 0421); os-x86-kernel-codegen no longer waits on amu", () => {
-  const { nodes, decisions } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const amu = byId.get("amu-x86-kernel-object-string-f64-export")!;
-  assert.equal(amu.state, "done");
-  assert.match(amu.stateRef, /amu#1970 merged c8da87e3/);
-  const os = byId.get("os-x86-kernel-codegen")!;
-  assert.ok(os.prerequisites.includes(amu.id));
-  assert.equal(os.state, "done");
+  const { nodes, decisions } = computeGapToc(ROOT); const byId = new Map(nodes.map((n) => [n.id, n]));
+  const amu = byId.get("amu-x86-kernel-object-string-f64-export")!; const os = byId.get("os-x86-kernel-codegen")!;
+  assert.equal(amu.state, "done"); assert.match(amu.stateRef, /amu#1970 merged c8da87e3/); assert.ok(os.prerequisites.includes(amu.id)); assert.equal(os.state, "done");
   const ids = ["kotoba-1045-amu-kernel-string-carrier", "kotoba-1045-amu-kernel-f64-export-abi", "kotoba-1045-amu-kernel-f64-export-scope", "kotoba-1045-amu-kernel-string-ops"];
   const items = ids.map((id) => decisions.find((d) => d.input.decisionId === id)!);
-  for (const d of items) {
-    assert.ok(d.linkedNodes.includes(amu.id), d.input.decisionId);
-    assert.equal(d.computedBest, d.decidedOption, d.input.decisionId);
-  }
+  for (const d of items) { assert.ok(d.linkedNodes.includes(amu.id), d.input.decisionId); assert.equal(d.computedBest, d.decidedOption, d.input.decisionId); }
   assert.deepEqual(Object.fromEntries(items.map((d) => [d.input.decisionId, d.totals])), {
     "kotoba-1045-amu-kernel-string-carrier": { "text-length-prefixed-word": 125, "two-word-pair": 118, "kernel-arena": 113, "leave-open": 110 },
     "kotoba-1045-amu-kernel-f64-export-abi": { "sysv-xmm-wrapper": 126, "raw-bits-gpr": 117, "leave-open": 110 },
@@ -794,5 +780,13 @@ test("2026-12-31 amu#2060 amu-s4 Lever 6 sync with zero score inflation", () => 
   assert.equal(s4.state, "in-progress");
   assert.ok(!s4.stateRef.includes("Lever 6 deferred"));
   for (const s of ["amu#2060 MERGED 7f9c67a8b", "amu-s4 Lever 6", "MM-NODE-CAP 884736", "7e32959b79402abb80757a0f0531dd0d75a17c2059fbf8c29f8b47ec0026e560", "1.4519x -> 1.4042x", "1.4041x -> 1.3686x", "0.9347x", "0.7454x", "edn-fir 0.8449x", "picojpeg-dct 0.8890x", "statemate-fsm 0.8938x", "sglib-hash 0.9293x", "aes-mix 0.9321x", "1856/1856 linux & 224/224 kx64", "F1=F2=F3 edcbd621", "s3/s5 resealed", "68/68 PR + 7/7 merge_group green", "x86_64 <= 1.20x still unmet"]) assert.ok(s4.stateRef.includes(s), s);
+  assertWaveRoute(route);
+});
+
+test("2026-12-31 amu#2063 amu-s4 Lever 7 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.equal(s4.state, "in-progress");
+  for (const s of ["amu#2063 MERGED 963366c7c", "amu-s4 Lever 7", "slot 209", "4x counted loop unroll", "OP-CMP NOT AND/OR fusion", "Shape 3 dropped", "19ef826f617c911af9d9c5d0c518e06661ace15b332f9e561a106db649d84a61", "e14b74ad071fd24a1788d6e63edc9790eb99bf44f05c7b7993efabcd9e19a586", "MM-WORDS 33128448", "1.4740x -> 1.4113x", "1.4570x -> 1.3980x", "0.9338x", "0.9162x", "cycles:u 1.0045x", "huff-freq 0.6808x", "shellsort 0.7150x", "sglib-hash 0.8580x", "edn-fir 0.9745x", "8/8 merge_group green", "53011664582", "PASS_X86_BC_SAFETY", "receipt_privacy Findings {}", "seed/70-x86_64-linux.kotoba 2808 vs 2977 main / 3454"]) assert.ok(s4.stateRef.includes(s), s);
   assertWaveRoute(route);
 });
