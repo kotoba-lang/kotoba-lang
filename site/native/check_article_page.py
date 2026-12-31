@@ -24,53 +24,39 @@ TAGS = 'en ar arz bn de es fr hi id ja ko mr pcm pt ru ur zh-Hans'.split()
 BILINGUAL = {'parity': ('embench-c-parity-article.edn', 'blog/embench-c-parity-20261015'),
              'progress': ('embench-progress-article.edn', 'blog/embench-progress-20261012'),
              'usage': ('usage-article.edn', 'blog/kotoba-murakumo-how-to-use-20261015')}
-FILES = [('resources/jp_go_dds/dds.css','dds.css'), ('resources/jp_go_dds/components/language-selector.css','language.css'), ('resources/jp_go_dds/components/menu-list-box.css','box.css'), ('resources/jp_go_dds/components/menu-list.css','menu.css'), ('src/jp_go_dds/behavior.cljk','behavior.cljk'), ('src/jp_go_dds/core.cljk','core.cljk'), ('src/jp_go_dds/tokens.cljk','tokens.cljk')]
-
 def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    for name in ('compiler', 'packager', 'sha256-source', 'dds-root', 'css-source', 'json-source', 'theme-json', 'html-core', 'html-hiccup', 'dds-button', 'dds-theme', 'dds-selector', 'dds-components', 'dds-table', 'grammar-source', 'tokenizer-source', 'output'):
+    for name in ('compiler', 'packager', 'sha256-source', 'json-source', 'theme-json', 'html-core', 'html-hiccup', 'grammar-source', 'tokenizer-source', 'output'):
         ap.add_argument('--' + name, type=Path, required=True)
     ap.add_argument('--tag', choices=TAGS, help='qualify only this locale; default checks all locales')
     a = ap.parse_args()
     selected_tags = [a.tag] if a.tag else TAGS
     if (platform.system(), platform.machine()) != ('Darwin', 'arm64'): raise ValueError('requires native macOS ARM64')
-    compiler, packager, sha_source, dds, css_source, json_source, theme_json, html_core, html_hiccup, button, theme, selector, components, table, grammar, tokenizer = [p.resolve(strict=True) for p in (a.compiler, a.packager, a.sha256_source, a.dds_root, a.css_source, a.json_source, a.theme_json, a.html_core, a.html_hiccup, a.dds_button, a.dds_theme, a.dds_selector, a.dds_components, a.dds_table, a.grammar_source, a.tokenizer_source)]
+    compiler, packager, sha_source, json_source, theme_json, html_core, html_hiccup, grammar, tokenizer = [p.resolve(strict=True) for p in (a.compiler, a.packager, a.sha256_source, a.json_source, a.theme_json, a.html_core, a.html_hiccup, a.grammar_source, a.tokenizer_source)]
     grammar_spec = json.loads((ROOT / 'site/native/highlight-source-dependencies.json').read_text())['grammar']
     if sha(grammar) != grammar_spec['catalogSha256'] or sha(tokenizer) != grammar_spec['tokenizerSha256']: raise ValueError('highlight source drift')
     spec = json.loads(PINS.read_text()); deps = json.loads((ROOT / 'site/native/dependencies.json').read_text())
-    sources = [(dds / path, name) for path, name in FILES]
     if (spec['schema'] != 'kotoba.site.native-css-source-dependencies.v1' or
-        any(sha(src) != spec['ddsBase']['files'][path] for (path, _), (src, _) in zip(FILES, sources)) or
-        deps['dependencies'][0]['sha256'] != sha(sha_source) or spec['cssSheet']['sha256'] != sha(css_source) or spec['jsonScalar']['sha256'] != sha(json_source) or spec['syntaxTheme']['sha256'] != sha(theme_json) or spec['themeSource']['sha256'] != sha(dds / 'src/jp_go_dds/theme_toggle.cljk') or json.loads((ROOT / 'site/native/metadata-sources.json').read_text())['files']['site/generate.cljk'] != sha(ROOT / 'site/generate.cljk')):
+        deps['dependencies'][0]['sha256'] != sha(sha_source) or spec['jsonScalar']['sha256'] != sha(json_source) or spec['syntaxTheme']['sha256'] != sha(theme_json) or json.loads((ROOT / 'site/native/metadata-sources.json').read_text())['files']['site/generate.cljk'] != sha(ROOT / 'site/generate.cljk')):
         raise ValueError('source pin mismatch')
     html_spec = json.loads((ROOT / 'site/native/html-dependencies.json').read_text())
-    header_spec = json.loads((ROOT / 'site/native/header-dependencies.json').read_text())
-    dds_spec = json.loads((ROOT / 'site/native/dds-dependencies.json').read_text())
     extras = [(html_core, 'src/html_core.kotoba', html_spec['dependencies'][0]['sha256']),
-              (html_hiccup, 'src/html_hiccup.kotoba', html_spec['dependencies'][1]['sha256']),
-              (button, 'src/button.kotoba', header_spec['sha256']), (theme, 'src/theme_toggle.kotoba', header_spec['theme']['sha256']),
-              (selector, 'src/language_selector.kotoba', header_spec['selector']['sha256']),
-              (components, 'src/components.kotoba', dds_spec['dependencies'][0]['sha256']),
-              (table, 'src/table.kotoba', dds_spec['dependencies'][1]['sha256'])]
+              (html_hiccup, 'src/html_hiccup.kotoba', html_spec['dependencies'][1]['sha256'])]
     if any(sha(p) != digest for p, _, digest in extras): raise ValueError('HTML source drift')
+    ui_modules = [(ROOT / 'site/native' / (n + '.kotoba'), 'src/site/native/' + n + '.kotoba') for n in ('ui_button', 'ui_theme_toggle', 'ui_language_selector', 'ui_components', 'ui_table')]
     for binary in (compiler, packager):
         subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(binary)], check=True, capture_output=True, timeout=30)
     references = [(tag, route, ROOT / 'site/dist' / ('' if tag == 'en' else tag) / path / 'index.html') for tag in selected_tags for route, path in (('infra', 'blog/infra-cost-measured-path'), ('security', 'blog/csf2-attack-graphs'))]
-    tracked = [ROOT / 'site/native/reference_translation.py', *[p for p, _, _ in extras], ROOT / 'site/native/html-dependencies.json', ROOT / 'site/native/header-dependencies.json', ROOT / 'site/native/dds-dependencies.json', *[ROOT / 'site/i18n' / (t + '.json') for t in TAGS], *[p for _, _, p in references], ROOT / 'site/infra-cost-article.edn', ROOT / 'site/security-article.edn', ROOT / 'site/org-identity-article.edn', compiler, packager, sha_source, json_source, theme_json, dds / 'src/jp_go_dds/theme_toggle.cljk', ROOT / 'site/generate.cljk', ROOT / 'site/native/metadata-sources.json', *[p for p, _ in sources], PINS, ROOT / 'site/native/dependencies.json',
+    tracked = [ROOT / 'site/native/reference_translation.py', *[p for p, _, _ in extras], *[p for p, _ in ui_modules], ROOT / 'site/native/html-dependencies.json', *[ROOT / 'site/i18n' / (t + '.json') for t in TAGS], *[p for _, _, p in references], ROOT / 'site/infra-cost-article.edn', ROOT / 'site/security-article.edn', ROOT / 'site/org-identity-article.edn', compiler, packager, sha_source, json_source, theme_json, ROOT / 'site/generate.cljk', ROOT / 'site/native/metadata-sources.json', PINS, ROOT / 'site/native/dependencies.json',
                ROOT / 'site/native/check_source_concat.py', *REFS, Path(__file__).resolve()]
-    modules = [(ROOT / 'site/native/dds_base_css.kotoba', 'src/site/native/dds_base_css.kotoba'),
-               (ROOT / 'site/native/dds_ext_css.kotoba', 'src/site/native/dds_ext_css.kotoba'),
-               (ROOT / 'site/native/dds_ext_data.kotoba', 'src/site/native/dds_ext_data.kotoba'),
-               (ROOT / 'site/native/dds_palette.kotoba', 'src/site/native/dds_palette.kotoba'),
+    modules = [(ROOT / 'site/native/design_system_css.kotoba', 'src/site/native/design_system_css.kotoba'),
                (ROOT / 'site/native/syntax_theme.kotoba', 'src/site/native/syntax_theme.kotoba'),
                (json_source, 'src/json_scalar.kotoba'),
-               (ROOT / 'site/native/dds_skin_css.kotoba', 'src/site/native/dds_skin_css.kotoba'),
                (ROOT / 'site/native/source_concat.kotoba', 'src/site/native/source_concat.kotoba'),
-               (css_source, 'src/css_sheet.kotoba'),
-               (ROOT / 'site/native/dds_bridge_css.kotoba', 'src/site/native/dds_bridge_css.kotoba'),
-                              (ROOT / 'test/site/native/article_page_file.kotoba', 'src/site/native/article_page_file.kotoba'),
-               (sha_source, 'src/multiformats/sha256.kotoba')]
+               (ROOT / 'test/site/native/article_page_file.kotoba', 'src/site/native/article_page_file.kotoba'),
+               (sha_source, 'src/multiformats/sha256.kotoba'),
+               *ui_modules]
     modules += [(p, path) for p, path, _ in extras]
     modules += [(ROOT / 'site/native' / (n + '.kotoba'), 'src/site/native/' + n + '.kotoba') for n in ['home_try_prefix_page', 'home_try_prefix', 'home_start', 'home_code_play', 'home_highlight', 'home_play', 'home_closing_page', 'home_closing_chapter', 'home_opening_page', 'home_opening_chapters', 'home_contents', 'home_section', 'home_deliberate', 'site_command', 'sitemap_page', 'sitemap', 'article_page', 'article_head', 'header_scripts', 'page_metadata', 'article_body', 'article_section', 'footer', 'header', 'header_inline', 'header_menu', 'header_theme', 'header_selector', 'locale_mark', 'locale_tree', 'locale_rebase', 'locale_links', 'locale_filter', 'locale_message', 'locale_catalog', 'locale_placeholders']]
     authorities = [ROOT / 'lang' / name for name in ('claims.kotoba', 'site-registries.kotoba')]
@@ -82,8 +68,6 @@ def main():
     out = a.output.resolve(); out.mkdir(parents=True, exist_ok=False)
     for src, name in modules:
         dst = out / name; dst.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(src, dst)
-    for src, name in sources: shutil.copyfile(src, out / name)
-    shutil.copyfile(dds / 'src/jp_go_dds/theme_toggle.cljk', out / 'theme-source.cljk')
     shutil.copyfile(ROOT / 'site/generate.cljk', out / 'generator.cljk')
     for authority in authorities: shutil.copyfile(authority, out / authority.name)
     shutil.copyfile(theme_json, out / 'theme.json')
@@ -211,7 +195,7 @@ def main():
         if run(binary, 'sitemap', expected_exit=42) != expected_sitemap: raise ValueError('corrected command sitemap differs')
         run(binary, 'unknown', 'en', expected_exit=7)
         run(binary, 'infra', '../ja', expected_exit=7)
-        token_input = out / 'tokens.cljk'; original = token_input.read_bytes()
+        token_input = out / 'generator.cljk'; original = token_input.read_bytes()
         try:
             token_input.write_bytes(original + b' ')
             run(binary, 'infra', 'en', expected_exit=7)

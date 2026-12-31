@@ -61,7 +61,7 @@ def main():
         if r.returncode!=expected_exit or r.stdout or r.stderr:raise RuntimeError((r.returncode,r.stdout[:100],r.stderr[-500:]))
     private,site,m=fixture('bad-sha',True);run(private,site,m,7)
     if any(p.is_file() for p in site.rglob('*')) or list(private.iterdir()):raise ValueError('invalid digest wrote output')
-    private,site,m=fixture('bad-source');tokens=article/'tokens.cljk';original=tokens.read_bytes()
+    private,site,m=fixture('bad-source');tokens=article/'generator.cljk';original=tokens.read_bytes()
     try:
         tokens.write_bytes(original+b' ');run(private,site,m,7)
         if any(p.is_file() for p in site.rglob('*')):raise ValueError('failed article published partial stdout')

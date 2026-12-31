@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[2]
 TAGS=('en','ar','arz','bn','de','es','fr','hi','id','ja','ko','mr','pcm','pt','ru','ur','zh-Hans')
 COMPILER_SHA='2b4ac12a77f156ccc2790eb0cf5453e57b9cac8669a2dce9779095579f7994a2'
 PACKAGER_SHA='e95284408f091c8979ef74ece57116a4df2250e61e42074da5dc95ca30264142'
-ALIASES={'html_core.kotoba':'kotoba.html/kotoba/html_core.kotoba','html_hiccup.kotoba':'kotoba.html/kotoba/html_hiccup.kotoba','components.kotoba':'kotoba.jpGoDigitalDesignSystem/kotoba/components.kotoba','button.kotoba':'kotoba.jpGoDigitalDesignSystem/kotoba/button.kotoba','table.kotoba':'kotoba.jpGoDigitalDesignSystem/kotoba/table.kotoba','theme_toggle.kotoba':'kotoba.jpGoDigitalDesignSystem/kotoba/theme_toggle.kotoba','language_selector.kotoba':'kotoba.jpGoDigitalDesignSystem/kotoba/language_selector.kotoba','css_sheet.kotoba':'kotoba.css/kotoba/css_sheet.kotoba','json_scalar.kotoba':'kotoba.json/kotoba/json_scalar.kotoba','json/core.kotoba':'kotoba.json/src/json/core.kotoba','multiformats/sha256.kotoba':'kotoba.ioMultiformats/src/multiformats/sha256.kotoba','multiformats/cid.kotoba':'kotoba.ioMultiformats/src/multiformats/cid.kotoba'}
+ALIASES={'html_core.kotoba':'kotoba.html/kotoba/html_core.kotoba','html_hiccup.kotoba':'kotoba.html/kotoba/html_hiccup.kotoba','json_scalar.kotoba':'kotoba.json/kotoba/json_scalar.kotoba','json/core.kotoba':'kotoba.json/src/json/core.kotoba','multiformats/sha256.kotoba':'kotoba.ioMultiformats/src/multiformats/sha256.kotoba','multiformats/cid.kotoba':'kotoba.ioMultiformats/src/multiformats/cid.kotoba'}
 _RUNNER_CACHE={}
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def cached_sha(p):
@@ -92,9 +92,7 @@ class Build:
   self.add('locales.cljk',ROOT/'site/src/kotoba/site/locales.cljk')
   self.add('embench-parity.json',ROOT/'site/benchmarks/embench-c-parity-20261015.json')
   for p in (ROOT/'site').glob('*article.edn'):self.add('site/'+p.name,p)
-  spec=json.loads((ROOT/'site/native/css-source-dependencies.json').read_text());dds=self.libs/'kotoba.jpGoDigitalDesignSystem'
-  for name,path in [('dds.css','resources/jp_go_dds/dds.css'),('language.css','resources/jp_go_dds/components/language-selector.css'),('box.css','resources/jp_go_dds/components/menu-list-box.css'),('menu.css','resources/jp_go_dds/components/menu-list.css'),('behavior.cljk','src/jp_go_dds/behavior.cljk'),('core.cljk','src/jp_go_dds/core.cljk'),('tokens.cljk','src/jp_go_dds/tokens.cljk')]:self.add(name,dds/path,spec['ddsBase']['files'][path])
-  self.add('theme-source.cljk',dds/'src/jp_go_dds/theme_toggle.cljk',spec['themeSource']['sha256'])
+  spec=json.loads((ROOT/'site/native/css-source-dependencies.json').read_text())
   self.add('theme.json',self.grammar/spec['syntaxTheme']['path'],spec['syntaxTheme']['sha256'])
   highlight=json.loads((ROOT/'site/native/highlight-source-dependencies.json').read_text())['grammar']
   self.add('grammar.edn',self.grammar/highlight['catalogPath'],highlight['catalogSha256']);self.add('highlight.cljk',self.grammar/highlight['tokenizerPath'],highlight['tokenizerSha256'])

@@ -89,9 +89,11 @@ scope, and theme digest before rendering and publishes the manifest at
 `/dependencies.edn`.
 ## Dark mode
 
-The site theme control drives both light and dark modes. `jp-go-dds.page` inserts
-the design system's surface inversion and writes `color-scheme` and `theme-color`
-for both modes. Application chrome and charts read `--hig-*` tokens; Kotoba
+The site theme control drives both light and dark modes. `kotoba.site.ui/->page`
+(and `site/native/design_system_css.kotoba` in the native pipeline) emits canonical
+AWAI-4144 semantic tokens (`--paper`, `--surface`, `--ink`, `--muted`, `--action`,
+`--action-hover`, `--on-action`, `--focus`, `--line`, `--radius`) and writes
+`color-scheme` and `theme-color` (`#f6f3ec` light, `#101918` dark). Kotoba
 syntax colors are the deliberate exception and come from the shared Awai
 manifest, with light and dark values selected by the same theme control.
 
@@ -102,12 +104,10 @@ Two things had to be fixed for it, and both were invisible in light mode:
   clears to `(0,0,0,0)` — the WebGPU output is then already premultiplied and
   the WebGL canvas composites over the page — and reads its dot colour from
   `getComputedStyle(wrap).color`, which `.kot-hero-canvas` sets to
-  `var(--hig-color-tint)`. The SVG fallback already followed the token.
-- DADS's blue text chip resolves to a step whose dark mirror measures
-  **4.42:1** against the dark surface, below WCAG AA for its own 16px normal
-  weight. One rule points it at `--hig-color-tint` instead (11.10:1 light,
-  8.76:1 dark). That is an upstream `jp-go-dds.dark` gap, not a local
-  preference, and it also stops the page carrying two different blues.
+  `var(--action)`. The SVG fallback already followed the token.
+- Semantic text chips (`.kot-chip`) use `--action` (`#00655b` light,
+  `#8ee0c5` dark) directly on `--paper`/`--surface`, meeting WCAG 2.2 AA
+  contrast without an external design-system override.
 
 Measured contrast, both themes, every chart mark and every piece of chart text:
 marks ≥ 3:1, text ≥ 4.5:1.
@@ -163,7 +163,7 @@ the charts render complete and the line dash offset is `0`.
 
 The page said `Clojure-shaped` in prose and showed tokenized Kotoba further
 down, but nothing above the fold said *this is a Lisp*. Two marks, both drawn
-rather than fetched — no request, and both stroke/colour `--hig-color-tint`,
+rather than fetched — no request, and both stroke/colour `--action`,
 so they follow the design system into dark mode like everything else:
 
 - `( KOTOBA )` — the wordmark read as one form. Text, not an image, so it
@@ -259,13 +259,10 @@ its own, and once the header became a single row it overlapped the menu at
 390px. It now steps down twice on the way to a 320px screen. Measured: zero
 overlap between the wordmark and the nav at 320, 360, 390, 430, 768 and 1440.
 
-**One upstream fix came out of this.** `.dds-ext-grid` used
-`minmax(var(--dds-ext-grid-min,16rem),1fr)`, and a track that cannot go
-narrower than its declared minimum makes the whole page scroll sideways on a
-screen narrower than that. At 320px this page had 32px of horizontal scroll and
-every offender was a grid whose consumer passed `:min "19rem"` or `"21rem"`.
-Fixed in `jp-go-digital-design-system` with `min(<declared>, 100%)` rather than
-re-derived in this app's CSS, because that is the layer that owns the rule.
+**Grid narrow-screen fix.** `.kot-grid` uses
+`minmax(min(var(--kot-grid-min,16rem),100%),1fr)` so a track can shrink to
+fit 320px viewports without horizontal scroll even when a consumer passes
+`:min "19rem"` or `"21rem"`.
 Measured after: zero horizontal scroll at 320, 360, 390, 430, 768 and 1440.
 
 Two things the measurement corrected. The page does **not** overflow
@@ -437,18 +434,17 @@ not proof of a successful deployment.
 Official setup reference:
 [Workers Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/).
 
-Run from the **repository root**, with `jp-go-digital-design-system`, `grammar`,
-`text`, `css`, and `html` checked out as west siblings (`orgs/kotoba-lang/*`):
+Run from the **repository root**, with `grammar`, `text`, `css`, and `html`
+checked out as west siblings (`orgs/kotoba-lang/*`):
 
 ```sh
-JP_GO_DDS_ROOT=../jp-go-digital-design-system \
 KOTOBA_GRAMMAR_ROOT=../grammar \
 KOTOBA_IDENTITY_ROOT=../identity \
-kbb --backend sci --classpath "site/src:../grammar/src:../text/src:../jp-go-digital-design-system/src:../css/src:../html/src" site/generate.cljk
+kbb --backend sci --classpath "site/src:../grammar/src:../text/src:../css/src:../html/src" site/generate.cljk
 ```
 
-The generator reads the vendored DADS stylesheet from
-`JP_GO_DDS_ROOT/resources/jp_go_dds/dds.css` and inlines it. The resulting page
+The generator inlines the self-contained AWAI-4144 stylesheet from
+`site/src/kotoba/site/ui.cljk`. The resulting page
 has no external font, script, analytics, or design-system request at runtime;
 the small documentation-filter and Play scripts are inline.
 
@@ -635,9 +631,9 @@ the committed `site/dist/` artifacts, and change `.github/FUNDING.yml` from the
 status-aware custom project page to `github: kotoba-lang`. Verify the homepage,
 `/sponsor/`, `/ja/sponsor/`, and the repository Sponsor button before deploy.
 
-The page is built with `jp-go-dds` (the Digital Agency Design System mirror).
-Application CSS uses the shared `--hig-*` token contract through
-`jp-go-dds.tokens/skin-css`; it does not define a separate palette.
+The page uses self-contained AWAI-4144 semantic design tokens defined in
+`site/native/design_system_css.kotoba` (and `site/src/kotoba/site/ui.cljk` for
+the retained CLJK comparison route); it has no external design-system dependency.
 
 ## Hero source on IPFS
 

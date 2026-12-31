@@ -23,7 +23,7 @@ def nodes(html, fragment):
     def walk(n, inside):
         if not isinstance(n, list): return
         a = dict(n[1]); inside = inside or (n[0] == 'section' and a.get('id') == 'benchmark')
-        if n[0] == 'div' and a.get('class') == 'dds-ext-grid' and (fragment or inside): selected.append(n); return
+        if n[0] == 'div' and a.get('class') == 'kot-grid' and (fragment or inside): selected.append(n); return
         for c in n[2]: walk(c, inside)
     walk(t.root, False)
     return selected

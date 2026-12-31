@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TAGS = 'en ar arz bn de es fr hi id ja ko mr pcm pt ru ur zh-Hans'.split()
 ARTICLES = {'infra': ('infra-cost-article.edn', 'blog/infra-cost-measured-path'),
             'security': ('security-article.edn', 'blog/csf2-attack-graphs')}
-MODULES = ['article_head', 'header_scripts', 'source_concat', 'dds_palette', 'page_metadata', 'locale_links', 'locale_message', 'locale_catalog', 'locale_placeholders']
+MODULES = ['article_head', 'header_scripts', 'source_concat', 'design_system_css', 'page_metadata', 'locale_links', 'locale_message', 'locale_catalog', 'locale_placeholders']
 TEST = ROOT / 'test/site/native/article_head_file.kotoba'
 DEPS = ROOT / 'site/native/dependencies.json'
 HTML_DEPS = ROOT / 'site/native/html-dependencies.json'
@@ -99,13 +99,13 @@ def sections(html, reference):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    for name in ('compiler', 'packager', 'sha256-source', 'html-core', 'html-hiccup', 'dds-root', 'output'):
+    for name in ('compiler', 'packager', 'sha256-source', 'html-core', 'html-hiccup', 'output'):
         ap.add_argument('--' + name, type=Path, required=True)
     a = ap.parse_args()
     if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
         raise ValueError('requires native macOS ARM64')
-    compiler, packager, sha_source, core, hiccup, dds = [p.resolve(strict=True) for p in
-        (a.compiler, a.packager, a.sha256_source, a.html_core, a.html_hiccup, a.dds_root)]
+    compiler, packager, sha_source, core, hiccup = [p.resolve(strict=True) for p in
+        (a.compiler, a.packager, a.sha256_source, a.html_core, a.html_hiccup)]
     checks = [(DEPS, 'kotoba.site.native-dependencies.v1', [('multiformats.sha256', sha_source)]),
               (HTML_DEPS, 'kotoba.site.native-html-dependencies.v1', [('html-core', core), ('html-hiccup', hiccup)])]
     for path, schema, inputs in checks:
@@ -120,8 +120,7 @@ def main():
             set(source_pins.get('files', {})) != set(expected_sources) or
             any(sha(ROOT / name) != source_pins['files'][name] for name in expected_sources)):
         raise ValueError('source metadata contract changed')
-    csspins = json.loads((ROOT / 'site/native/css-source-dependencies.json').read_text())
-    external = [(dds / 'resources/jp_go_dds/dds.css', 'dds.css', csspins['ddsBase']['files']['resources/jp_go_dds/dds.css']), (dds / 'src/jp_go_dds/behavior.cljk', 'behavior.cljk', csspins['ddsBase']['files']['src/jp_go_dds/behavior.cljk']), (dds / 'src/jp_go_dds/theme_toggle.cljk', 'theme.cljk', csspins['themeSource']['sha256']), (ROOT / 'site/generate.cljk', 'generator.cljk', source_pins['files']['site/generate.cljk'])]
+    external = [(ROOT / 'site/generate.cljk', 'generator.cljk', source_pins['files']['site/generate.cljk'])]
     if any(sha(p) != expected for p, _, expected in external): raise ValueError('head source drift')
     for p in (compiler, packager):
         subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(p)], check=True, capture_output=True, timeout=30)
@@ -134,7 +133,7 @@ def main():
     articles = [ROOT / 'site' / v[0] for v in ARTICLES.values()]
     references = [ROOT / 'site/dist' / ('' if tag == 'en' else tag) / route / 'index.html'
                   for tag in TAGS for _, route in ARTICLES.values()]
-    tracked = [ROOT / 'site/native/reference_translation.py', compiler, packager, *[p for p, _, _ in external], ROOT / 'site/native/css-source-dependencies.json', DEPS, HTML_DEPS, SOURCE_PINS, *[ROOT / name for name in expected_sources], *[p for p, _ in source],
+    tracked = [ROOT / 'site/native/reference_translation.py', compiler, packager, *[p for p, _, _ in external], DEPS, HTML_DEPS, SOURCE_PINS, *[ROOT / name for name in expected_sources], *[p for p, _ in source],
                *catalogs, *articles, *references, Path(__file__).resolve()]
     pins = {str(p): sha(p) for p in tracked}
     for src, relative in source:
@@ -202,13 +201,13 @@ def main():
             results = list(pool.map(check, [(tag, name) for tag in TAGS for name in ARTICLES]))
         invoke(image, 'bad-route', 'en', expected=7)
         invoke(image, 'infra', '../ja', expected=7)
-        dds_file = out / 'dds.css'
-        original = dds_file.read_bytes()
+        gen_file = out / 'generator.cljk'
+        original = gen_file.read_bytes()
         try:
-            dds_file.write_bytes(original + b' ')
+            gen_file.write_bytes(original + b' ')
             invoke(image, 'infra', 'en', expected=7)
         finally:
-            dds_file.write_bytes(original)
+            gen_file.write_bytes(original)
     finally:
         if fd != 3:
             if saved is None:

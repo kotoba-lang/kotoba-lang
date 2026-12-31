@@ -12,9 +12,9 @@ def grid(html,fragment):
  t=Tree();t.feed(html);t.close();found=[]
  def walk(n):
   if not isinstance(n,list):return
-  if fragment and n[0]=='div' and dict(n[1]).get('class')=='dds-ext-grid':found.append(n);return
+  if fragment and n[0]=='div' and dict(n[1]).get('class')=='kot-grid':found.append(n);return
   if not fragment and n[0]=='section' and dict(n[1]).get('id')=='benchmark':
-   g=[x for x in n[2] if isinstance(x,list) and x[0]=='div' and dict(x[1]).get('class')=='dds-ext-grid']
+   g=[x for x in n[2] if isinstance(x,list) and x[0]=='div' and dict(x[1]).get('class')=='kot-grid']
    if not g:raise ValueError('grid missing')
    found.append(g[0]);return
   for x in n[2]:walk(x)
@@ -86,7 +86,7 @@ def main():
  if run(image,out,TAGS[-1],expected=7):raise ValueError('partial locale mismatch')
  manifest('../ja')
  if run(image,out,'../ja',expected=7):raise ValueError('partial invalid locale')
- for name,old,new in [('startup','dds-ext-card','bad'),('coverage','</div>','</bad>'),('speed','dds-ext-card','KOTOBA_')]:
+ for name,old,new in [('startup','kot-card','bad'),('coverage','</div>','</bad>'),('speed','kot-card','KOTOBA_')]:
   q=out/(name+'.html');original=q.read_bytes();q.write_text(original.decode().replace(old,new,1));manifest(TAGS[-1])
   try:
    if run(image,out,TAGS[-1],expected=7):raise ValueError('partial structure refusal')
