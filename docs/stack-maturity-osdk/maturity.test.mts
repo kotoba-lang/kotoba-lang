@@ -380,6 +380,13 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "9/9 merge_group green",
       "bafyreibthyjfdqiqxsplogg5bavu7iuh66a23ncmp6bt6w43syk2hwrvea",
       "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1",
+      "kotoba#1512 (19a58d3b7e11f1efdc960d4c523025cb5a6aeacf",
+      "os-treble-hal live .bss-backed pure-Kotoba engine on stage bit 21",
+      "65 checks, total checks=641",
+      "ELF 1,178,128 B SHA-256 1ec8d6472c28b1d0ae6d7aa4cafa31b88025aa1af32a9982f081eb86dec1706d",
+      "bss_end=0x244000 with 1,776.00 KiB headroom below 0x400000",
+      "32/32 mutants trapped on gad@gad KVM",
+      "bafyreidmw2zillf4ulxwokcheaebsvensq7nnskioa5bdoqadtwzv7wu2y",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
