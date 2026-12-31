@@ -785,3 +785,11 @@ test("2026-12-31 kotoba#1504 (4 MiB M3/UEFI ceiling) and kotoba#1505 (aiueos#406
   }
   assertWaveRoute(route);
 });
+
+test("2026-12-31 kotoba#1506 os-init-netstack stage bit 18 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const net = nodes.find((n) => n.id === "os-init-netstack")!;
+  assert.equal(net.state, "open");
+  for (const s of ["kotoba#1506 MERGED ae4fc53f63f4ed6ac282eea20375e126dcf7b0cb", "PID 1 init supervisor", "write-once ro.* store", "Green-Cross default-egress-off", "SSRF/metadata block", "privileged-port guard", "monotonic-generation loopback TCP/UDP engine", "stage bit 18", "requiredMask=524287", "57 checks, total checks=455", "987,744 B", "b321484071c38fdd18303b28f1d3a848b1a1edc83b5526b13d16fcbb68f69771", "bss_end=0x210000 with 1,984.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "26/26 mutants trapped on gad KVM", "no-NIC exit=87", "bafyreibaxkahve5wuy2ybbv3qkok2443uazwasctm7imy43udlkuqvxahe", "zero C/asm edits"]) assert.ok(net.stateRef.includes(s), `os-init-netstack missing ${s}`);
+  assertWaveRoute(route);
+});
