@@ -482,30 +482,23 @@ test("amu-x86-kernel-object-string-f64-export is done (amu#1970 c8da87e3, ADR 04
 test("amu-s4: the first lever is decided by score (amu ADR 0422); the node stays open", () => {
   const { nodes, decisions } = computeGapToc(ROOT);
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-s4-first-lever")!;
-  assert.equal(d.computedBest, "startup-stack-single-touch");
-  assert.equal(d.decidedOption, "startup-stack-single-touch");
+  assert.equal(d.computedBest, "startup-stack-single-touch"); assert.equal(d.decidedOption, "startup-stack-single-touch");
   assert.deepEqual(d.totals, { "startup-stack-single-touch": 119, "in-place-dead-vectors": 100, "simd-vectorization": 103, "inline-past-48-temps": 108, "leave-open": 110 });
   assert.notEqual(nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!.state, "done");
 });
 
 test("amu-s4 lever 1 merged (amu#1971 eac9068b); s4 goes before the miscompile node by a unique score", () => {
-  const { nodes, decisions } = computeGapToc(ROOT);
-  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
-  assert.match(s4.stateRef, /amu#1971 merged eac9068b/);
-  assert.notEqual(s4.state, "done");
+  const { nodes, decisions } = computeGapToc(ROOT); const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.match(s4.stateRef, /amu#1971 merged eac9068b/); assert.notEqual(s4.state, "done");
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-s4-vs-miscompile-order")!;
-  assert.equal(d.computedBest, "s4-first");
-  assert.deepEqual(d.totals, { "s4-first": 113, "miscompile-first": 105, "leave-open": 110 });
+  assert.equal(d.computedBest, "s4-first"); assert.deepEqual(d.totals, { "s4-first": 113, "miscompile-first": 105, "leave-open": 110 });
 });
 
 test("amu-s4 lever 2 merged (amu#1972 d2048c13, ADR 0423), chosen by a unique score", () => {
-  const { nodes, decisions } = computeGapToc(ROOT);
-  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
-  assert.match(s4.stateRef, /amu#1972 merged d2048c13/);
-  assert.notEqual(s4.state, "done");
+  const { nodes, decisions } = computeGapToc(ROOT); const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.match(s4.stateRef, /amu#1972 merged d2048c13/); assert.notEqual(s4.state, "done");
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-s4-second-lever")!;
-  assert.equal(d.computedBest, "recur-select-andor");
-  assert.deepEqual(d.totals, { "recur-select-andor": 122, "eager-pure-andor": 107, "vector-cache-registers": 111, "simd-vectorization": 103, "inline-past-48-temps": 108, "leave-open": 110 });
+  assert.equal(d.computedBest, "recur-select-andor"); assert.deepEqual(d.totals, { "recur-select-andor": 122, "eager-pure-andor": 107, "vector-cache-registers": 111, "simd-vectorization": 103, "inline-past-48-temps": 108, "leave-open": 110 });
 });
 
 test("os-x86-kernel-codegen is done (kotoba#1440 1e229ac2); the owner's B answer is the outcome of its 122 / 122 tie", () => {
@@ -625,21 +618,15 @@ test("amu-s4 lever 3 is scored: loop rotation now, the register vector cache lat
 test("os-uefi-pe32-boot waits on amu-x86-uefi-pe32-application, chosen by a unique score", () => {
   const { nodes, route, decisions } = computeGapToc(ROOT);
   const amu = nodes.find((n) => n.id === "amu-x86-uefi-pe32-application")!;
-  assert.equal(amu.stack, "amu");
-  assert.equal(amu.state, "done");
-  assert.equal(requiresOwner(amu), false);
-  assert.match(amu.stateRef, /x86_64-aiueos-uefi-v1 -> E1/);
-  assert.match(amu.stateRef, /part A amu#1976 merged 0061f0c9/);
+  assert.equal(amu.stack, "amu"); assert.equal(amu.state, "done"); assert.equal(requiresOwner(amu), false);
+  assert.match(amu.stateRef, /x86_64-aiueos-uefi-v1 -> E1/); assert.match(amu.stateRef, /part A amu#1976 merged 0061f0c9/);
   const os = nodes.find((n) => n.id === "os-uefi-pe32-boot")!;
-  assert.ok(os.prerequisites.includes(amu.id));
-  assert.equal(os.state, "open");
-  const ids = route.route.map((s) => s.nodeId);
-  assert.ok(!ids.includes(amu.id) && ids.includes(os.id));
+  assert.ok(os.prerequisites.includes(amu.id)); assert.equal(os.state, "open");
+  const ids = route.route.map((s) => s.nodeId); assert.ok(!ids.includes(amu.id) && ids.includes(os.id));
   assert.deepEqual(route.route.find((s) => s.nodeId === os.id)!.blockedBy, []);
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-os-uefi-loader-route")!;
   assert.deepEqual(d.totals, { "amu-uefi-application-first": 122, "object-route-asm-thunks": 114, "count-nbb-route": 70, "leave-open": 110 });
-  assert.equal(d.decidedOption, d.computedBest);
-  assert.ok(d.metrics["count-nbb-route"]!.uncountedPoints > 0, "a Node-built loader scores as uncounted");
+  assert.equal(d.decidedOption, d.computedBest); assert.ok(d.metrics["count-nbb-route"]!.uncountedPoints > 0, "a Node-built loader scores as uncounted");
   assert.deepEqual(route.ceiling.aiueos, { eng: 73.87, full: 38.47 });
 });
 
@@ -792,5 +779,21 @@ test("2026-12-29 aiueos#561 Wave 4 10-GHSA triage audit receipt sync with zero s
   assert.equal(net.state, "open");
   for (const s of ["aiueos#561", "be55dec4a5465bee051ee66ecc9287648d1e4f67", "docs/evidence/aiueos-ghsa-triage-20261229.json", "aa2c8d9426f888c3df5028aefa21e371b9c963fd61b0a6ff36a0e818b1fe3603", "bafyreidmltgufaqagwhru3f6csr6adt67cerncii3zxyine5dwzrwq3wvm", "165/165 pass on gad", "0 live in aiueos", "GHSA-ggpq-3qpq-qpjq", "kotoba#1036", "9 still live upstream in kotoba-lang/kotoba", "High 3 TLS 1.3", "Medium 4 DHCP/TCP/DNS/ECDSA", "Low 2 WM/Virtio", "zero external disclosure", "zero advisory state mutation"]) assert.ok(cts.stateRef.includes(s), s);
   for (const s of ["aiueos#561", "bafyreidmltgufaqagwhru3f6csr6adt67cerncii3zxyine5dwzrwq3wvm", "GHSA-ggpq-3qpq-qpjq", "High 3 TLS 1.3", "Medium 4 DHCP/TCP/DNS/ECDSA", "Low 2 WM/Virtio"]) assert.ok(net.stateRef.includes(s), s);
+  assertWaveRoute(route);
+});
+
+test("2026-12-31 Wave 10+ mega-sync records kotoba#1492-#1497 and amu#2056-#2058 with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const chk = (id: string, state: string, needles: readonly string[]) => {
+    const n = byId.get(id)!;
+    assert.equal(n.state, state, id);
+    for (const s of needles) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
+  };
+  chk("os-vfs-proc-sys-dev", "in-progress", ["kotoba#1492 MERGED e8b3b1ba3", "stage bit 16", "checks=377", "879,504 B", "0x1f1000", "60.00 KiB", "99.88%", "22/22 mutants trapped", "bafyreiaahab3fvqqymybge6v674lt4lggifedtwu6up3ilyg7oskrw6bj4"]);
+  for (const id of ["os-init-netstack", "os-cts-vts-full"]) chk(id, "open", ["kotoba#1493", "7762b59a8", "VULN-001/002/006/009", "72/72 host+QEMU", "2,092,768 B", "repro 136/27", "kotoba#1495", "92b370caa", "VULN-003/004/005/007/008", "2,093,360 B", "ALL 10/10 aiueos#561 GHSAs now code-fixed"]);
+  chk("os-uefi-pe32-boot", "open", ["kotoba#1494 MERGED 64bb1bdda", "7f0cc5bf", "QEMU_RC=0", "corrupt-ELF fail-closed", "kotoba#1496 MERGED 6867078b4", "7f96480c", "repro 155/155", "PASS_SOURCE_PIN_AUDIT 1869+26"]);
+  chk("os-avb2-ab-kvm", "in-progress", ["kotoba#1497 MERGED c52c6ac4a", "stage bit 17", "checks=398", "929,712 B", "99.89%", "0x1ff000", "4.00 KiB", "24/24 mutants trapped", "6/6 tampered/missing disk negative controls trapped"]);
+  chk("amu-s4-opt-regalloc-release-cli-qual", "in-progress", ["amu#2056 MERGED 7f0cc5bfe", "KOTOBA-1088 #4", "amu#2057 MERGED 7f96480cd", "KOTOBA-1088 4/4 Done", "amu#2058 MERGED dcc41f838", "amu-s4 Lever 5", "1.5679x -> 1.4410x", "-8.1%", "0.9059x", "0.8827x", "1856/1856 + 224/224"]);
   assertWaveRoute(route);
 });

@@ -84,6 +84,16 @@ describe("Network Maturity OSDK proposal — canonical dimensions and locations"
       assert.ok(dim.score <= NETWORK_HYPOTHESIS_SCORE_CAP, `${id} score ${dim.score}`);
     }
   });
+
+  it("records read-only cloud-itonami/app-itonami-torihiki-node#63 verification with zero score change", () => {
+    const loc = NETWORK_COMPONENT_LOCATIONS.find((c) => c.componentId === "torihiki")!;
+    const dim = NETWORK_DIMENSIONS.find((d) => d.dimensionId === "torihiki-exchange-state")!;
+    assert.equal(dim.score, 28);
+    for (const s of ["42e6f020", "5/5 git pins resolve", "test:deploy 6/6", "osdk check PASS", "missing bb on gad + nbb_deps.js"]) {
+      assert.ok(loc.note.includes(s), `loc.note missing ${s}`);
+      assert.ok(dim.boundaryNote.includes(s), `boundaryNote missing ${s}`);
+    }
+  });
 });
 
 describe("Network Maturity OSDK proposal — deterministic compute", () => {

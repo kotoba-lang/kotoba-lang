@@ -110,7 +110,7 @@ export const NETWORK_COMPONENT_LOCATIONS: readonly NetworkComponentLocation[] = 
   { componentId: "cloud-murakumo-api", repo: "network-awai/cloud-murakumo-api", path: "", note: "Cloudflare Worker (cljs) API for the kotoba WASM lattice fleet, backed by kotobase.net; main e1aeab869d28 (2026-12-18)." },
   { componentId: "app-murakumo", repo: "network-awai/app-murakumo", path: "", note: "Murakumo application surface in the canonical repo list." },
   { componentId: "yamata", repo: "network-awai/app-itonami-yamata", path: "", note: "Fleet router of the 2026-12-16 split; main 99fb809495ad (2026-12-16)." },
-  { componentId: "torihiki", repo: "kotoba-lang/torihiki", path: "", note: "Exchange state machine; main 15def5216747 (torihiki#121, 2026-12-22); node guard in cloud-itonami/app-itonami-torihiki-node#58." },
+  { componentId: "torihiki", repo: "kotoba-lang/torihiki", path: "", note: "Exchange state machine; main 15def5216747 (torihiki#121, 2026-12-22); node guard in cloud-itonami/app-itonami-torihiki-node#58; read-only verification of cloud-itonami/app-itonami-torihiki-node#63 (42e6f020): 5/5 git pins resolve, test:deploy 6/6, osdk check PASS, npm test blocked by missing bb on gad + nbb_deps.js." },
   { componentId: "kotobase-control-plane", repo: "network-awai/kotobase-control-plane", path: "", note: "Single Cloudflare Worker control plane; main 600d49b52c07 (2026-12-21)." },
 ];
 
@@ -242,7 +242,7 @@ export const NETWORK_DIMENSIONS: readonly NetworkMaturityDimension[] = [
       "kotoba-lang/torihiki#121; cloud-itonami/app-itonami-torihiki-node#58",
     ),
     canonicalLocation: "kotoba-lang/torihiki; cloud-itonami/app-itonami-torihiki-node",
-    boundaryNote: "Agent-resolvable escrow wiring is observed. Real external operators, production genesis signing, production W*_KEY removal and payout bridge / real money remain requiresOwner: true, so decentralized production exchange stays a hypothesis and is capped; decentralization is not claimed.",
+    boundaryNote: "Agent-resolvable escrow wiring is observed. Real external operators, production genesis signing, production W*_KEY removal and payout bridge / real money remain requiresOwner: true, so decentralized production exchange stays a hypothesis and is capped; decentralization is not claimed. Read-only verification of cloud-itonami/app-itonami-torihiki-node (42e6f020, PR #63): 5/5 git pins resolve, test:deploy 6/6, osdk check PASS; npm test blocked by missing bb on gad + nbb_deps.js (uncounted).",
   },
   {
     dimensionId: "kotobase-control-plane",
