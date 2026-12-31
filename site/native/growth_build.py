@@ -16,7 +16,7 @@ from build_support import ROOT, TAGS, native_run, program_image, sha, write_byte
 # Oldest first. The native blog index already names the first one; the later ones
 # are added to the top of every /blog/ page by insert_index_entries.
 ARTICLES = [("depth-limit", "blog/depth-limit-that-never-counted/"), ("preview-3", "blog/amu-preview-3/"), ("preview-4", "blog/amu-preview-4/"), ("preview-5", "blog/amu-preview-5/")]
-GROWTH_PAGES = [lang + path + "index.html" for path in ("install/", *(p for _, p in ARTICLES)) for lang in ("", "ja/")]
+GROWTH_PAGES = [lang + path + "index.html" for path in ("install/", "proofs/", *(p for _, p in ARTICLES)) for lang in ("", "ja/")]
 GROWTH_FILES = [*GROWTH_PAGES, "feed.xml"]
 
 GROWTH_HEADERS_BLOCK = "".join(
@@ -163,6 +163,7 @@ def inline_md(text: str) -> str:
         return f"\x00T{idx}\x00"
     text = re.sub(r"`([^`]+)`", lambda m: stash(f"<code>{html.escape(m.group(1))}</code>"), text)
     text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: stash(f'<a href="{html.escape(m.group(2))}" rel="noreferrer">{html.escape(m.group(1))}</a>'), text)
+    text = re.sub(r"\[([^\]]+)\]\((/(?!/)[^)]+)\)", lambda m: stash(f'<a href="{html.escape(m.group(2))}">{html.escape(m.group(1))}</a>'), text)
     text = html.escape(text)
     text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
     for idx, rep in enumerate(tokens):
@@ -257,14 +258,17 @@ def page_shell(lang: str, canonical: str, en_url: str, ja_url: str, title: str, 
     ja = lang == "ja"
     play_href = "/ja/play/" if ja else "/play/"
     docs_href = "/ja/docs/amu/" if ja else "/docs/amu/"
+    proofs_href = "/ja/proofs/" if ja else "/proofs/"
     install_href = "/ja/install/" if ja else "/install/"
     blog_href = "/ja/blog/" if ja else "/blog/"
     home_href = "/ja/" if ja else "/"
     cur_install = ' aria-current="page"' if canonical in ("/install/", "/ja/install/") else ""
+    cur_proofs = ' aria-current="page"' if canonical in ("/proofs/", "/ja/proofs/") else ""
     cur_blog = ' aria-current="page"' if "/blog/" in canonical else ""
     cur_en = ' aria-current="page"' if not ja else ""
     cur_ja = ' aria-current="page"' if ja else ""
     install_label = "導入" if ja else "Install"
+    proofs_label = "証明" if ja else "Proofs"
     return (
         f'<!DOCTYPE html>\n<html lang="{lang}"><head>'
         '<meta charset="utf-8">'
@@ -283,6 +287,7 @@ def page_shell(lang: str, canonical: str, en_url: str, ja_url: str, title: str, 
         f'<a href="{play_href}">Play</a>'
         f'<a href="{install_href}"{cur_install}>{install_label}</a>'
         f'<a href="{docs_href}">Docs</a>'
+        f'<a href="{proofs_href}"{cur_proofs}>{proofs_label}</a>'
         f'<a href="{blog_href}"{cur_blog}>Blog</a>'
         '<a href="https://github.com/kotoba-lang/amu" rel="noreferrer">GitHub</a>'
         f'<a lang="en" hreflang="en" href="{en_url}"{cur_en}>EN</a>'
@@ -445,6 +450,26 @@ def render_install_page(lang: str, amu: dict, cli: dict) -> str:
     return page_shell(lang, "/ja/install/" if ja else "/install/", "/install/", "/ja/install/", title, desc, body)
 
 
+def render_proofs_page(lang: str) -> str:
+    ja = lang == "ja"
+    md_path = ROOT / f"site/proofs/proofs.{lang}.md"
+    source = md_path.read_text(encoding="utf-8")
+    if re.search(r"<[A-Z][A-Z-]+>", source):
+        raise ValueError(f"{md_path.name} still has a gap to fill")
+    fm, body_html = render_article_markdown(source, "コピー" if ja else "Copy")
+    en_url, ja_url = "/proofs/", "/ja/proofs/"
+    canonical = ja_url if ja else en_url
+    if fm["slug"] != canonical:
+        raise ValueError(f"{md_path.name} has another slug than {canonical}")
+    page_html = (
+        f'<p class="meta">{html.escape(fm["date"])} · <a href="{ja_url if not ja else en_url}">{"日本語" if not ja else "English"}</a> · <a href="https://github.com/kotoba-lang/amu/tree/c65bee190e4af372a732443feb8e90b217c4962c/proofs" rel="noreferrer">kotoba-lang/amu/proofs</a></p>'
+        f'<h1>{html.escape(fm["title"])}</h1>'
+        f'<p class="lead">{html.escape(fm["description"])}</p>'
+        + body_html
+    )
+    return page_shell(lang, canonical, en_url, ja_url, fm["title"], fm["description"], page_html)
+
+
 def render_blog_post(lang: str, name: str, path: str) -> tuple[dict, str]:
     ja = lang == "ja"
     md_path = ROOT / f"site/articles/{name}.{lang}.md"
@@ -582,6 +607,8 @@ def extend(build):
     cli = load_cli_release()
     write_bytes(candidate / "install/index.html", render_install_page("en", amu, cli).encode("utf-8"))
     write_bytes(candidate / "ja/install/index.html", render_install_page("ja", amu, cli).encode("utf-8"))
+    write_bytes(candidate / "proofs/index.html", render_proofs_page("en").encode("utf-8"))
+    write_bytes(candidate / "ja/proofs/index.html", render_proofs_page("ja").encode("utf-8"))
 
     posts = {}
     for name, path in ARTICLES:
@@ -609,6 +636,8 @@ def extend(build):
 
     for p in (
         ROOT / "site/amu-release.edn",
+        ROOT / "site/proofs/proofs.en.md",
+        ROOT / "site/proofs/proofs.ja.md",
         *(ROOT / f"site/articles/{name}.{lang}.md" for name, _ in ARTICLES for lang in ("en", "ja")),
         ROOT / "site/native/growth_build.py",
     ):
