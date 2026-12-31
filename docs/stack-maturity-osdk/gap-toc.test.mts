@@ -760,3 +760,11 @@ test("2026-12-31 kotoba#1510 aiueos#406 batch 5 (73 -> 127 objects) sync with ze
   }
   assertWaveRoute(route);
 });
+
+test("2026-12-31 amu#2067 amu-s4 Lever 8 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.equal(s4.state, "in-progress");
+  for (const s of ["amu#2067 MERGED 1ebb9af9338f831ba6f17fe8c069d0ab0066915e", "amu-s4 Lever 8", "OP-BIN 11 xg-mulhi64-fn?", "xg-lh-wrap + mulc LICM", "xg-il-fn param aliasing + Cval const-arg propagation", "5/7-op %rcx shift-or fusion", "S[1]=2 post-setup leaf", "bot-u4? bottom-tested 4x unroll", "xg-rdia2 dropped after A/B regression", "seed/70-x86_64-linux.kotoba: 4271 + 5 stale #2062 entries synced, count: 65", "1.3356x -> 1.2628x", "0.9455x, -5.45%, only 0.0628x from <= 1.20x", "wall 1.3265x -> 1.2581x", "cycles 1.3990x -> 1.3166x", "instructions 0.8158x [-18.42%]", "branches 0.7829x [-21.71%]", "aha-mont64 1.4592x->1.0452x [ins -54.45%]", "huff-freq 1.4320x->1.0563x", "matmult-int 1.3753x->1.1780x", "ud-modinv 1.3709x, picojpeg-dct 1.6719x, qrduino-gf 1.5034x", "next Lever 9 targets: picojpeg-dct [1.6719x], aes-mix [1.6222x], sglib-hash [1.5121x], qrduino-gf [1.5034x], edn-fir [1.4898x]"]) assert.ok(s4.stateRef.includes(s), `amu-s4 missing ${s}`);
+  assertWaveRoute(route);
+});
