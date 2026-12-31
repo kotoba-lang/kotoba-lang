@@ -2,7 +2,9 @@
 
 - Status: Proposed
 - Date: 2026-12-21
-- Tracking: Linear KOTOBA-1034, KOTOBA-1102, KOTOBA-1105, related KOTOBA-238, AWAI-4602, KOTOBA-1012, KOTOBA-985, JUN-1841
+- ADR ID: ADR-0001
+- ADR Registry: lang/adr-registry.edn
+- Tracking: Linear KOTOBA-1034, KOTOBA-1102, KOTOBA-1105, KOTOBA-1122, related KOTOBA-238, AWAI-4602, KOTOBA-1012, KOTOBA-985, JUN-1841
 - Primary key: kotoba-lang/kotoba-lang:docs/adr/ADR-typed-mts-osdk-lowering-and-capability-kit.md
 - Builds on: ADR-target-portable-canonical-form.md, ADR-safe-capability-language.md, ADR-portable-effect-host-profile.md, ADR-wasi-0.3-wit-component-platform.md, ADR-kotoba-code-identity-and-abilities.md
 - Research: docs/research/kotoba-osdk-ts-lowering-research-20261221.ja.md
@@ -237,6 +239,16 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 - 限界と誠実な記録（`AWAI-18`）: `b-sir-lowlevel-esm` は `parity.kotoba` を `E1005` で拒否するため閉じた SIR 4 課題で計測した。`c-squint-cljs-compile` は最良の `jsdoc+shim` 変種で採点（`plain` も記録）し、`d-mithril-inert-ast` は読み取り専用コピー上で計測した。単一ホスト（Apple M1 Max）スナップショットである。
 - **判定**: `cost-performance` の `missing-score` は解消したが、残り 3 件の `KOTOBA-238` ゲート（S5 + S-C/S-D host admission E2E / `amu#2054` merge、numeric ADR ID registry スキーマと binding、`amu` `typed-mts.yml` CI gate 適格化）が未完のため、**`Status: Proposed`（および `lang/typed-mts-osdk.edn` の `:status :proposed`）を維持する**。
 
+## KOTOBA-1122 Numeric ADR ID Registry Binding (2027-01-01)
+
+上記 2026-12-21 初版・2026-12-27 監査記録・2026-12-29 `KOTOBA-1105` 記録はそのまま保持する。`KOTOBA-1122`（Gate 2 of 3）として、**`docs/adr/` 配下の既存ファイルを一切改名せずに** canonical numeric ADR ID registry を新設し、本 ADR を `ADR-0001` へ binding した。
+
+- **Registry & binding**: `lang/adr-registry.edn`（`:coverage :partial`）が主キー `kotoba-lang/kotoba-lang:docs/adr/ADR-typed-mts-osdk-lowering-and-capability-kit.md` を `:number "0001"` / `:adr-id "ADR-0001"`（Rule 11 `nextAdrNumber` による次の連番は `"0002"`）へ binding する。
+- **Non-ADR & legacy slug files**: `docs/adr/2609081105-seo-agent-entry.md` は `:non-adr-files` へ明示分類し、残り 68 件の slug 命名 `docs/adr/ADR-*.md` は歴史的番号を創作せず元のパスのまま未割当で保持する。
+- **Validator & CI**: `scripts/check-adr-registry.bb`（`.github/workflows/oac-spec-markdown.yml` へ組込）が EDN スキーマ、実ファイル存在、`^ADR-\d{3,10}$`、`:repo-path` / `:adr-id` / `:number`（および数値正規化値）の重複禁止、`:previous-number` 不変、`:status`、Rule 11 `:next-number`、`:non-adr-files` 非重複を検証する。
+- **`evaluateAdrRegistry` / `evaluateAdrTransition` 検証**: `com-junkawasaki/west-manifest@38a54b64f17a3d06203a57350ffe62d4e142e4b6` の `owner-gates-policy.mts`（`OWNER_GATES_VERSION = "2026-12-30.1"`）に対する読み取り専用 dry-run（`proposalOnly: true`, `authority: "assessment-only"`）で `invalid adrId (ADR-<digits>)` の解消を確認し、本ファイルの SHA-256 と receipt digest を `lang/typed-mts-osdk.edn` の `:kotoba-238-gate-audit :numeric-adr-id-binding` に記録する。
+- **Status 維持**: Gate 1（`kotoba-lang/kotoba`）・Gate 3（`kotoba-lang/amu`）が並行進行中のため、本 PR では **`Status: Proposed`（および `lang/typed-mts-osdk.edn` / `lang/adr-registry.edn` の `:status :proposed`）を維持する**。
+
 ## Alternatives considered
 
 SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する目的では runtime が厚く診断が遠くなる。Squint は oracle として有用だが strict 0 error に手動 JSDoc が要る実測がある。Mithril AST の手書きは冗長で strict と両立しない出力になった実測がある。ambient interop は classification と exact imports を崩すため採用しない。
@@ -246,9 +258,10 @@ SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する�
 - docs/research/kotoba-osdk-ts-lowering-research-20261221.ja.md
 - docs/osdk-ts-kotoba-mith-squint-research-20261207.ja.md
 - docs/evidence/typed-mts-cost-performance-4way-20261229/ (`bench-4way.mts`, `results.json`, `README.md`)
-- lang/pure-form.ipldsch, lang/pure-form.edn, lang/capability-catalog.edn, lang/code-identity.edn, lang/form-ontology.edn
+- lang/pure-form.ipldsch, lang/pure-form.edn, lang/capability-catalog.edn, lang/code-identity.edn, lang/form-ontology.edn, lang/adr-registry.edn, scripts/check-adr-registry.bb
 - network-awai/network-awai-apex#522（merged 2026-12-21）, cloud-itonami/itonami#360（merged 2026-12-21）
 - kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037, kotoba-lang/kotoba-lang#1056, kotoba-lang/kotoba-lang#1057
 - com-junkawasaki/west-manifest@a5bd703f42b5a94e26fee66f6550eb948b8f2571 (`docs/process-cycle/ontology/design-decision-policy.mts`, `owner-gates-policy.mts`, `engine.mts`, `rules.data.mts`, `docs/process-cycle/rules.json`, `docs/agents-audit/items.psv`)
+- com-junkawasaki/west-manifest@38a54b64f17a3d06203a57350ffe62d4e142e4b6 (`docs/process-cycle/ontology/owner-gates-policy.mts`, `OWNER_GATES_VERSION = "2026-12-30.1"`)
 - kotoba-lang/amu#1981, kotoba-lang/amu#1982, kotoba-lang/amu#2051 (`tools/typed-mts/testdata/real-sdk-evidence.json`, `tools/typed-mts/testdata/osdk-real-shape-fixture.mts`, `tools/typed-mts/benchmarks/cost-performance-20261227.json`)
 - kotoba-lang/kotoba#1447
