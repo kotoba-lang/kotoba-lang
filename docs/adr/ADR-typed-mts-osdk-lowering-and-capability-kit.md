@@ -1,7 +1,8 @@
 # ADR — typed .mts OSDK lowering と dual-boundary Capability Kit
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
+- Accepted: 2027-01-01
 - ADR ID: ADR-0001
 - ADR Registry: lang/adr-registry.edn
 - Tracking: Linear KOTOBA-1034, KOTOBA-1102, KOTOBA-1105, KOTOBA-1122, related KOTOBA-238, AWAI-4602, KOTOBA-1012, KOTOBA-985, JUN-1841
@@ -76,9 +77,11 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 - @osdk/vite-plugin-oac の blockData mismatch は上流未修正である。plugin を既定経路にしない。
 - cost-performance の生計測は 2026-12-27 に `kotoba-lang/amu#2051`（`bf3a44ef`、`tools/typed-mts/benchmarks/cost-performance-20261227.json` SHA-256 `f3405e6150d5ad1719a6bdd4194559e7f7284ddb6e8f06cce7ed0faeb657072f`、`proposalOnly: true`、`grantsAuthority: false`）で記録済み。2026-12-29 の `design-default@2026-12-18.2` 正本評価（`kotoba.transpile-strategy.cost-performance`、`inputsDigest` `4bd053c9521885a79e5bfadd3c1f3b9c71f7aa358a5297d4730433c4d4055440`）は代替案の比較可能な wall-time/RSS・月額コスト区間が欠測のため `outcome: "owner-decides"` / `ownerReason: "missing-score"` を返しており、自動承認や費用対効果の結論は主張できない。
 
-## Slice Status & Acceptance Gate Audit (2026-12-27)
+## Slice Status & Acceptance Gate Audit (2026-12-27; Accepted 2027-01-01)
 
 上記 2026-12-21 の各セクションは初版設計記録としてそのまま保持する。KOTOBA-1102 で実リポジトリと GitHub 上の merge 済み PR・`elaboration-pipeline.edn` SHA-256・KOTOBA-238 受入条件を再監査した結果を以下に記録する。**Status は `Proposed`（`lang/typed-mts-osdk.edn` の `:status :proposed`）を維持する。**
+
+> **2027-01-01 昇格更新 (`KOTOBA-1122`)**: 上記および以下 §1〜§5 の 2026-12-27 監査本文は履歴記録としてそのまま保持する。2027-01-01 に `KOTOBA-1122` の全 3 ゲート（`kotoba#1499`, `kotoba-lang#1075`, `amu#2061`）および前提 PR（`kotoba-lang#1069`, `amu#2054`）が `MERGED` となり、正本 `evaluateAdrTransition` が `agent-autonomous-execute` / `requiresOwner: false` / `nextState: "accepted"` を返したため、`ADR-0001` を `Status: Accepted`（`:status :accepted`）へ昇格した（詳細は下記 §6）。
 
 ### 1. Merged PRs & Slice Status
 
@@ -92,6 +95,11 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 | S-C & S-D (Capability Kit & host revalidation) | [kotoba-lang/kotoba#1447](https://github.com/kotoba-lang/kotoba/pull/1447) | `34abc99bae13e862c068e76fa903328a6c3ba512` | 2026-12-21T10:37:51Z | Merged | `src/kotoba/capability_kit.cljk`・`src/kotoba/host_revalidation.cljk`・`test/kotoba/capability_kit_test.cljk`（9 tests / 89 assertions）で S1/S2/S6/S7、attenuation-only delegation、環境要因失敗の分離、ADR-0093 sealed receipts を検証 |
 | S-E Part 1 (authority + local copy) | [kotoba-lang/kotoba-lang#1026](https://github.com/kotoba-lang/kotoba-lang/pull/1026) | `7149b88f789166058bf8d57a5efe51895658b199` | 2026-12-21T11:05:07Z | Merged | `lang/elaboration-pipeline.edn`、`resources/kotoba/lang/elaboration-pipeline.edn`、`lang/site-registries.kotoba` を同期（contract versions 不変） |
 | S-E Part 2 (`amu` vendored sync) | [kotoba-lang/amu#1982](https://github.com/kotoba-lang/amu/pull/1982) | `ee68f4733af02e04b488a1c9fa4154ff3b82aeae` | 2026-12-21T11:34:26Z | Merged | `kotoba-lang/amu` `resources/kotoba/lang/elaboration-pipeline.edn` を SHA-256 `75f28d9a...` へ byte-match 同期。`:w1-slice :tests` の `.clj` 表記は正本からのメタデータ継承（`amu` 側実ファイルは `w1_elaboration_test.cljk`、参照コードなし） |
+| 4-way cost-performance benchmark (`design-default@2026-12-18.2`) | [kotoba-lang/kotoba-lang#1069](https://github.com/kotoba-lang/kotoba-lang/pull/1069) | `8cf06e23729cc84b3c220a0f187d6a0a0bab499b` | 2026-12-29T09:45:09Z | Merged | Same-session 4-way benchmark; `winner: a-thin-typed-mts-lowering` (`139/160`), `outcome: agent-executes`, `inputsDigest: ea53c3689410d6b7c68b007d6de15fbb749eb754b0d889addd1b8b4fcd520f4d` |
+| Standalone lockfile + S5 admission runner (`amu`) | [kotoba-lang/amu#2054](https://github.com/kotoba-lang/amu/pull/2054) | `1ec244c0658674fa8f5933741cbac46143d61182` | 2026-12-29T09:38:07Z | Merged | Exact-pinned `tools/typed-mts/package.json` + `pnpm-lock.yaml`, S5 `GeneratedArtifactReceipt` (`amu.typed-mts-artifact.v1`), `admit`/`run-admitted` CLI |
+| Gate 1: `kotoba` S-D `host_revalidation.cljk` E2E wiring | [kotoba-lang/kotoba#1499](https://github.com/kotoba-lang/kotoba/pull/1499) | `a0ca78c75e86c1c3aa1f11e71dbe5bbe4a432747` | 2026-12-31T14:31:00Z | Merged | Exact `amu#2054` parity (`exactImportsDigest` `9a6413b73a2825cab36a1631b132b755cac7cb34d0af05184a81d97d0e9dcaed`, `manifestSha256` `0a1c3d46c251055eb7f0f695fd36f6f30491cb6ff828157ca0d65e5d0101dba5`), recursive ADR-0093 `seal-receipt`, JVM (`164/781`) & `kbb`/`nbb` (`14/222`) pass, wired into `cli_slice_runner.cljk` |
+| Gate 2: numeric ADR ID registry & `ADR-0001` binding | [kotoba-lang/kotoba-lang#1075](https://github.com/kotoba-lang/kotoba-lang/pull/1075) | `bb2f24771cf551f35161f112be572a3ce4a50299` | 2026-12-31T14:14:54Z | Merged | `lang/adr-registry.edn` (`ADR-0001`, zero file renames), `scripts/check-adr-registry.bb` (`15/15` self-test, wired in `oac-spec-markdown.yml`) |
+| Gate 3: `amu` `typed-mts.yml` D4 CI gate qualification | [kotoba-lang/amu#2061](https://github.com/kotoba-lang/amu/pull/2061) | `b7f92b07155ea8f15db2a44de2c26f942922d683` | 2026-12-31T14:40:41Z | Merged | `tools/typed-mts/qualification-20270101.json` (SHA-256 `270d448e4c5ab384a434706dcce6235d25735471c6b4f50e6106712b28e205b1`, `verdict: qualified-d4-non-required`), `merge_group` + concurrency + zero-`grep` Node ESM guard (`ratchet-no-broad-find-grep-du` `2 -> 0`), 13 required Amu selfhost/native checks unchanged |
 
 補足: [kotoba-lang/kotoba-lang#1037](https://github.com/kotoba-lang/kotoba-lang/pull/1037)（`29e037a2f406a514283fa98a807bc122fd83aa12`、2026-12-24T18:06:21Z）が `lang/vendored-copies.edn` を更新し PR 検査 `scripts/check-local-vendored-copies.bb` を追加した。`elaboration-pipeline.edn` に関して drift および deferral は **0 件**（`lang/vendored-copies.edn` には無関係の 4 件の deferral が残る: `grammar/guest-grammar.edn`、`kotoba` `lib/kotoba.kotobaSema/resources/kotoba/lang/capability-catalog.edn`、`amu` `resources/kotoba/lang/capability-catalog.edn`、`amu` `resources/kotoba/lang/limits.edn`）。
 
@@ -135,6 +143,58 @@ lang/elaboration-pipeline.edn の :vendored-consumers は resources/kotoba/lang/
 2. S5 改ざん検証（`integrity.mts`）と S-C/S-D host admission（`kotoba#1447`）を end-to-end で接続し、`:direct-node-execution-bypass` と `:generated-mts-tampering-without-cid-verification` を解消すること。
 3. `KOTOBA-238` `unresolvedRuleConflicts === 0`、numeric ADR ID registry binding（ファイルを改名せず Rule 11 の `repo:path` 主キーに対する `^ADR-\d{3,10}$` binding）、および CI gate 適格化判定（`amu` `typed-mts.yml` の扱い）を完了すること。
 4. 昇格後も `ADR-target-portable-canonical-form.md` の `Priority: Deferred`（D1–D7 / S1–S5 不変）、generated `.mts` が Definition CID を主張しない境界、および Amu selfhost / Kotoba native gate を required route とする契約を維持すること。
+
+### 6. Final Promotion Audit (`Proposed -> Accepted`, 2027-01-01, KOTOBA-1122)
+
+`KOTOBA-1122`（Gate 1–3）および前提 PR がすべて `main` に `MERGED` であることを `gh pr view` で再確認した:
+
+- `kotoba-lang/kotoba-lang#1069` (`8cf06e23729cc84b3c220a0f187d6a0a0bab499b`, `2026-12-29T09:45:09Z`): `winner: a-thin-typed-mts-lowering` (`139/160`), `outcome: agent-executes`, `inputsDigest: ea53c3689410d6b7c68b007d6de15fbb749eb754b0d889addd1b8b4fcd520f4d`
+- `kotoba-lang/amu#2054` (`1ec244c0658674fa8f5933741cbac46143d61182`, `2026-12-29T09:38:07Z`): exact-pinned `tools/typed-mts` lockfile + S5 `GeneratedArtifactReceipt` + `admit`/`run-admitted`
+- Gate 1 `kotoba-lang/kotoba#1499` (`a0ca78c75e86c1c3aa1f11e71dbe5bbe4a432747`, `2026-12-31T14:31:00Z`): `host_revalidation.cljk` S5 E2E wiring（`exactImportsDigest` `9a6413b73a2825cab36a1631b132b755cac7cb34d0af05184a81d97d0e9dcaed`, `manifestSha256` `0a1c3d46c251055eb7f0f695fd36f6f30491cb6ff828157ca0d65e5d0101dba5`）
+- Gate 2 `kotoba-lang/kotoba-lang#1075` (`bb2f24771cf551f35161f112be572a3ce4a50299`, `2026-12-31T14:14:54Z`): `lang/adr-registry.edn`（`ADR-0001`, 改名なし）+ `scripts/check-adr-registry.bb`
+- Gate 3 `kotoba-lang/amu#2061` (`b7f92b07155ea8f15db2a44de2c26f942922d683`, `2026-12-31T14:40:41Z`): `tools/typed-mts/qualification-20270101.json`（SHA-256 `270d448e4c5ab384a434706dcce6235d25735471c6b4f50e6106712b28e205b1`, `verdict: qualified-d4-non-required`, `ratchet-no-broad-find-grep-du` `2 -> 0`）
+
+正本 `com-junkawasaki/west-manifest@10742f70d339aeb81d89e20596077edb5068db8a`（`OWNER_GATES_VERSION = "2026-12-31.1"`, `owner-gates-policy.mts` SHA-256 `0b8519f0404cc62c74d489548a1a69fa6baf7fa0ea6a2370292f6d139e64d54d`, `rules.data.mts` SHA-256 `83bf4c7d7cc022fa8433d807b4812e48cc34404800249621c4191748ace6b994`, `engine.mts` SHA-256 `42f55ccb08c333639a8ac5d12ff2ec4c5b2adac6ff81790a1631d4ec21b09f85`）で読み取り専用実行した結果:
+
+- Pre-transition `Proposed` ADR SHA-256: `0ee44c9bb3954f8ab805b28ba2fa16fc3d25ad4cbe45cf37a7353094e209d5a8`
+- `engine.findConflicts(buildModel(rulesJson, itemsPsv))`: `167` ルール / `2` 競合（双方 `resolution: "supersedes"`）/ **`unresolvedRuleConflicts: 0`**
+- `evaluateAdrRegistry` digest: `e02f59c0613ea06895a7bec1ab6b91ec9f7cf558829ad42781dc7c4003a06b36`（`decision: "agent-autonomous-execute"`, `requiresOwner: false`, `evaluatedAt: "2026-12-31T14:46:49.325Z"`）
+- Verbatim `evaluateAdrTransition` receipt:
+
+```json
+{
+  "schema": "owner-gate-decision.v1",
+  "scope": "codex:I-1-owner-gates",
+  "version": "2026-12-31.1",
+  "rule": "adr-lifecycle",
+  "linearKeys": [
+    "KOTOBA-238"
+  ],
+  "decision": "agent-autonomous-execute",
+  "requiresOwner": false,
+  "reasons": [
+    "KOTOBA-238:ontology-controlled",
+    "transition:proposed->accepted"
+  ],
+  "details": {
+    "action": "accept-adr",
+    "adrId": "ADR-0001",
+    "nextState": "accepted"
+  },
+  "evaluatedAt": "2026-12-31T14:46:49.325Z",
+  "digest": "cab0a601dbb30dbe433063f4401f7d7cd5c797c5390824daaa3ea914a1e9f4be",
+  "authority": "assessment-only",
+  "proposalOnly": true
+}
+```
+
+#### Residual Risks & Preserved Boundaries (Honest Scope)
+
+- **Host sandbox operational boundary**: S5 artifact verification and 6-axis host admission are wired end-to-end across `amu#2054` (`run-admitted`) and `kotoba#1499` (`host_revalidation.cljk`), **but OS-level confinement against arbitrary direct `node foo.mts` invocations outside `run-admitted` remains a host sandbox boundary (`--network=none`, read-only artifact mounts, host-enforced admission)** — residual risk is not claimed to be zero.
+- **D4 non-required CI classification**: `kotoba-lang/amu` `typed-mts-conformance` remains **D4 non-required** (`qualified-d4-non-required`); ruleset `26342259`'s 13 required Amu selfhost/native checks remain unchanged, and promoting `typed-mts-conformance` to a required check remains `requiresOwner: true`.
+- **Unchanged normative boundaries**: `ADR-target-portable-canonical-form.md` remains `Priority: Deferred` (D1–D7 / S1–S5 unchanged); generated `.mts` never claims a `Definition CID`; this file was not renamed (Rule 11 `repo:path` primary key with numeric binding `ADR-0001`).
+
+**判定**: `Status: Accepted`（`Accepted: 2027-01-01`、`lang/typed-mts-osdk.edn` および `lang/adr-registry.edn` の `:status :accepted`）。
 
 ## KOTOBA-1105 Gate & Scoring Audit (2026-12-29)
 
@@ -260,8 +320,9 @@ SIR ESM は閉じた計算には適するが、OSDK の高階型を検査する�
 - docs/evidence/typed-mts-cost-performance-4way-20261229/ (`bench-4way.mts`, `results.json`, `README.md`)
 - lang/pure-form.ipldsch, lang/pure-form.edn, lang/capability-catalog.edn, lang/code-identity.edn, lang/form-ontology.edn, lang/adr-registry.edn, scripts/check-adr-registry.bb
 - network-awai/network-awai-apex#522（merged 2026-12-21）, cloud-itonami/itonami#360（merged 2026-12-21）
-- kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037, kotoba-lang/kotoba-lang#1056, kotoba-lang/kotoba-lang#1057
+- kotoba-lang/kotoba-lang#1025, kotoba-lang/kotoba-lang#1026, kotoba-lang/kotoba-lang#1037, kotoba-lang/kotoba-lang#1056, kotoba-lang/kotoba-lang#1057, kotoba-lang/kotoba-lang#1069, kotoba-lang/kotoba-lang#1075
 - com-junkawasaki/west-manifest@a5bd703f42b5a94e26fee66f6550eb948b8f2571 (`docs/process-cycle/ontology/design-decision-policy.mts`, `owner-gates-policy.mts`, `engine.mts`, `rules.data.mts`, `docs/process-cycle/rules.json`, `docs/agents-audit/items.psv`)
 - com-junkawasaki/west-manifest@38a54b64f17a3d06203a57350ffe62d4e142e4b6 (`docs/process-cycle/ontology/owner-gates-policy.mts`, `OWNER_GATES_VERSION = "2026-12-30.1"`)
-- kotoba-lang/amu#1981, kotoba-lang/amu#1982, kotoba-lang/amu#2051 (`tools/typed-mts/testdata/real-sdk-evidence.json`, `tools/typed-mts/testdata/osdk-real-shape-fixture.mts`, `tools/typed-mts/benchmarks/cost-performance-20261227.json`)
-- kotoba-lang/kotoba#1447
+- com-junkawasaki/west-manifest@10742f70d339aeb81d89e20596077edb5068db8a (`docs/process-cycle/ontology/owner-gates-policy.mts`, `OWNER_GATES_VERSION = "2026-12-31.1"`, `engine.mts`, `rules.data.mts`)
+- kotoba-lang/amu#1981, kotoba-lang/amu#1982, kotoba-lang/amu#2051 (`tools/typed-mts/testdata/real-sdk-evidence.json`, `tools/typed-mts/testdata/osdk-real-shape-fixture.mts`, `tools/typed-mts/benchmarks/cost-performance-20261227.json`), kotoba-lang/amu#2054, kotoba-lang/amu#2061 (`tools/typed-mts/qualification-20270101.json`)
+- kotoba-lang/kotoba#1447, kotoba-lang/kotoba#1499
