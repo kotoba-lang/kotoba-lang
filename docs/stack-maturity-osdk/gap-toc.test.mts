@@ -519,18 +519,11 @@ test("os-x86-kernel-codegen is done (kotoba#1440 1e229ac2); the owner's B answer
 test("os-aarch64-smp-kernel is done on the HVF run, chosen by unique scores; its bare-metal part is owner-gated and uncounted", () => {
   const { nodes, route, decisions } = computeGapToc(ROOT);
   const os = nodes.find((n) => n.id === "os-aarch64-smp-kernel")!;
-  assert.equal(os.state, "done");
-  assert.match(os.stateRef, /kotoba#1441 merged 7bc6e262/);
-  assert.match(os.stateRef, /QEMU HVF on jacob-lan/);
-  assert.deepEqual(os.deltas, { kernelMemoryIsolation: 0 });
-  assert.equal(os.bp, 0);
+  assert.equal(os.state, "done"); assert.match(os.stateRef, /kotoba#1441 merged 7bc6e262/); assert.match(os.stateRef, /QEMU HVF on jacob-lan/);
+  assert.deepEqual(os.deltas, { kernelMemoryIsolation: 0 }); assert.equal(os.bp, 0);
   const bare = nodes.find((n) => n.id === "os-aarch64-baremetal-boot")!;
-  assert.equal(bare.state, "blocked");
-  assert.equal(bare.bp, 4);
-  assert.deepEqual(bare.prerequisites, ["os-aarch64-smp-kernel"]);
-  assert.equal(requiresOwner(bare), true);
-  assert.equal(classifyGate(bare.ownerGate!.features), "b");
-  assert.ok(bare.deltas.kernelMemoryIsolation! > 0);
+  assert.equal(bare.state, "blocked"); assert.equal(bare.bp, 4); assert.deepEqual(bare.prerequisites, ["os-aarch64-smp-kernel"]);
+  assert.equal(requiresOwner(bare), true); assert.equal(classifyGate(bare.ownerGate!.features), "b"); assert.ok(bare.deltas.kernelMemoryIsolation! > 0);
   assert.ok(!route.route.some((s) => s.nodeId === "os-aarch64-baremetal-boot" || s.nodeId === "os-aarch64-smp-kernel"));
   // No node on the agent route waits on the bare-metal part.
   for (const n of nodes) if (n.id !== bare.id) assert.ok(!n.prerequisites.includes(bare.id), n.id);
@@ -539,12 +532,9 @@ test("os-aarch64-smp-kernel is done on the HVF run, chosen by unique scores; its
   assert.deepEqual(route.ceiling.aiueos, { eng: 73.87, full: 38.47 }); // 74.06 / 38.55 before the bare-metal part left the agent route
   const ev = decisions.find((d) => d.input.decisionId === "kotoba-1045-os-a64-evidence-class")!;
   assert.deepEqual(ev.totals, { "hvf-split-physical": 122, "tcg-split-physical": 70, "hold-node": 110 });
-  assert.equal(ev.computedBest, "hvf-split-physical");
-  assert.equal(ev.decidedOption, ev.computedBest);
-  assert.ok(ev.metrics["tcg-split-physical"]!.uncountedPoints > 0, "TCG in strict is scored as uncounted");
+  assert.equal(ev.computedBest, "hvf-split-physical"); assert.equal(ev.decidedOption, ev.computedBest); assert.ok(ev.metrics["tcg-split-physical"]!.uncountedPoints > 0, "TCG in strict is scored as uncounted");
   const share = decisions.find((d) => d.input.decisionId === "kotoba-1045-os-a64-physical-share")!;
-  assert.deepEqual(share.totals, { "physical-4-agent-3": 126, "physical-3-agent-4": 96, "fractional-bp": 117 });
-  assert.equal(share.decidedOption, share.computedBest);
+  assert.deepEqual(share.totals, { "physical-4-agent-3": 126, "physical-3-agent-4": 96, "fractional-bp": 117 }); assert.equal(share.decidedOption, share.computedBest);
 });
 
 test("amu-x86-kernel-f64-extern-call is done (ADR 0424), decided by unique scores; os-x86-kernel-codegen waits on it (owner answer B)", () => {
@@ -795,5 +785,14 @@ test("2026-12-31 Wave 10+ mega-sync records kotoba#1492-#1497 and amu#2056-#2058
   chk("os-uefi-pe32-boot", "open", ["kotoba#1494 MERGED 64bb1bdda", "7f0cc5bf", "QEMU_RC=0", "corrupt-ELF fail-closed", "kotoba#1496 MERGED 6867078b4", "7f96480c", "repro 155/155", "PASS_SOURCE_PIN_AUDIT 1869+26"]);
   chk("os-avb2-ab-kvm", "in-progress", ["kotoba#1497 MERGED c52c6ac4a", "stage bit 17", "checks=398", "929,712 B", "99.89%", "0x1ff000", "4.00 KiB", "24/24 mutants trapped", "6/6 tampered/missing disk negative controls trapped"]);
   chk("amu-s4-opt-regalloc-release-cli-qual", "in-progress", ["amu#2056 MERGED 7f0cc5bfe", "KOTOBA-1088 #4", "amu#2057 MERGED 7f96480cd", "KOTOBA-1088 4/4 Done", "amu#2058 MERGED dcc41f838", "amu-s4 Lever 5", "1.5679x -> 1.4410x", "-8.1%", "0.9059x", "0.8827x", "1856/1856 + 224/224"]);
+  assertWaveRoute(route);
+});
+
+test("2026-12-31 amu#2060 amu-s4 Lever 6 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
+  assert.equal(s4.state, "in-progress");
+  assert.ok(!s4.stateRef.includes("Lever 6 deferred"));
+  for (const s of ["amu#2060 MERGED 7f9c67a8b", "amu-s4 Lever 6", "MM-NODE-CAP 884736", "7e32959b79402abb80757a0f0531dd0d75a17c2059fbf8c29f8b47ec0026e560", "1.4519x -> 1.4042x", "1.4041x -> 1.3686x", "0.9347x", "0.7454x", "edn-fir 0.8449x", "picojpeg-dct 0.8890x", "statemate-fsm 0.8938x", "sglib-hash 0.9293x", "aes-mix 0.9321x", "1856/1856 linux & 224/224 kx64", "F1=F2=F3 edcbd621", "s3/s5 resealed", "68/68 PR + 7/7 merge_group green", "x86_64 <= 1.20x still unmet"]) assert.ok(s4.stateRef.includes(s), s);
   assertWaveRoute(route);
 });
