@@ -348,6 +348,17 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "8/8 gad tests, 7/7 static ratchets, 17/17 PR + 9/9 merge_group green",
       "aiueos#406 stays OPEN honestly (3 blockedByCompiler, 4 notReproducedByteDrift, 2 missingExternalFixture, 3 notStandaloneKernelObjects, 103 other reproduced objects without .edn contracts)",
       "Handan ontology.fresh=false root cause: stale ontology receipt decidedAt 2026-12-30T21:49:51.983Z (ageMinutes=1410, hold preserved honestly",
+      "kotoba#1508 (1c09c09de6268972336a3f0e2c5483709af57ac8",
+      "os-bionic-linker live .bss-backed pure-Kotoba engine on stage bit 19",
+      "59 checks, total checks=514",
+      "ELF 1,049,840 B SHA-256 ed441bb1ce91bb7c93f03796d7b125f3cd99ed72504999e00ffd4583e2c94171",
+      "bss_end=0x221000 with 1,916.00 KiB headroom below 0x400000",
+      "99.90% pure-Kotoba .text",
+      "28/28 mutants trapped on gad@gad KVM",
+      "no-NIC exit=87",
+      "Dual-ISA O1 3/3",
+      "static-ratchets 7/7",
+      "bafyreibkoosyksx6o6oe4s6rf5ppai5cdhsth2t3wa22ujzw5cikiwr7oi",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
