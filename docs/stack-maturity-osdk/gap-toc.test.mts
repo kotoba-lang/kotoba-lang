@@ -776,3 +776,14 @@ test("2026-12-31 kotoba#1513 os-system-server stage id ssl bit 22 sync with zero
   for (const s of ["kotoba#1513 MERGED ff2129e892b2d35fccf320159598e2a1fa46cc6a", "stage id ssl bit 22", "total checks=703", "ELF 1,236,120 B SHA-256 7c96dede9973ec8deac43f81e6ccb637125504cf7294660084168eb9047c6269", "bss_end=0x254000 with 1,712.00 KiB headroom below 0x400000", "99.92% pure-Kotoba .text", "34/34 mutants trapped on gad@gad KVM incl. sys-pms-dangerous-bypass and sys-wms-tapjack-bypass", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreigtyf7tpg4jd4y4wvdx2zpvwr3ikjk4ngyo2adyl7af5dr6itleru", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(sys.stateRef.includes(s), `os-system-server missing ${s}`);
   assertWaveRoute(route);
 });
+
+test("2026-12-31 kotoba#1514 aiueos#406 Wave 10 (155/155 accounted, zero unwired) sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
+    const n = byId.get(id)!;
+    assert.equal(n.state, st, id);
+    for (const s of ["kotoba#1514 MERGED c03f463fc6ab249421aede6c00313b1a9331753e", "wired final 23 Ring-3 reproduced kernel objects (7 TLS 1.3, 7 parser/crypto, 9 sys/CPU, zero-mock sha256_region bridge) + 6 Ring-0-only accounted fail-closed entries", "all 155/155 reproduced x86_64 ELF64 objects accounted with ZERO unwired objects (otherReproducedObjectsNotYetWired: 0)", "150 live objects executed natively on gad@gad", "1,407 vectors, 1,821 steps, 932 memory assertions, 12/12 tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green", "aiueos#406 stays OPEN honestly for external blockers (3 compiler-blocked contracts, 1 qwen35-matvec fuel pin followup, 3 byte-drift tokenizer objects [2 MiB limit], 3 non-standalone contracts"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
+  }
+  assertWaveRoute(route);
+});
