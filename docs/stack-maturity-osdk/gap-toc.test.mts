@@ -248,63 +248,35 @@ test("sysreg allowlist (owner item 1172): the closed list in an ADR wins both th
   const d = decisions.find((x) => x.input.decisionId === "kotoba-1045-amu-aarch64-sysreg-allowlist")!;
   assert.deepEqual(d.askedTotals, { "closed-list-in-adr": 100, "agent-rule": 98, "no-change": 78 });
   const rank = (t: Readonly<Record<string, number>>) => Object.keys(t).sort((a, b) => t[b]! - t[a]!);
-  assert.deepEqual(rank(d.askedTotals!), ["closed-list-in-adr", "agent-rule", "no-change"]);
-  assert.deepEqual(rank(d.totals), ["closed-list-in-adr", "agent-rule", "no-change"]);
-  assert.equal(d.decidedOption, "closed-list-in-adr");
-  assert.deepEqual(d.input.options.find((o) => o.id === "closed-list-in-adr")!.gate, { gateId: "amu-aarch64-sysreg-allowlist" });
-  // Resolved: the amu sysreg node has no owner gate, sits on the agent route, and the OS kernel
-  // lever reaches the sysreg work only through it.
-  const amu = nodes.find((n) => n.id === "amu-s2-aarch64-smp-mmio")!;
-  assert.equal(requiresOwner(amu), false);
-  const ids = route.route.map((e) => e.nodeId);
-  // done since amu#1967, and the OS kernel lever since kotoba#1441: both off the route
-  assert.equal(amu.state, "done");
-  assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("os-aarch64-smp-kernel"));
+  assert.deepEqual(rank(d.askedTotals!), ["closed-list-in-adr", "agent-rule", "no-change"]); assert.deepEqual(rank(d.totals), ["closed-list-in-adr", "agent-rule", "no-change"]);
+  assert.equal(d.decidedOption, "closed-list-in-adr"); assert.deepEqual(d.input.options.find((o) => o.id === "closed-list-in-adr")!.gate, { gateId: "amu-aarch64-sysreg-allowlist" });
+  const amu = nodes.find((n) => n.id === "amu-s2-aarch64-smp-mmio")!; const ids = route.route.map((e) => e.nodeId);
+  assert.equal(requiresOwner(amu), false); assert.equal(amu.state, "done"); assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("os-aarch64-smp-kernel"));
   const kernel = nodes.find((n) => n.id === "os-aarch64-smp-kernel")!;
-  assert.equal(requiresOwner(kernel), false);
-  assert.deepEqual(kernel.prerequisites.filter((p) => p.startsWith("amu-")), ["amu-s2-aarch64-smp-mmio"]);
-  assert.ok(!route.ownerGated.some((g) => g.gateId.startsWith("amu-aarch64-sysreg")));
+  assert.equal(requiresOwner(kernel), false); assert.deepEqual(kernel.prerequisites.filter((p) => p.startsWith("amu-")), ["amu-s2-aarch64-smp-mmio"]); assert.ok(!route.ownerGated.some((g) => g.gateId.startsWith("amu-aarch64-sysreg")));
 });
 
 test("the Wave 7 target equals the recomputed agent ceiling and counts no owner-gated points", () => {
   const { route, decisions } = computeGapToc(ROOT);
   assert.deepEqual(wave7Target(route), { kotoba: route.ceiling.kotoba.eng, amu: route.ceiling.amu.eng, aiueos: route.ceiling.aiueos.eng });
   assert.deepEqual(wave7Target(route), { kotoba: 94.78, amu: 97.96, aiueos: 73.87 }); // aiueos 74.06 before os-aarch64-baremetal-boot left the route; kotoba 97.01 before lang-s3 left the route (kotoba-1045-lang-s3-publisher-keys)
-  assert.equal(decisions[0]!.metrics["agent-ceiling"]!.uncountedPoints, 0);
-  assert.ok(decisions[0]!.metrics["flat-98"]!.uncountedPoints > 0);
+  assert.equal(decisions[0]!.metrics["agent-ceiling"]!.uncountedPoints, 0); assert.ok(decisions[0]!.metrics["flat-98"]!.uncountedPoints > 0);
 });
 
 test("the SIR capacity node is unblocked and keeps Embench on the agent route; os-asm-free-entry stays off", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const sir = nodes.find((n) => n.id === "amu-sir-capacity-655360")!;
-  assert.equal(requiresOwner(sir), false);
-  const ids = route.route.map((e) => e.nodeId);
-  // done since amu#1953 merged 2520130d: off the route, and amu-s4 stays on it
-  assert.equal(sir.state, "done");
+  const { nodes, route } = computeGapToc(ROOT); const sir = nodes.find((n) => n.id === "amu-sir-capacity-655360")!; const ids = route.route.map((e) => e.nodeId);
+  assert.equal(requiresOwner(sir), false); assert.equal(sir.state, "done");
   assert.ok(!ids.includes("amu-sir-capacity-655360") && ids.includes("amu-s4-opt-regalloc-release-cli-qual"));
-  assert.ok(!ids.includes("os-asm-free-entry"));
-  assert.ok(requiresOwner(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!));
+  assert.ok(!ids.includes("os-asm-free-entry")); assert.ok(requiresOwner(nodes.find((n) => n.id === "amu-adr0400-port-allowlist")!));
 });
 
 test("amu-s2 split: owner L1 targets stay off the route and uncounted; dependents need only the agent part", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const by = (id: string) => nodes.find((n) => n.id === id)!;
-  const ids = route.route.map((e) => e.nodeId);
-  for (const id of ["amu-s2-l1-windows-pe32", "amu-s2-l1-ios", "amu-s2-l1-android-physical"]) {
-    assert.ok(requiresOwner(by(id)), id);
-    assert.ok(!ids.includes(id), id);
-  }
+  const { nodes, route } = computeGapToc(ROOT); const by = (id: string) => nodes.find((n) => n.id === id)!; const ids = route.route.map((e) => e.nodeId);
+  for (const id of ["amu-s2-l1-windows-pe32", "amu-s2-l1-ios", "amu-s2-l1-android-physical"]) { assert.ok(requiresOwner(by(id)), id); assert.ok(!ids.includes(id), id); }
   assert.ok(!ids.includes("amu-s2-aarch64-smp-mmio") && !ids.includes("amu-s2-wasm32-matrix"));
-  assert.equal(by("amu-s2-wasm32-matrix").state, "done");
-  assert.equal(by("amu-s2-aarch64-smp-mmio").state, "done");
-  for (const id of ["amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
-    assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id);
-    for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`);
-  }
-  // The three open owner targets share the step's remaining isaTargetCoverage delta exactly
-  // (12 less the counted wasm32 and aarch64 SMP MMIO parts).
-  const parts = nodes.filter((n) => n.id.startsWith("amu-s2-"));
-  assert.equal(parts.length, 5);
+  assert.equal(by("amu-s2-wasm32-matrix").state, "done"); assert.equal(by("amu-s2-aarch64-smp-mmio").state, "done");
+  for (const id of ["amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) { assert.ok(by(id).prerequisites.includes("amu-s2-aarch64-smp-mmio"), id); for (const p of by(id).prerequisites) assert.ok(!p.startsWith("amu-s2-l1-"), `${id} -> ${p}`); }
+  const parts = nodes.filter((n) => n.id.startsWith("amu-s2-")); assert.equal(parts.length, 5);
   assert.ok(Math.abs(parts.reduce((a, n) => a + (n.deltas["isaTargetCoverage"] ?? 0), 0) - 7.2) < 1e-9);
 });
 
@@ -791,5 +763,17 @@ test("2026-12-31 kotoba#1506 os-init-netstack stage bit 18 sync with zero score 
   const net = nodes.find((n) => n.id === "os-init-netstack")!;
   assert.equal(net.state, "open");
   for (const s of ["kotoba#1506 MERGED ae4fc53f63f4ed6ac282eea20375e126dcf7b0cb", "PID 1 init supervisor", "write-once ro.* store", "Green-Cross default-egress-off", "SSRF/metadata block", "privileged-port guard", "monotonic-generation loopback TCP/UDP engine", "stage bit 18", "requiredMask=524287", "57 checks, total checks=455", "987,744 B", "b321484071c38fdd18303b28f1d3a848b1a1edc83b5526b13d16fcbb68f69771", "bss_end=0x210000 with 1,984.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "26/26 mutants trapped on gad KVM", "no-NIC exit=87", "bafyreibaxkahve5wuy2ybbv3qkok2443uazwasctm7imy43udlkuqvxahe", "zero C/asm edits"]) assert.ok(net.stateRef.includes(s), `os-init-netstack missing ${s}`);
+  assertWaveRoute(route);
+});
+
+test("2026-12-31 kotoba#1507 aiueos#406 batch 3 (52 objects / 977 vectors / 0 drift) sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
+    const n = byId.get(id)!;
+    assert.equal(n.state, st, id);
+    for (const s of ["kotoba#1507 MERGED 214694fe0ba6359c9b16480a67273f38037f674c", "resolved all 3 ADR-0250..0270 browser contract drifts (zero assertion weakening)", "31 -> 52 reproduced kernel objects", "42 .edn + 10 standalone RFC/algo / 11 symbols, 977 vectors, 1,357 steps, 822 memory assertions, 0 remaining drift", "8/8 gad tests, 7/7 static ratchets, 17/17 PR + 9/9 merge_group green", "aiueos#406 stays OPEN honestly (3 blockedByCompiler, 4 notReproducedByteDrift, 2 missingExternalFixture, 3 notStandaloneKernelObjects, 103 other reproduced objects without .edn contracts)"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
+  }
+  for (const s of ["Handan ontology.fresh=false root cause", "2026-12-30T21:49:51.983Z", "ageMinutes=1410, hold preserved honestly"]) assert.ok(byId.get("os-cts-vts-full")!.stateRef.includes(s), `cts missing ${s}`);
   assertWaveRoute(route);
 });
