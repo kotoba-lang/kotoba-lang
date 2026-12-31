@@ -1,121 +1,66 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import {
-  classifyGate,
-  computeGapRoute,
-  computeGapToc,
-  currentScores,
-  deriveGapNodes,
-  osSurfaceDeltas,
-  readCompatSurfaces,
-  requiresOwner,
-  stackScore,
-  surfaceDimension,
-  validateGapNodes,
-  wave7Target,
-  type GapNode,
-} from "./gap-toc.mts";
+import { classifyGate, computeGapRoute, computeGapToc, currentScores, deriveGapNodes, osSurfaceDeltas, readCompatSurfaces, requiresOwner, stackScore, surfaceDimension, validateGapNodes, wave7Target, type GapNode } from "./gap-toc.mts";
 import { LANGUAGE_DOMAIN } from "./maturity-data.mts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 
 test("recomputation gives the same nodes, route, scores and trees", () => {
-  const a = computeGapToc(ROOT);
-  const b = computeGapToc(ROOT);
-  assert.deepEqual(a, b);
-  assert.equal(JSON.stringify(a), JSON.stringify(b));
+  const a = computeGapToc(ROOT); const b = computeGapToc(ROOT);
+  assert.deepEqual(a, b); assert.equal(JSON.stringify(a), JSON.stringify(b));
 });
 
 test("start scores are the maturity-data scoreVector values, not copies", () => {
   const r = computeGapToc(ROOT).route;
-  assert.deepEqual(r.start, {
-    kotoba: stackScore("kotoba", []),
-    amu: stackScore("amu", []),
-    aiueos: stackScore("aiueos", []),
-  });
+  assert.deepEqual(r.start, { kotoba: stackScore("kotoba", []), amu: stackScore("amu", []), aiueos: stackScore("aiueos", []) });
   assert.deepEqual(r.start.aiueos, { eng: 63.94, full: 34.27 }); // 63.26 / 33.98 before os-aarch64-smp-kernel, 63.07 / 33.90 before os-x86-kernel-codegen
 });
 
 test("an owner-gated node, or one that needs one, never appears on the agent route", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const { nodes, route } = computeGapToc(ROOT); const byId = new Map(nodes.map((n) => [n.id, n]));
   const needsOwner = (id: string, seen = new Set<string>()): boolean => {
-    if (seen.has(id)) return false;
-    seen.add(id);
-    const n = byId.get(id)!;
+    if (seen.has(id)) return false; seen.add(id); const n = byId.get(id)!;
     return (requiresOwner(n) && n.state !== "done") || n.prerequisites.some((p) => needsOwner(p, seen));
   };
   assert.ok(route.route.length > 0);
   for (const e of route.route) assert.equal(needsOwner(e.nodeId), false, e.nodeId);
   for (const g of route.ownerGated) assert.ok(!route.route.some((e) => e.nodeId === g.nodeId), g.nodeId);
   assert.ok(route.isolatedByOwnerDependency.includes("os-asm-free-entry"));
-  assert.equal(route.isolationVerified, true);
-  assert.equal(route.proposalOnly, true);
-  assert.equal(route.grantsAuthority, false);
+  assert.equal(route.isolationVerified, true); assert.equal(route.proposalOnly, true); assert.equal(route.grantsAuthority, false);
 });
 
 test("the route respects prerequisites: every prerequisite is done or earlier on the route", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const pos = new Map(route.route.map((e, i) => [e.nodeId, i]));
-  for (const e of route.route) {
-    for (const p of byId.get(e.nodeId)!.prerequisites) {
-      assert.ok(byId.get(p)!.state === "done" || (pos.has(p) && pos.get(p)! < pos.get(e.nodeId)!), `${e.nodeId} before ${p}`);
-    }
-  }
+  const { nodes, route } = computeGapToc(ROOT); const byId = new Map(nodes.map((n) => [n.id, n])); const pos = new Map(route.route.map((e, i) => [e.nodeId, i]));
+  for (const e of route.route) for (const p of byId.get(e.nodeId)!.prerequisites) assert.ok(byId.get(p)!.state === "done" || (pos.has(p) && pos.get(p)! < pos.get(e.nodeId)!), `${e.nodeId} before ${p}`);
 });
 
 test("injecting an owner gate on a route node removes it and its dependents", () => {
   const nodes = deriveGapNodes(ROOT);
   const gated: GapNode[] = nodes.map((n) =>
     n.id === "amu-s2-aarch64-smp-mmio" // done since amu#1967; reopened to test gate injection
-      ? { ...n, state: "open" as const, ownerGate: { gateId: "test-gate", features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false }, route: "owner-one-step", ownerOneStep: "test", ref: "test" } }
-      : n,
-  );
-  const r = computeGapRoute(gated);
-  const ids = new Set(r.route.map((e) => e.nodeId));
-  for (const gone of ["amu-s2-aarch64-smp-mmio", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) {
-    assert.equal(ids.has(gone), false, gone);
-  }
+      ? { ...n, state: "open" as const, ownerGate: { gateId: "test-gate", features: { physicalPresence: true, legalOrContract: false, realMoney: false, thirdPartyImpact: false }, route: "owner-one-step", ownerOneStep: "test", ref: "test" } } : n);
+  const r = computeGapRoute(gated); const ids = new Set(r.route.map((e) => e.nodeId));
+  for (const gone of ["amu-s2-aarch64-smp-mmio", "amu-s3-dynamic-elf64-pic-plt-got", "amu-s4-opt-regalloc-release-cli-qual", "os-aarch64-smp-kernel"]) assert.equal(ids.has(gone), false, gone);
   const reopened = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, state: "open" as const } : n));
   assert.ok(r.ceiling.amu.eng < computeGapRoute(reopened).ceiling.amu.eng);
 });
 
 test("no KOTOBA-296 inflation: agent ceiling keeps hardwareDrivers <= 15 and the hardware gates at 0", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const routed = route.route.map((e) => nodes.find((n) => n.id === e.nodeId)!);
-  // Recompute the AIUEOS ceiling with only agent nodes and check the capped scores directly.
-  const ceilingOnly = stackScore("aiueos", routed);
-  assert.deepEqual(ceilingOnly, route.ceiling.aiueos);
-  const os = currentScores("aiueos");
-  assert.equal(os["hardwareGateScore"], 0);
-  assert.ok(route.ceiling.aiueos.eng < 98);
-  assert.equal(route.ownerOnly.aiueos.reaches98WithoutOwner, false);
-  // D6, SLO and Comet Q nodes count nothing.
-  for (const id of ["kotoba-d6-slo-kit", "os-cometq-7735hs-inventory"]) {
-    assert.deepEqual(nodes.find((n) => n.id === id)!.deltas, {});
-  }
-  for (const id of ["lang-s4-d6-external-human-study", "lang-s5-external-ecosystem-slo", "os-o2-7735hs-p5-baremetal-boot", "os-o5-external-fleet-ota-slo", "amu-s6-7735hs-physical-boot-signoff", "amu-s7-external-compiler-slo"]) {
-    assert.ok(requiresOwner(nodes.find((n) => n.id === id)!), id);
-  }
+  const { nodes, route } = computeGapToc(ROOT); const routed = route.route.map((e) => nodes.find((n) => n.id === e.nodeId)!);
+  const ceilingOnly = stackScore("aiueos", routed); assert.deepEqual(ceilingOnly, route.ceiling.aiueos);
+  const os = currentScores("aiueos"); assert.equal(os["hardwareGateScore"], 0);
+  assert.ok(route.ceiling.aiueos.eng < 98); assert.equal(route.ownerOnly.aiueos.reaches98WithoutOwner, false);
+  for (const id of ["kotoba-d6-slo-kit", "os-cometq-7735hs-inventory"]) assert.deepEqual(nodes.find((n) => n.id === id)!.deltas, {});
+  for (const id of ["lang-s4-d6-external-human-study", "lang-s5-external-ecosystem-slo", "os-o2-7735hs-p5-baremetal-boot", "os-o5-external-fleet-ota-slo", "amu-s6-7735hs-physical-boot-signoff", "amu-s7-external-compiler-slo"]) assert.ok(requiresOwner(nodes.find((n) => n.id === id)!), id);
 });
 
 test("compat surface deltas: 36 surfaces, 897 remaining bp, each dimension's headroom shared exactly", () => {
-  const surfaces = readCompatSurfaces(ROOT);
-  assert.equal(surfaces.length, 36);
-  assert.equal(surfaces.reduce((a, s) => a + s.weightBp, 0), 1000);
-  assert.equal(surfaces.reduce((a, s) => a + s.strictBp, 0), 103); // 89 before os-aarch64-smp-kernel (smp-mmio-sysreg 14 -> 25, aarch64-kernel-codegen 23 -> 26); 85 before os-x86-kernel-codegen (21 -> 25)
-  const d = osSurfaceDeltas(surfaces);
-  const os = currentScores("aiueos");
-  const perDim = new Map<string, number>();
-  let rem = 0;
-  for (const x of d.values()) {
-    perDim.set(x.dimension, (perDim.get(x.dimension) ?? 0) + x.delta);
-    rem += x.remainingBp;
-  }
-  assert.equal(rem, 897);
-  for (const [dim, total] of perDim) assert.ok(Math.abs(total - (100 - os[dim]!)) < 1e-9, dim);
+  const surfaces = readCompatSurfaces(ROOT); assert.equal(surfaces.length, 36);
+  assert.equal(surfaces.reduce((a, s) => a + s.weightBp, 0), 1000); assert.equal(surfaces.reduce((a, s) => a + s.strictBp, 0), 103);
+  const d = osSurfaceDeltas(surfaces); const os = currentScores("aiueos"); const perDim = new Map<string, number>(); let rem = 0;
+  for (const x of d.values()) { perDim.set(x.dimension, (perDim.get(x.dimension) ?? 0) + x.delta); rem += x.remainingBp; }
+  assert.equal(rem, 897); for (const [dim, total] of perDim) assert.ok(Math.abs(total - (100 - os[dim]!)) < 1e-9, dim);
   assert.equal(surfaceDimension("l9-cts-vts-android-vm-oracle"), "oracleVerificationCi");
 });
 
@@ -123,29 +68,20 @@ test("owner-gate classification mirrors autonomous-org-policy classifyGate", () 
   assert.equal(classifyGate({ physicalPresence: true, legalOrContract: true, realMoney: true, thirdPartyImpact: true }), "b");
   assert.equal(classifyGate({ physicalPresence: false, legalOrContract: false, realMoney: false, thirdPartyImpact: true }), "c");
   assert.equal(classifyGate({ physicalPresence: false, legalOrContract: false, realMoney: false, thirdPartyImpact: false }), "a");
-  const r = computeGapToc(ROOT).route;
-  const allow = r.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")!;
-  assert.equal(allow.gateClass, "a");
-  assert.equal(allow.route, "owner-hold");
+  const allow = computeGapToc(ROOT).route.ownerGated.find((g) => g.nodeId === "amu-adr0400-port-allowlist")!;
+  assert.equal(allow.gateClass, "a"); assert.equal(allow.route, "owner-hold");
 });
 
 test("node set: #1437 C part done, the handed-off levers in progress, cycles refused", () => {
-  const nodes = deriveGapNodes(ROOT);
-  const by = (id: string) => nodes.find((n) => n.id === id)!;
-  assert.equal(by("os-cfree-o1-c-path").state, "done");
-  assert.equal(by("kotoba-d6-slo-kit").state, "done");
-  assert.equal(by("os-asm-free-entry").state, "open");
-  for (const id of ["os-virtio-e1000e", "os-avb2-ab-kvm", "os-binder-ashmem", "os-smp-sched-syscall", "os-vfs-proc-sys-dev"]) {
-    assert.equal(by(id).state, "in-progress", id);
-    assert.equal(by(id).heldBy, "dispatch:ctx_e91a5597ff43");
-  }
+  const nodes = deriveGapNodes(ROOT); const by = (id: string) => nodes.find((n) => n.id === id)!;
+  assert.equal(by("os-cfree-o1-c-path").state, "done"); assert.equal(by("kotoba-d6-slo-kit").state, "done"); assert.equal(by("os-asm-free-entry").state, "open");
+  for (const id of ["os-virtio-e1000e", "os-avb2-ab-kvm", "os-binder-ashmem", "os-smp-sched-syscall", "os-vfs-proc-sys-dev"]) { assert.equal(by(id).state, "in-progress", id); assert.equal(by(id).heldBy, "dispatch:ctx_e91a5597ff43"); }
   const cyc = nodes.map((n) => (n.id === "amu-s2-aarch64-smp-mmio" ? { ...n, prerequisites: ["amu-s4-opt-regalloc-release-cli-qual"] } : n));
   assert.throws(() => validateGapNodes(cyc), /prerequisite cycle/);
 });
 
 test("TOC trees link only to known GapNodes and the TT follows the route", () => {
-  const { nodes, route, trees } = computeGapToc(ROOT);
-  const ids = new Set(nodes.map((n) => n.id));
+  const { nodes, route, trees } = computeGapToc(ROOT); const ids = new Set(nodes.map((n) => n.id));
   for (const l of [...trees.crt, ...trees.frt]) for (const n of l.nodes) assert.ok(ids.has(n), n);
   for (const c of trees.ec) for (const n of c.nodes) assert.ok(ids.has(n), n);
   for (const b of trees.nbr) for (const n of b.nodes) assert.ok(ids.has(n), n);
@@ -795,5 +731,13 @@ test("2026-12-31 kotoba#1509 aiueos#406 batch 4 (73/155 objects / 1,080 vectors 
     for (const s of ["kotoba#1509 MERGED 4020c24e4d077046488ac9f24b8ba2e18812d33d", "52 -> 73/155 distinct reproduced objects", "44 .edn + 29 standalone across 31 symbols, 1,080 vectors, 1,460 steps, 830 memory assertions", "9/9 gad tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green", "missingExternalFixture cleared 2 -> 0", "make_qwen35_header_fixture.py", "qwen35-matvec.o proven byte-identical (delta 0, 216,584 B) at fuel 16777216 under Amu 7f96480c", "aiueos#406 stays OPEN honestly (3 compiler-blocked, 4 byte-drift, 3 non-standalone, 82 unwired reproduced objects)"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
   }
   assert.ok(byId.get("os-cts-vts-full")!.stateRef.includes("Handan ontologyFresh=true, replan=false, fresh=true restored on gad@gad (CRT v139 / trees v113"));
+  assertWaveRoute(route);
+});
+
+test("2026-12-31 kotoba#1511 os-zygote-art-apk stage bit 20 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const zyg = nodes.find((n) => n.id === "os-zygote-art-apk")!;
+  assert.equal(zyg.state, "open");
+  for (const s of ["roadmap os-o4", "kotoba#1511 MERGED e6988007dac601d96957b06cdbb303137ca594d1", "stage bit 20", "62 checks, total checks=576", "ELF 1,116,040 B SHA-256 337d9a7783c78eace9db26dd6d0e212b5d0d565469593204dfeeb72be35d6d33", "bss_end=0x233000 with 1,844.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "30/30 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreibthyjfdqiqxsplogg5bavu7iuh66a23ncmp6bt6w43syk2hwrvea", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(zyg.stateRef.includes(s), `os-zygote-art-apk missing ${s}`);
   assertWaveRoute(route);
 });

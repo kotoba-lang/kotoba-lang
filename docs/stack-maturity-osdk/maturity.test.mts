@@ -368,6 +368,18 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "qwen35-matvec.o proven byte-identical (delta 0, 216,584 B) at fuel 16777216 under Amu 7f96480c",
       "aiueos#406 stays OPEN honestly (3 compiler-blocked, 4 byte-drift, 3 non-standalone, 82 unwired reproduced objects)",
       "Handan ontologyFresh=true, replan=false, fresh=true restored on gad@gad (CRT v139 / trees v113",
+      "kotoba#1511 (e6988007dac601d96957b06cdbb303137ca594d1",
+      "os-zygote-art-apk live .bss-backed pure-Kotoba engine on stage bit 20",
+      "62 checks, total checks=576",
+      "ELF 1,116,040 B SHA-256 337d9a7783c78eace9db26dd6d0e212b5d0d565469593204dfeeb72be35d6d33",
+      "bss_end=0x233000 with 1,844.00 KiB headroom below 0x400000",
+      "99.91% pure-Kotoba .text",
+      "30/30 mutants trapped on gad@gad KVM",
+      "no-NIC exit=87",
+      "Dual-ISA O1 3/3",
+      "9/9 merge_group green",
+      "bafyreibthyjfdqiqxsplogg5bavu7iuh66a23ncmp6bt6w43syk2hwrvea",
+      "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
