@@ -741,3 +741,11 @@ test("2026-12-31 kotoba#1511 os-zygote-art-apk stage bit 20 sync with zero score
   for (const s of ["roadmap os-o4", "kotoba#1511 MERGED e6988007dac601d96957b06cdbb303137ca594d1", "stage bit 20", "62 checks, total checks=576", "ELF 1,116,040 B SHA-256 337d9a7783c78eace9db26dd6d0e212b5d0d565469593204dfeeb72be35d6d33", "bss_end=0x233000 with 1,844.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "30/30 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreibthyjfdqiqxsplogg5bavu7iuh66a23ncmp6bt6w43syk2hwrvea", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(zyg.stateRef.includes(s), `os-zygote-art-apk missing ${s}`);
   assertWaveRoute(route);
 });
+
+test("2026-12-31 kotoba#1512 os-treble-hal stage bit 21 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const hal = nodes.find((n) => n.id === "os-treble-hal")!;
+  assert.equal(hal.state, "open");
+  for (const s of ["kotoba#1512 MERGED 19a58d3b7e11f1efdc960d4c523025cb5a6aeacf", "stage bit 21", "65 checks, total checks=641", "ELF 1,178,128 B SHA-256 1ec8d6472c28b1d0ae6d7aa4cafa31b88025aa1af32a9982f081eb86dec1706d", "bss_end=0x244000 with 1,776.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "32/32 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreidmw2zillf4ulxwokcheaebsvensq7nnskioa5bdoqadtwzv7wu2y", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(hal.stateRef.includes(s), `os-treble-hal missing ${s}`);
+  assertWaveRoute(route);
+});
