@@ -768,3 +768,11 @@ test("2026-12-31 amu#2067 amu-s4 Lever 8 sync with zero score inflation", () => 
   for (const s of ["amu#2067 MERGED 1ebb9af9338f831ba6f17fe8c069d0ab0066915e", "amu-s4 Lever 8", "OP-BIN 11 xg-mulhi64-fn?", "xg-lh-wrap + mulc LICM", "xg-il-fn param aliasing + Cval const-arg propagation", "5/7-op %rcx shift-or fusion", "S[1]=2 post-setup leaf", "bot-u4? bottom-tested 4x unroll", "xg-rdia2 dropped after A/B regression", "seed/70-x86_64-linux.kotoba: 4271 + 5 stale #2062 entries synced, count: 65", "1.3356x -> 1.2628x", "0.9455x, -5.45%, only 0.0628x from <= 1.20x", "wall 1.3265x -> 1.2581x", "cycles 1.3990x -> 1.3166x", "instructions 0.8158x [-18.42%]", "branches 0.7829x [-21.71%]", "aha-mont64 1.4592x->1.0452x [ins -54.45%]", "huff-freq 1.4320x->1.0563x", "matmult-int 1.3753x->1.1780x", "ud-modinv 1.3709x, picojpeg-dct 1.6719x, qrduino-gf 1.5034x", "next Lever 9 targets: picojpeg-dct [1.6719x], aes-mix [1.6222x], sglib-hash [1.5121x], qrduino-gf [1.5034x], edn-fir [1.4898x]"]) assert.ok(s4.stateRef.includes(s), `amu-s4 missing ${s}`);
   assertWaveRoute(route);
 });
+
+test("2026-12-31 kotoba#1513 os-system-server stage id ssl bit 22 sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const sys = nodes.find((n) => n.id === "os-system-server")!;
+  assert.equal(sys.state, "open");
+  for (const s of ["kotoba#1513 MERGED ff2129e892b2d35fccf320159598e2a1fa46cc6a", "stage id ssl bit 22", "total checks=703", "ELF 1,236,120 B SHA-256 7c96dede9973ec8deac43f81e6ccb637125504cf7294660084168eb9047c6269", "bss_end=0x254000 with 1,712.00 KiB headroom below 0x400000", "99.92% pure-Kotoba .text", "34/34 mutants trapped on gad@gad KVM incl. sys-pms-dangerous-bypass and sys-wms-tapjack-bypass", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreigtyf7tpg4jd4y4wvdx2zpvwr3ikjk4ngyo2adyl7af5dr6itleru", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(sys.stateRef.includes(s), `os-system-server missing ${s}`);
+  assertWaveRoute(route);
+});
