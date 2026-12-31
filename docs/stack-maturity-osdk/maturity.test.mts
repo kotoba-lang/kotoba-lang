@@ -387,6 +387,13 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "bss_end=0x244000 with 1,776.00 KiB headroom below 0x400000",
       "32/32 mutants trapped on gad@gad KVM",
       "bafyreidmw2zillf4ulxwokcheaebsvensq7nnskioa5bdoqadtwzv7wu2y",
+      "kotoba#1510 (047bf8e9c45c848b1a8a6d25ff1ad57083c77531",
+      "aiueos#406 batch 5 expanded native x86_64 verifier 73 -> 127 total .o objects",
+      "126 distinct reproduced: 44 .edn + 82 standalone / 104 symbols + provenance-pinned qwen35-matvec.o at fuel 16777216",
+      "1,310 vectors (+230), 1,724 steps (+264), 906 memory assertions (+76)",
+      "qwen35-matvec-v1.edn moved NOT_REPRODUCED_BYTE_DRIFT 4 -> 3 to PROVENANCE_PINNED_FUEL_FOLLOWUP",
+      "37 vectors, 71 steps, 34 bit-exact f32 row assertions, all 11 refusal codes -1..-11 + 0",
+      "aiueos#406 stays OPEN honestly (~29 remaining unwired reproduced objects, 3 byte-drift, 3 compiler-blocked, 3 non-standalone",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }

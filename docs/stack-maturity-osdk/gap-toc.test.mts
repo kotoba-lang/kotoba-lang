@@ -749,3 +749,14 @@ test("2026-12-31 kotoba#1512 os-treble-hal stage bit 21 sync with zero score inf
   for (const s of ["kotoba#1512 MERGED 19a58d3b7e11f1efdc960d4c523025cb5a6aeacf", "stage bit 21", "65 checks, total checks=641", "ELF 1,178,128 B SHA-256 1ec8d6472c28b1d0ae6d7aa4cafa31b88025aa1af32a9982f081eb86dec1706d", "bss_end=0x244000 with 1,776.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "32/32 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreidmw2zillf4ulxwokcheaebsvensq7nnskioa5bdoqadtwzv7wu2y", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(hal.stateRef.includes(s), `os-treble-hal missing ${s}`);
   assertWaveRoute(route);
 });
+
+test("2026-12-31 kotoba#1510 aiueos#406 batch 5 (73 -> 127 objects) sync with zero score inflation", () => {
+  const { nodes, route } = computeGapToc(ROOT);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
+    const n = byId.get(id)!;
+    assert.equal(n.state, st, id);
+    for (const s of ["kotoba#1510 MERGED 047bf8e9c45c848b1a8a6d25ff1ad57083c77531", "73 -> 127 total .o objects", "126 distinct reproduced: 44 .edn + 82 standalone / 104 symbols + provenance-pinned qwen35-matvec.o at fuel 16777216", "1,310 vectors (+230), 1,724 steps (+264), 906 memory assertions (+76)", "qwen35-matvec-v1.edn moved NOT_REPRODUCED_BYTE_DRIFT 4 -> 3 to PROVENANCE_PINNED_FUEL_FOLLOWUP", "37 vectors, 71 steps, 34 bit-exact f32 row assertions, all 11 refusal codes -1..-11 + 0", "aiueos#406 stays OPEN honestly (~29 remaining unwired reproduced objects, 3 byte-drift, 3 compiler-blocked, 3 non-standalone"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
+  }
+  assertWaveRoute(route);
+});
