@@ -423,6 +423,14 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "38/38 mutants trapped on gad@gad KVM incl. awa-pq-sig-bypass and awa-grant-isolation-bypass",
       "bafyreib4snblgogsvhnh24c2lovph7nzpha7z7q6wrpdc43rpe3e4phc3m",
       "explicitly distinct from missing RC147 Android APKs caught by Gate K11",
+      "kotoba#1517 (5a25dca150afb361ad2740e124a2c7e3de791b50",
+      "final unblocked rank 29 M3 stage os-ext-native-libs live .bss-backed pure-Kotoba engine on stage id enl bit 25",
+      "requiredMask=67108863, 65 checks, total checks=907, objects=17, exports=133",
+      "ELF 1,422,344 B SHA-256 30e1beb26edb87707bdbc9d6cd8d25c1411d8c13e338b7c679b8772d7243f7f8",
+      "bss_end=0x287000 with 1,508.00 KiB headroom below 0x400000",
+      "40/40 mutants trapped on gad@gad KVM incl. enl-hardening-bypass and enl-seccomp-escape-bypass",
+      "bafyreiffqselfoqvq6svz2n42pdy4mjwxos7btlrfb3bah4bactt345e6q",
+      "explicitly distinct from loading real third-party C/C++/Rust .so binaries",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
