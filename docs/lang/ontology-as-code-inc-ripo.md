@@ -1,7 +1,7 @@
-<!-- Generated from lang/specs/ontology-as-code-inc-ripo.kotoba (Ontology CID: bafyreie3s7uocus6cdttg2kkppgva5x7xako5vkeq46qf5fzsqbhbyzh4i); DO NOT EDIT BY HAND. -->
+<!-- Generated from lang/specs/ontology-as-code-inc-ripo.kotoba (Ontology CID: bafyreihid3g7xtnv3wubb75c45i33ru56dwymvbqbylkqcdmhb23oyusji); DO NOT EDIT BY HAND. -->
 # Inc & RIPO Ontology-as-Code Profile (`kotoba/oac-inc-ripo/v1`)
 
-> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code-inc-ripo.kotoba`](../../lang/specs/ontology-as-code-inc-ripo.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreie3s7uocus6cdttg2kkppgva5x7xako5vkeq46qf5fzsqbhbyzh4i`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
+> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code-inc-ripo.kotoba`](../../lang/specs/ontology-as-code-inc-ripo.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreihid3g7xtnv3wubb75c45i33ru56dwymvbqbylkqcdmhb23oyusji`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
 
 Status: **proposed normative profile; machine-checked L0/L1 profile bounded to this repository** · Scope: **codex:kotoba-inc-ripo-oac-standard** · As of: **2026-12-20**  
 Canonical key (`repo:path`): `kotoba-lang/kotoba-lang:lang/specs/ontology-as-code-inc-ripo.kotoba`  
@@ -29,7 +29,7 @@ Verified Ontology DAG-CBOR Closure:
 | `lang/ontology-as-code.kotoba` | `kotoba.ontology.core` | 41777 | `bafyreihqdaakfajrcywllsd46mebjywx5d6mecwp62q5or2fru4hjagsmy` |
 | `lang/ontology-as-code-docs.kotoba` | `kotoba.ontology.docs` | 15530 | `bafyreicpsnvg3lrtznhph4xewpplwawheq4q5gb5dojlcrnpktszq5ikh4` |
 | `lang/ontology-as-code-inc-ripo.kotoba` | `kotoba.ontology.inc-ripo` | 42720 | `bafyreiawrgq4tqktops73jrpfjm56enud56h5yextqb7e4lj562ki3re54` |
-| `lang/specs/ontology-as-code-inc-ripo.kotoba` | `kotoba.spec.ontology-as-code-inc-ripo` | 26775 | `bafyreie3s7uocus6cdttg2kkppgva5x7xako5vkeq46qf5fzsqbhbyzh4i` |
+| `lang/specs/ontology-as-code-inc-ripo.kotoba` | `kotoba.spec.ontology-as-code-inc-ripo` | 26790 | `bafyreihid3g7xtnv3wubb75c45i33ru56dwymvbqbylkqcdmhb23oyusji` |
 
 This specification defines `kotoba/oac-inc-ripo/v1` as an additive, backwards-compatible ontology profile over `kotoba/oac/v1`. It makes Inc's endpoint/boundary/resonance model and RIPO's perspectives, identities, consent, quotient/translation discipline, and branch-preserving lineage machine-checkable in pure Kotoba S-form while keeping the accepted v1 module, existing `lang/*.edn` consumers, and `payload-v2` DefCIDs unchanged.
 
@@ -42,7 +42,7 @@ Three design options were compared: (A) a breaking rewrite of `kotoba/oac/v1`, (
 1. Option A is rejected because it would widen the strict 20-head `kotoba/oac/v1` surface, risk existing consumers, and force unrelated changes to the accepted v1 contract.
 2. Option B preserves all v1 declarations, adds a separately versioned profile module, reuses existing closed heads, and makes Inc/RIPO invariants executable in the L0/L1 conformance runner.
 3. Option C is rejected because documentation alone cannot fail closed on invalid signs, self-referential boundaries, authority escalation, missing consent/refusal, unproven exact descent, or unsupported reflection claims.
-4. The profile module uses existing closed heads (`datatype`, `interface`, `class`, `property`, `invariant`, `ruleset`, `projection`; its conformance fixtures also use `action`) and an explicit profile header (`:profile "kotoba/oac-inc-ripo/v1"`). No new declaration head is introduced.
+4. The profile module uses existing closed heads (`datatype`, `interface`, `class`, `property`, `invariant`, `ruleset`, `projection`; its conformance fixtures also use `action` and `instance`) and an explicit profile header (`:profile "kotoba/oac-inc-ripo/v1"`). No new declaration head is introduced.
 
 _Verified ontology references:_ `:kotoba/ActionContract`, `:kotoba/ProjectionContract`, `:oac/closed-declaration-heads`
 
