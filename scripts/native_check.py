@@ -18,16 +18,16 @@ native/native.json "refusals" lists sources amu must REFUSE: `check` has to
 exit non-zero and name the expected error code. The verdict is still amu's;
 this script only compares amu's code with the one recorded beside the case.
 
-native/native.json "compileCases" (KOTOBA-1045 amu-s5) are compiled with
---dwarf. On macOS (`amu`, non-required `native-typed-macos`), the CLI also
-runs with --cache-dir: the first compile must store a cache entry, the second
+native/native.json "compileCases" (KOTOBA-1045 amu-s5, KOTOBA-1083) are compiled
+with --dwarf and --cache-dir. On macOS (`amu`, non-required
+`native-typed-macos`), the first compile must store a cache entry, the second
 must be a cache hit with the same bytes, and a cache entry with one flipped
 byte must be refused with ECACHE. On Linux (`amuLinux`, required
-`native-typed`), the CLI compiles twice with --dwarf (under
-KEXE_CAP_RESOURCES_35) and asserts equal bytes and ELF DWARF/PT_GNU_EH_FRAME
-sections; Linux --cache-dir parity is tracked by KOTOBA-1083. The script reads
-the ELF amu wrote only to confirm it carries DWARF and a PT_GNU_EH_FRAME
-segment.
+`native-typed`), the first compile must report `cache=miss-store`, the second
+must report `cache=hit` with matching key and equal bytes, and a `.kpc` entry
+with one flipped byte must report `ECACHE` and `cache=corrupt-regen` while
+rebuilding byte-identical output. In both cases the script reads the ELF amu
+wrote only to confirm it carries DWARF and a PT_GNU_EH_FRAME segment.
 """
 import argparse
 import hashlib
@@ -207,30 +207,36 @@ def compile_case(cli, case, work):
 
 
 def compile_case_linux(cli, case, work):
-    """Compile twice with --dwarf on Linux (under KEXE_CAP_RESOURCES_35) and check determinism + ELF DWARF."""
+    """Compile twice through --cache-dir with --dwarf on Linux (KPC1), then once against a tampered .kpc entry."""
     entry = (ROOT / case['entry']).resolve()
     name = Path(case['entry']).stem
     case_dir = (work / 'compile' / name).resolve()
     case_dir.mkdir(parents=True, exist_ok=True)
-    roots = list(dict.fromkeys([str(ROOT.resolve()), str(case_dir)]))
-    env = {**os.environ, 'KEXE_CAP_RESOURCES_35': ':'.join(roots)}
+    case_dir.chmod(0o700)
+    cache = case_dir / 'cache'
+    env = {k: v for k, v in os.environ.items() if k != 'KEXE_CAP_RESOURCES_35'}
+    base_cmd = [str(cli), 'compile', str(entry), '--target', case['target'],
+                '--artifact', case['artifact'], '--dwarf',
+                '--cache-dir', str(cache), '--cache-stats']
     outs, texts = [], []
     for i in (1, 2):
         out = (case_dir / f'{name}-{i}.so').resolve()
         out.unlink(missing_ok=True)
-        cmd = [str(cli), 'compile', str(entry), '--target', case['target'],
-               '--artifact', case['artifact'], '--dwarf', '--output', str(out)]
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=900)
+        r = subprocess.run([*base_cmd, '-o', str(out)], env=env, capture_output=True, text=True, timeout=900)
         texts.append((r.stdout + r.stderr).strip())
         outs.append(out.read_bytes() if r.returncode == 0 and out.is_file() else None)
     problems = []
-    if outs[0] is None:
-        problems.append('first compile failed or wrote no output')
-    if outs[1] is None:
-        problems.append('second compile failed or wrote no output')
+    m1 = re.search(r'\bcache=miss-store key=([0-9a-f]+)\b', texts[0])
+    m2 = re.search(r'\bcache=hit key=([0-9a-f]+)\b', texts[1])
+    if outs[0] is None or not m1:
+        problems.append('first compile did not store a cache entry (cache=miss-store)')
+    if outs[1] is None or not m2:
+        problems.append('second compile was not a cache hit (cache=hit)')
+    if m1 and m2 and m1.group(1) != m2.group(1):
+        problems.append(f'cache key mismatch: {m1.group(1)} != {m2.group(1)}')
     deterministic = outs[0] is not None and outs[1] is not None and outs[0] == outs[1]
     if outs[0] is not None and outs[1] is not None and outs[0] != outs[1]:
-        problems.append('second compile bytes differ from first compile')
+        problems.append('cache hit bytes differ from the stored compile')
     facts = elf_dwarf_facts(outs[0]) if outs[0] else None
     if not facts or facts['type'] != 3 or facts['machine'] != 62:
         problems.append('not an x86_64 ET_DYN')
@@ -240,13 +246,35 @@ def compile_case_linux(cli, case, work):
                 problems.append(f'missing {sec}')
         if not facts['ehFrameHdr']:
             problems.append('missing PT_GNU_EH_FRAME')
+    tampered = ''
+    tamper_rebuilt = False
+    kpcs = sorted(cache.rglob('*.kpc')) if cache.is_dir() else []
+    if len(kpcs) == 1:
+        data = bytearray(kpcs[0].read_bytes())
+        data[len(data) // 2] ^= 1
+        kpcs[0].chmod(0o600)
+        kpcs[0].write_bytes(data)
+        out = (case_dir / f'{name}-tampered.so').resolve()
+        out.unlink(missing_ok=True)
+        r = subprocess.run([*base_cmd, '-o', str(out)], env=env, capture_output=True, text=True, timeout=900)
+        tampered = (r.stdout + r.stderr).strip()
+        tampered_bytes = out.read_bytes() if r.returncode == 0 and out.is_file() else None
+        tamper_rebuilt = (
+            tampered_bytes is not None
+            and outs[0] is not None
+            and tampered_bytes == outs[0]
+        )
+        if 'ECACHE' not in tampered or 'cache=corrupt-regen' not in tampered or not tamper_rebuilt:
+            problems.append('a tampered .kpc entry did not trigger ECACHE corrupt-regen to equal bytes')
+    else:
+        problems.append(f'expected one .kpc cache entry, found {len(kpcs)}')
     ok = not problems
     annotate('notice' if ok else 'error', f'native compile {name}',
-             f"{' | '.join(texts)} | deterministic={deterministic} | cache=macos-only(KOTOBA-1083)"
+             f"{' | '.join(texts)} | tampered: {tampered[:300]} | deterministic={deterministic}"
              + ('' if ok else ' | ' + '; '.join(problems)))
     return dict(entry=case['entry'], target=case['target'], first=texts[0], second=texts[1],
-                deterministic=deterministic, cacheChecked=False,
-                cacheNote='Linux --cache-dir parity tracked by KOTOBA-1083; covered by native-typed-macos',
+                tampered=tampered, deterministic=deterministic, cacheChecked=True,
+                tamperRebuilt=tamper_rebuilt,
                 sections=facts and facts['sections'], ehFrameHdr=bool(facts and facts['ehFrameHdr']),
                 problems=problems, ok=ok)
 
