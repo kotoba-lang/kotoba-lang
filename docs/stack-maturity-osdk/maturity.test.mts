@@ -415,6 +415,14 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "36/36 mutants trapped on gad@gad KVM incl. wvw-egress-default-bypass and wvw-ssrf-private-bypass",
       "bafyreihe2nuccyerq6ivn6ptz2y2rx6b3xhlixkgqbnmngimy27uymidsm",
       "not Chromium/Blink/V8, explicitly distinct from Awai OS RC147 WebView 157.0.8103.78 and stock AOSP WebView 149",
+      "kotoba#1516 (6410575f6c21cef0696e12fa00dc06338aa28b3f",
+      "os-awai-apps live .bss-backed pure-Kotoba M3 Awai/Meiji app admission, Gate K11 catalog, PQ-hybrid signature, Grant isolation, Home pinning & ConfirmationPolicy router on stage id awa bit 24",
+      "69 checks, total checks=842",
+      "ELF 1,364,368 B SHA-256 465d692eef489734368d07d3d11e5a95f5ac46976112295440cf7942426e8b4c",
+      "bss_end=0x277000 with 1,572.00 KiB headroom below 0x400000",
+      "38/38 mutants trapped on gad@gad KVM incl. awa-pq-sig-bypass and awa-grant-isolation-bypass",
+      "bafyreib4snblgogsvhnh24c2lovph7nzpha7z7q6wrpdc43rpe3e4phc3m",
+      "explicitly distinct from missing RC147 Android APKs caught by Gate K11",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
