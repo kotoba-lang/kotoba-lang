@@ -401,6 +401,12 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "bss_end=0x254000 with 1,712.00 KiB headroom below 0x400000",
       "34/34 mutants trapped on gad@gad KVM incl. sys-pms-dangerous-bypass and sys-wms-tapjack-bypass",
       "bafyreigtyf7tpg4jd4y4wvdx2zpvwr3ikjk4ngyo2adyl7af5dr6itleru",
+      "kotoba#1514 (c03f463fc6ab249421aede6c00313b1a9331753e",
+      "wired final 23 Ring-3 reproduced kernel objects (7 TLS 1.3, 7 parser/crypto, 9 sys/CPU, zero-mock sha256_region bridge) + 6 Ring-0-only accounted fail-closed entries",
+      "all 155/155 reproduced x86_64 ELF64 objects accounted with ZERO unwired objects (otherReproducedObjectsNotYetWired: 0)",
+      "150 live objects executed natively on gad@gad",
+      "1,407 vectors, 1,821 steps, 932 memory assertions, 12/12 tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green",
+      "aiueos#406 stays OPEN honestly for external blockers (3 compiler-blocked contracts, 1 qwen35-matvec fuel pin followup, 3 byte-drift tokenizer objects [2 MiB limit], 3 non-standalone contracts",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
