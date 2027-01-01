@@ -419,79 +419,66 @@ export type SsrfAddressClass =
   | "ipv6-multicast"
   | "public";
 
+/**
+ * The one definition of "is this host private?" in the tools: every target, resolved address, redirect and connected
+ * peer is asked here. tools/kotoba-async-io-host-address.test.mts asks it about tools/fixtures/private-hosts.json.
+ */
 function classifyHostAddress(host: string): {
   readonly kind: SsrfAddressClass;
   readonly detail: string;
 } {
-  const clean = stripIpv6Brackets(host).toLowerCase();
+  const clean = stripIpv6Brackets(host.trim()).toLowerCase().replace(/%.*$/, "").replace(/\.$/, "");
   if (!clean) {
     return { kind: "unspecified", detail: "empty hostname" };
   }
-  if (clean === "localhost" || clean.endsWith(".localhost")) {
-    return { kind: "loopback", detail: `loopback hostname ${clean}` };
+  let canonical: string;
+  try {
+    if (/[\s/\\?#@]/.test(clean)) throw new Error("not a host");
+    // The URL parser brings every spelling of an address (0x7f.1, 2130706433, ::ffff:127.0.0.1) into one.
+    canonical = stripIpv6Brackets(new URL(clean.includes(":") ? `https://[${clean}]/` : `https://${clean}/`).hostname);
+  } catch {
+    return { kind: "unspecified", detail: `not a host: ${clean}` };
   }
 
-  // IPv6 inspection (including WHATWG URL normalized hex IPv4-mapped ::ffff:xxxx:yyyy)
-  if (clean.includes(":")) {
-    if (
-      clean === "::1" ||
-      clean === "0:0:0:0:0:0:0:1" ||
-      clean === "0000:0000:0000:0000:0000:0000:0000:0001"
-    ) {
-      return { kind: "loopback", detail: `IPv6 loopback ${clean}` };
-    }
-    if (clean === "::" || clean === "0:0:0:0:0:0:0:0") {
-      return { kind: "unspecified", detail: `IPv6 unspecified ${clean}` };
-    }
-    if (clean.startsWith("::ffff:")) {
-      const suf = clean.slice("::ffff:".length);
-      const dotted = parseIpv4Octets(suf);
-      if (dotted) {
-        const cls = classifyIpv4Octets(dotted);
-        return { kind: cls, detail: `IPv4-mapped IPv6 (${suf})` };
-      }
-      const hexPair = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(suf);
-      if (hexPair) {
-        const hi = Number.parseInt(hexPair[1]!, 16);
-        const lo = Number.parseInt(hexPair[2]!, 16);
-        const octs: readonly [number, number, number, number] = [
-          (hi >>> 8) & 0xff,
-          hi & 0xff,
-          (lo >>> 8) & 0xff,
-          lo & 0xff,
-        ];
-        const cls = classifyIpv4Octets(octs);
-        return { kind: cls, detail: `IPv4-mapped IPv6 (${octs.join(".")})` };
-      }
-      return { kind: "rfc1918", detail: `opaque IPv4-mapped IPv6 ${clean}` };
-    }
+  if (canonical.includes(":")) return classifyIpv6(canonical);
+  const ipv4 = parseIpv4Octets(canonical);
+  if (ipv4) return { kind: classifyIpv4Octets(ipv4), detail: `IPv4 ${canonical}` };
 
-    const firstGroup = clean.split(":")[0] ?? "";
-    if (firstGroup.length === 4 && (firstGroup.startsWith("fc") || firstGroup.startsWith("fd"))) {
-      return { kind: "ipv6-ula", detail: `IPv6 ULA fc00::/7 (${clean})` };
-    }
-    if (
-      firstGroup.length === 4 &&
-      (firstGroup.startsWith("fe8") ||
-        firstGroup.startsWith("fe9") ||
-        firstGroup.startsWith("fea") ||
-        firstGroup.startsWith("feb"))
-    ) {
-      return { kind: "ipv6-link-local", detail: `IPv6 link-local fe80::/10 (${clean})` };
-    }
-    if (firstGroup.length === 4 && firstGroup.startsWith("ff")) {
-      return { kind: "ipv6-multicast", detail: `IPv6 multicast ff00::/8 (${clean})` };
-    }
-    return { kind: "public", detail: clean };
+  if (canonical === "localhost" || canonical.endsWith(".localhost")) {
+    return { kind: "loopback", detail: `loopback hostname ${canonical}` };
   }
+  if (canonical === "metadata.google.internal") return { kind: "metadata", detail: `metadata hostname ${canonical}` };
+  if (/(?:^|\.)(?:local|internal)$/.test(canonical)) return { kind: "rfc1918", detail: `local hostname ${canonical}` };
+  return { kind: "public", detail: canonical };
+}
 
-  const ipv4 = parseIpv4Octets(clean);
-  if (ipv4) {
-    const cls = classifyIpv4Octets(ipv4);
-    return { kind: cls, detail: `IPv4 ${clean}` };
-  }
+/** Classifies an IPv6 address in the spelling of the URL parser. */
+function classifyIpv6(address: string): { readonly kind: SsrfAddressClass; readonly detail: string } {
+  const [head, tail] = address.split("::").map((half) => (half === "" ? [] : half.split(":").map((g) => Number.parseInt(g, 16))));
+  const g = tail === undefined ? head! : [...head!, ...Array<number>(8 - head!.length - tail.length).fill(0), ...tail];
+  const zero = (from: number, to: number) => g.slice(from, to).every((x) => x === 0);
+  const first = g[0]!;
 
-  return { kind: "public", detail: clean };
+  if (zero(0, 7) && g[7] === 1) return { kind: "loopback", detail: `IPv6 loopback ${address}` };
+  if (zero(0, 8)) return { kind: "unspecified", detail: `IPv6 unspecified ${address}` };
+  if ((first & 0xfe00) === 0xfc00) return { kind: "ipv6-ula", detail: `IPv6 ULA fc00::/7 (${address})` };
+  if (first >= 0xff00) return { kind: "ipv6-multicast", detail: `IPv6 multicast ff00::/8 (${address})` };
+  if (first >= 0xfe80) return { kind: "ipv6-link-local", detail: `IPv6 link-local fe80::/10 or site-local fec0::/10 (${address})` };
+  if (first === 0x100 && zero(1, 4)) return { kind: "multicast-reserved", detail: `IPv6 discard-only 100::/64 (${address})` };
+
+  // An IPv4 address inside: 6to4 2002:, NAT64 64:ff9b::, `::a.b.c.d`, mapped ::ffff: and translated ::ffff:0:.
+  const inside =
+    first === 0x2002
+      ? g.slice(1, 3)
+      : (first === 0x64 && g[1] === 0xff9b && zero(2, 6)) ||
+          (zero(0, 5) && (g[5] === 0 || g[5] === 0xffff)) ||
+          (zero(0, 4) && g[4] === 0xffff && g[5] === 0)
+        ? g.slice(6)
+        : null;
+  if (inside === null) return { kind: "public", detail: address };
+  const [hi, lo] = inside as [number, number];
+  const octets = [hi >>> 8, hi & 0xff, lo >>> 8, lo & 0xff] as const;
+  return { kind: classifyIpv4Octets(octets), detail: `IPv4 ${octets.join(".")} inside IPv6 ${address}` };
 }
 
 export function classifyAddressSsrf(host: string): {
