@@ -10,9 +10,9 @@ def section(html,fragment):
  t=Tree();t.feed(html);t.close();found=[]
  def walk(n):
   if not isinstance(n,list):return
-  if fragment and n[0]=='div' and dict(n[1]).get('class')=='dds-ext-card':found.append(n);return
+  if fragment and n[0]=='div' and dict(n[1]).get('class')=='kot-card':found.append(n);return
   if not fragment and n[0]=='section' and dict(n[1]).get('id')=='benchmark':
-   grids=[x for x in n[2] if isinstance(x,list) and x[0]=='div' and dict(x[1]).get('class')=='dds-ext-grid']
+   grids=[x for x in n[2] if isinstance(x,list) and x[0]=='div' and dict(x[1]).get('class')=='kot-grid']
    if not grids or not grids[0][2]:raise ValueError('benchmark card missing')
    found.append(grids[0][2][2]);return
   for c in n[2]:walk(c)

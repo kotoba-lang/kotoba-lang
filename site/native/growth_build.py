@@ -29,14 +29,18 @@ GROWTH_HEADERS_BLOCK = "".join(
 """
 
 PAGE_CSS = """
-:root{color-scheme:light dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1.65;--bg:light-dark(#ffffff,#111418);--fg:light-dark(#14171a,#e8edf2);--muted:light-dark(#4a5562,#a5b1be);--accent:light-dark(#003aa6,#8db8ff);--surface:light-dark(#f4f6fa,#1c2128);--border:light-dark(#cbd2df,#3c4654)}
+:root,:root[data-theme="light"]{color-scheme:light;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1.65;--paper:#f6f3ec;--surface:#fffdf7;--ink:#172c29;--muted:#415e57;--action:#00655b;--action-hover:#005047;--on-action:#fffdf7;--focus:#8e381e;--line:#71867e;--rule:color-mix(in srgb,var(--line) 22%,transparent);--radius:.875rem;--bg:var(--paper);--fg:var(--ink);--accent:var(--action);--border:var(--line)}
+:root[data-theme="dark"]{color-scheme:dark;--paper:#101918;--surface:#1b2926;--ink:#f0f5ee;--muted:#b4c8bf;--action:#8ee0c5;--action-hover:#a9eedd;--on-action:#0d241d;--focus:#ffac84;--line:#899e94}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--paper:#101918;--surface:#1b2926;--ink:#f0f5ee;--muted:#b4c8bf;--action:#8ee0c5;--action-hover:#a9eedd;--on-action:#0d241d;--focus:#ffac84;--line:#899e94}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg)}
-a{color:var(--accent);text-underline-offset:.18em}
-a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-header{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1.25rem;max-width:60rem;margin:auto;padding:1rem;border-bottom:1px solid var(--border)}
-header .brand{font-size:1.25rem;font-weight:750;text-decoration:none;color:var(--fg)}
+body{margin:0;background:var(--paper);color:var(--ink)}
+a{color:var(--action);text-underline-offset:.18em}
+a:hover{color:var(--action-hover)}
+a:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1.25rem;max-width:60rem;margin:auto;padding:1rem;border-bottom:1px solid var(--rule)}
+header .brand{font-size:1.25rem;font-weight:750;text-decoration:none;color:var(--ink);min-block-size:44px;display:inline-flex;align-items:center}
 header nav{margin-left:auto;display:flex;flex-wrap:wrap;gap:.75rem 1rem;align-items:center}
+header nav a{min-block-size:44px;display:inline-flex;align-items:center}
 header nav a[aria-current=page]{font-weight:700;text-decoration-thickness:.15em}
 main{max-width:52rem;margin:0 auto;padding:1.5rem 1rem 3rem}
 h1{font-size:clamp(1.7rem,4.5vw,2.4rem);line-height:1.2;letter-spacing:-.02em;margin:.25rem 0 .75rem}
@@ -44,28 +48,32 @@ h2{font-size:1.35rem;line-height:1.3;margin:2.25rem 0 .65rem}
 h3{font-size:1.1rem;line-height:1.35;margin:1.5rem 0 .5rem}
 p,li{overflow-wrap:anywhere}
 p{margin:.9rem 0}
-.lead{font-size:1.05rem;color:var(--fg)}
+.lead{font-size:1.05rem;color:var(--ink)}
 .meta{color:var(--muted);font-size:.9rem;margin:.25rem 0 1.25rem}
-.note{padding:.85rem 1rem;background:var(--surface);border-left:3px solid var(--accent);border-radius:.25rem;margin:1.25rem 0;font-size:.95rem}
+.note{padding:.85rem 1rem;background:var(--surface);border:1px solid var(--rule);border-left:3px solid var(--action);border-radius:var(--radius);margin:1.25rem 0;font-size:.95rem}
 .actions{display:flex;flex-wrap:wrap;gap:.65rem;margin:1.25rem 0}
-.btn{display:inline-flex;align-items:center;padding:.55rem 1rem;border-radius:.4rem;font-weight:600;text-decoration:none;border:1px solid var(--accent);background:var(--accent);color:light-dark(#fff,#0d1117)}
-.btn-outline{background:transparent;color:var(--accent)}
+.btn{display:inline-flex;align-items:center;min-block-size:44px;padding:.55rem 1rem;border-radius:var(--radius);font-weight:600;text-decoration:none;border:1px solid var(--action);background:var(--action);color:var(--on-action)}
+.btn:hover{background:var(--action-hover);border-color:var(--action-hover);color:var(--on-action)}
+.btn-outline{background:var(--surface);color:var(--action);border-color:var(--line)}
+.btn-outline:hover{background:var(--paper);color:var(--action-hover);border-color:var(--action-hover)}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--surface);border-radius:.25rem;padding:.1em .3em}
-.code-wrap{position:relative;margin:1rem 0;border:1px solid var(--border);border-radius:.45rem;background:var(--surface);overflow:hidden}
-.code-bar{display:flex;justify-content:flex-end;padding:.35rem .5rem;border-bottom:1px solid var(--border)}
-.copy-btn{font:inherit;font-size:.8rem;padding:.2rem .6rem;border:1px solid var(--border);border-radius:.3rem;background:var(--bg);color:var(--fg);cursor:pointer}
-.copy-btn:hover{border-color:var(--accent)}
+.code-wrap{position:relative;margin:1rem 0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow:hidden}
+.code-bar{display:flex;justify-content:flex-end;padding:.35rem .5rem;border-bottom:1px solid var(--rule)}
+.copy-btn{font:inherit;font-size:.85rem;min-block-size:44px;padding:.25rem .75rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--paper);color:var(--ink);cursor:pointer}
+.copy-btn:hover{border-color:var(--action);color:var(--action-hover)}
 pre{margin:0;padding:.85rem 1rem;overflow-x:auto;max-width:100%;line-height:1.5}
 pre code{padding:0;background:transparent;white-space:pre;display:block}
-.table-scroll{overflow-x:auto;max-width:100%;margin:1.25rem 0;border:1px solid var(--border);border-radius:.4rem}
+.table-scroll{overflow-x:auto;max-width:100%;margin:1.25rem 0;border:1px solid var(--line);border-radius:var(--radius)}
 table{width:100%;border-collapse:collapse;font-size:.9rem;min-width:22rem}
-th,td{padding:.55rem .7rem;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+th,td{padding:.55rem .7rem;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
 th{background:var(--surface);font-weight:650}
 tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;white-space:nowrap}
-footer{max-width:52rem;margin:0 auto;padding:1.5rem 1rem 2.5rem;border-top:1px solid var(--border);color:var(--muted);font-size:.9rem}
+footer{max-width:52rem;margin:0 auto;padding:1.5rem 1rem 2.5rem;border-top:1px solid var(--rule);color:var(--muted);font-size:.9rem}
 @media(max-width:600px){pre code.language-text{white-space:pre-wrap;overflow-wrap:anywhere}}
 @media(max-width:480px){header{padding:.85rem}main{padding:1.25rem .85rem 2.5rem}th,td{padding:.45rem .55rem}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+@media(forced-colors:active){:focus-visible{outline:3px solid Highlight;outline-offset:3px}.btn,.copy-btn,.code-wrap,.table-scroll,.note{border:1px solid ButtonBorder}.btn{background:ButtonFace;color:ButtonText}}
 """
 
 COPY_JS = """(function(){
@@ -483,13 +491,13 @@ def render_blog_post(lang: str, name: str, path: str) -> tuple[dict, str]:
 
 def insert_index_entries(page_html: str, tag: str, posts: dict) -> str:
     """Put the articles after the first one, newest first, above the native entries."""
-    marker = '<main id="main"><div class="dds-ext-container">'
+    marker = '<main id="main"><div class="kot-container">'
     if page_html.count(marker) != 1:
         raise ValueError("blog index has no single place for new articles")
     lang = "ja" if tag == "ja" else "en"
     island = "" if tag in ("en", "ja") else ' lang="en" dir="ltr"'
     entries = "".join(
-        f'<section class="dds-ext-section"{island}><p class="kot-caption kot-muted">{html.escape(fm["date"])} · <a class="kot-link" href="/feed.xml">Atom feed</a></p>'
+        f'<section class="kot-section"{island}><p class="kot-caption kot-muted">{html.escape(fm["date"])} · <a class="kot-link" href="/feed.xml">Atom feed</a></p>'
         f'<h2><a class="kot-link" href="{html.escape(fm["slug"])}">{html.escape(fm["title"])}</a></h2><p>{html.escape(fm["description"])}</p></section>'
         for fm in (posts[name, lang] for name, _ in reversed(ARTICLES[1:]))
     )

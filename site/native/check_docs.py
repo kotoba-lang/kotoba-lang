@@ -42,10 +42,10 @@ class Tokens(HTMLParser):
  def handle_decl(self,data):self.events.append(('decl',data))
 def without_new_articles(build,name,html):
  """The blog index without the entries that the growth step added on top; nothing else may differ from its copy before that step."""
- before=(build/'growth-base-pages'/name).read_text();marker='<main id="main"><div class="dds-ext-container">'
+ before=(build/'growth-base-pages'/name).read_text();marker='<main id="main"><div class="kot-container">'
  head,found,rest=html.partition(marker);entries=[]
  while (head+found+rest)!=before:
-  entry=re.match(r'<section class="dds-ext-section"[^>]*>(?:(?!</?section).)*</section>',rest,re.S)
+  entry=re.match(r'<section class="kot-section"[^>]*>(?:(?!</?section).)*</section>',rest,re.S)
   if not entry:raise ValueError('blog index differs from its earlier copy '+name)
   entries.append(re.search(r'<h2><a class="kot-link" href="([^"]+)">',entry[0])[1]);rest=rest[entry.end():]
  own=[('/ja/' if name.startswith('ja/') else '/')+path for _,path in reversed(ARTICLES[1:])]

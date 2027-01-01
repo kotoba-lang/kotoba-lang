@@ -48,7 +48,7 @@ def main():
     files = [p for p in sorted(src.rglob('*.kotoba')) if p.name not in ('legal_' + a.kind + '_file.kotoba', 'legal_' + a.kind + '_page.kotoba')]
     if entry not in files:
         raise ValueError('entry missing')
-    resources = ('dds.css', 'language.css', 'box.css', 'menu.css', 'behavior.cljk', 'core.cljk', 'tokens.cljk', 'generator.cljk', 'theme-source.cljk', 'theme.json') if a.kind == 'head' else ('generator.cljk',)
+    resources = ('generator.cljk', 'theme.json') if a.kind == 'head' else ('generator.cljk',)
     inputs = files + [stage / n for n in resources] + [stage / 'site/i18n' / (tag + '.json') for tag in TAGS]
     pins = {str(p): sha(p) for p in inputs}
     lock = out / 'project.ksl'

@@ -40,11 +40,6 @@ def main():
         fetch('kotoba', spec['librariesRevision'], 'lib/' + pin['path'],
               'lib/' + pin['path'], pin['sha256'])
     css = json.loads((ROOT/'site/native/css-source-dependencies.json').read_text())
-    for path, digest in css['ddsBase']['files'].items():
-        source = 'lib/kotoba.jpGoDigitalDesignSystem/'+path
-        fetch('kotoba', css['ddsBase']['revision'], source, source, digest)
-    theme = css['themeSource']
-    fetch('kotoba', theme['revision'], theme['path'], theme['path'], theme['sha256'])
     syntax = css['syntaxTheme']
     fetch('grammar', syntax['revision'], syntax['path'], 'grammar/'+syntax['path'], syntax['sha256'])
     highlight = json.loads((ROOT/'site/native/highlight-source-dependencies.json').read_text())['grammar']

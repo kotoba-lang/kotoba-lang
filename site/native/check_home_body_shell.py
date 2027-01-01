@@ -35,7 +35,7 @@ def nav(html, fragment, privacy=None):
         mains=[c for c in wrap[2] if isinstance(c,list) and c[0]=='main']
         scripts=[c for c in wrap[2] if isinstance(c,list) and c[0]=='script']
         if len(mains)!=1 or len(scripts)!=5:raise ValueError('unexpected body layout')
-        main=mains[0];containers=[c for c in main[2] if isinstance(c,list) and dict(c[1]).get('class')=='dds-ext-container']
+        main=mains[0];containers=[c for c in main[2] if isinstance(c,list) and dict(c[1]).get('class')=='kot-container']
         if len(containers)!=1 or len(containers[0][2])!=6:raise ValueError('unexpected chapters')
         container=containers[0];container[2]=[container[2][0], 'KOTOBA_CHAPTERS_SLOT']
         main[2]=['KOTOBA_HERO_SLOT',container]

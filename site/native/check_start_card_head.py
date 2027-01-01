@@ -29,18 +29,17 @@ def head(html,reference):
     return normalize(node)
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    for n in ('compiler','packager','sha256-source','dds-root','css-source','json-source','theme-json','html-core','html-hiccup','output'):ap.add_argument('--'+n,type=Path,required=True)
+    for n in ('compiler','packager','sha256-source','json-source','theme-json','html-core','html-hiccup','output'):ap.add_argument('--'+n,type=Path,required=True)
     ap.add_argument('--tag',choices=TAGS)
     a=ap.parse_args()
     if (platform.system(),platform.machine())!=('Darwin','arm64'):raise ValueError('requires macOS arm64')
-    compiler,packager,sha_source,dds,css_source,json_source,theme_json,core,hiccup=(p.resolve(strict=True) for p in (a.compiler,a.packager,a.sha256_source,a.dds_root,a.css_source,a.json_source,a.theme_json,a.html_core,a.html_hiccup))
+    compiler,packager,sha_source,json_source,theme_json,core,hiccup=(p.resolve(strict=True) for p in (a.compiler,a.packager,a.sha256_source,a.json_source,a.theme_json,a.html_core,a.html_hiccup))
     spec=json.loads((ROOT/'site/native/css-source-dependencies.json').read_text());html=json.loads((ROOT/'site/native/html-dependencies.json').read_text())
-    files=[('resources/jp_go_dds/dds.css','dds.css'),('resources/jp_go_dds/components/language-selector.css','language.css'),('resources/jp_go_dds/components/menu-list-box.css','box.css'),('resources/jp_go_dds/components/menu-list.css','menu.css'),('src/jp_go_dds/behavior.cljk','behavior.cljk'),('src/jp_go_dds/core.cljk','core.cljk'),('src/jp_go_dds/tokens.cljk','tokens.cljk')]
-    inputs=[(dds/p,n) for p,n in files]+[(dds/'src/jp_go_dds/theme_toggle.cljk','theme-source.cljk'),(theme_json,'theme.json'),(ROOT/'site/generate.cljk','generator.cljk')]
-    if any(sha(dds/p)!=spec['ddsBase']['files'][p] for p,_ in files) or sha(inputs[-3][0])!=spec['themeSource']['sha256'] or sha(theme_json)!=spec['syntaxTheme']['sha256'] or sha(css_source)!=spec['cssSheet']['sha256'] or sha(json_source)!=spec['jsonScalar']['sha256'] or sha(sha_source)!=json.loads((ROOT/'site/native/dependencies.json').read_text())['dependencies'][0]['sha256'] or [sha(core),sha(hiccup)]!=[d['sha256'] for d in html['dependencies']]:raise ValueError('source drift')
+    inputs=[(theme_json,'theme.json'),(ROOT/'site/generate.cljk','generator.cljk')]
+    if sha(theme_json)!=spec['syntaxTheme']['sha256'] or sha(json_source)!=spec['jsonScalar']['sha256'] or sha(sha_source)!=json.loads((ROOT/'site/native/dependencies.json').read_text())['dependencies'][0]['sha256'] or [sha(core),sha(hiccup)]!=[d['sha256'] for d in html['dependencies']]:raise ValueError('source drift')
     for p in (compiler,packager):subprocess.run(['/usr/bin/codesign','--verify','--strict',str(p)],check=True,capture_output=True,timeout=30)
-    names=['start_card_head','start_card_metadata','dds_base_css','dds_ext_css','dds_ext_data','dds_palette','dds_skin_css','dds_bridge_css','source_concat','syntax_theme','header_scripts']
-    modules=[(ROOT/'site/native'/(n+'.kotoba'),'src/site/native/'+n+'.kotoba') for n in names]+[(ROOT/'test/site/native/start_card_head_file.kotoba','src/site/native/start_card_head_file.kotoba'),(sha_source,'src/multiformats/sha256.kotoba'),(css_source,'src/css_sheet.kotoba'),(json_source,'src/json_scalar.kotoba'),(core,'src/html_core.kotoba'),(hiccup,'src/html_hiccup.kotoba')]
+    names=['start_card_head','start_card_metadata','design_system_css','source_concat','syntax_theme','header_scripts']
+    modules=[(ROOT/'site/native'/(n+'.kotoba'),'src/site/native/'+n+'.kotoba') for n in names]+[(ROOT/'test/site/native/start_card_head_file.kotoba','src/site/native/start_card_head_file.kotoba'),(sha_source,'src/multiformats/sha256.kotoba'),(json_source,'src/json_scalar.kotoba'),(core,'src/html_core.kotoba'),(hiccup,'src/html_hiccup.kotoba')]
     catalogs=[];refs=[ROOT/'site/dist'/('start' if tag=='en' else tag)/'index.html' for tag in TAGS]
     tracked=[compiler,packager,ROOT/'site/native/css-source-dependencies.json',ROOT/'site/native/html-dependencies.json',ROOT/'site/native/dependencies.json',ROOT/'site/native/check_footers.py',Path(__file__).resolve(),*[p for p,_ in modules],*[p for p,_ in inputs],*catalogs,*refs]
     pins={str(p):sha(p) for p in tracked};out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)

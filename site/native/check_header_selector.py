@@ -23,7 +23,7 @@ def nav(html, fragment):
     tree.feed(html)
     tree.close()
     def find(node):
-        if node[0] == 'div' and ('class', 'dads-language-selector') in node[1]:
+        if node[0] == 'div' and ('class', 'kot-lang-selector') in node[1]:
             return node
         for item in node[2]:
             if isinstance(item, list):

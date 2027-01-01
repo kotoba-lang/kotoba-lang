@@ -27,16 +27,14 @@ class HeadScripts(HTMLParser):
         if self.script: self.current.append(data)
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    for name in ('compiler', 'packager', 'sha256-source', 'dds-root', 'output'):
+    for name in ('compiler', 'packager', 'sha256-source', 'output'):
         ap.add_argument('--' + name, type=Path, required=True)
     a = ap.parse_args()
     if (platform.system(), platform.machine()) != ('Darwin', 'arm64'): raise ValueError('requires native macOS ARM64')
-    compiler, packager, sha_source, dds = [p.resolve(strict=True) for p in (a.compiler, a.packager, a.sha256_source, a.dds_root)]
-    theme = dds / 'src/jp_go_dds/theme_toggle.cljk'; behavior = dds / 'src/jp_go_dds/behavior.cljk'
+    compiler, packager, sha_source = [p.resolve(strict=True) for p in (a.compiler, a.packager, a.sha256_source)]
     generator = ROOT / 'site/generate.cljk'; source_pins = ROOT / 'site/native/metadata-sources.json'
-    spec = json.loads(PINS.read_text()); deps = json.loads((ROOT / 'site/native/dependencies.json').read_text())
-    if (spec['themeSource']['sha256'] != sha(theme) or spec['ddsBase']['files']['src/jp_go_dds/behavior.cljk'] != sha(behavior) or
-        json.loads(source_pins.read_text())['files']['site/generate.cljk'] != sha(generator) or deps['dependencies'][0]['sha256'] != sha(sha_source)):
+    deps = json.loads((ROOT / 'site/native/dependencies.json').read_text())
+    if (json.loads(source_pins.read_text())['files']['site/generate.cljk'] != sha(generator) or deps['dependencies'][0]['sha256'] != sha(sha_source)):
         raise ValueError('source pin mismatch')
     for binary in (compiler, packager):
         subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(binary)], check=True, capture_output=True, timeout=30)
@@ -50,12 +48,12 @@ def main():
                (ROOT / 'site/native/source_concat.kotoba', 'src/site/native/source_concat.kotoba'),
                (ROOT / 'test/site/native/header_scripts_file.kotoba', 'src/site/native/header_scripts_file.kotoba'),
                (sha_source, 'src/multiformats/sha256.kotoba')]
-    tracked = [compiler, packager, *[p for p,_ in modules], theme, behavior, generator, PINS, source_pins,
+    tracked = [compiler, packager, *[p for p,_ in modules], generator, source_pins,
                ROOT / 'site/native/dependencies.json', *REFS, Path(__file__).resolve()]
     before = {str(p): sha(p) for p in tracked}; out = a.output.resolve(); out.mkdir(parents=True, exist_ok=False)
     for src, name in modules:
         dst = out / name; dst.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(src, dst)
-    for src, name in ((theme, 'theme.cljk'), (behavior, 'behavior.cljk'), (generator, 'generator.cljk')): shutil.copyfile(src, out / name)
+    shutil.copyfile(generator, out / 'generator.cljk')
     lock = out / 'project.ksl'
     lock.write_text('KSL1\nentry /src/site/native/header_scripts_file.kotoba\nroot /src\n' +
                     ''.join('file ' + sha(out / name) + ' /' + name + '\n' for _, name in sorted(modules, key=lambda x: x[1])))
@@ -80,7 +78,7 @@ def main():
         subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(binary)], check=True, capture_output=True, timeout=30)
         observed = [run(binary, mode, expected_exit=42) for mode in ('theme','menu')]
         if [x.decode() for x in observed] != refs[0]: raise ValueError('header scripts differ from reference')
-        for filename, mode in (('theme.cljk','theme'), ('behavior.cljk','menu'), ('generator.cljk','menu')):
+        for filename, mode in (('generator.cljk','theme'), ('generator.cljk','menu')):
             path = out / filename; original = path.read_bytes(); path.write_bytes(original + b' ')
             run(binary, mode, expected_exit=7); path.write_bytes(original)
         run(binary, 'invalid', expected_exit=7)
