@@ -334,6 +334,11 @@ This prevents a concurrent reader from admitting a stale generation through a
 torn reissue. Eight independent lifecycle/lock/invalid-rights model steps and
 the exact native table-address/LOCK CMPXCHG encodings pass.
 
+Note 2027-01-01 (KOTOBA-1131): `context+0x1000` was the table address of context
+v1. The backend now emits context v2, where the table is at `context+0xB000`
+(`LV-CAPS` in amu `seed/92-aiueos-value-context.kotoba`). It still takes no
+pointer operand.
+
 The raw mutator is not exported by the integrated kernel image. Its public
 boundary is `aiueos.value-runtime-provider-policy`: only rights 1 (hydrate),
 4 (intern), or their attenuation-preserving union 5 are grantable. A private

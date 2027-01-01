@@ -1,7 +1,7 @@
-<!-- Generated from lang/specs/ontology-as-code-inc-ripo.kotoba (Ontology CID: bafyreic7woj3f4dc3ouuq76oavgekg3ne5vhxktnw4swfm7c2u2lzrgyqe); DO NOT EDIT BY HAND. -->
+<!-- Generated from lang/specs/ontology-as-code-inc-ripo.kotoba (Ontology CID: bafyreie3s7uocus6cdttg2kkppgva5x7xako5vkeq46qf5fzsqbhbyzh4i); DO NOT EDIT BY HAND. -->
 # Inc & RIPO Ontology-as-Code Profile (`kotoba/oac-inc-ripo/v1`)
 
-> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code-inc-ripo.kotoba`](../../lang/specs/ontology-as-code-inc-ripo.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreic7woj3f4dc3ouuq76oavgekg3ne5vhxktnw4swfm7c2u2lzrgyqe`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
+> Generated from canonical Kotoba S-form SSOT [`lang/specs/ontology-as-code-inc-ripo.kotoba`](../../lang/specs/ontology-as-code-inc-ripo.kotoba) via projection `:kotoba/spec-markdown` (Ontology CID: `bafyreie3s7uocus6cdttg2kkppgva5x7xako5vkeq46qf5fzsqbhbyzh4i`). Do not edit by hand; regenerate via `bb scripts/project-ontology-docs.bb generate`.
 
 Status: **proposed normative profile; machine-checked L0/L1 profile bounded to this repository** · Scope: **codex:kotoba-inc-ripo-oac-standard** · As of: **2026-12-20**  
 Canonical key (`repo:path`): `kotoba-lang/kotoba-lang:lang/specs/ontology-as-code-inc-ripo.kotoba`  
@@ -29,7 +29,7 @@ Verified Ontology DAG-CBOR Closure:
 | `lang/ontology-as-code.kotoba` | `kotoba.ontology.core` | 41777 | `bafyreihqdaakfajrcywllsd46mebjywx5d6mecwp62q5or2fru4hjagsmy` |
 | `lang/ontology-as-code-docs.kotoba` | `kotoba.ontology.docs` | 15530 | `bafyreicpsnvg3lrtznhph4xewpplwawheq4q5gb5dojlcrnpktszq5ikh4` |
 | `lang/ontology-as-code-inc-ripo.kotoba` | `kotoba.ontology.inc-ripo` | 42720 | `bafyreiawrgq4tqktops73jrpfjm56enud56h5yextqb7e4lj562ki3re54` |
-| `lang/specs/ontology-as-code-inc-ripo.kotoba` | `kotoba.spec.ontology-as-code-inc-ripo` | 26692 | `bafyreic7woj3f4dc3ouuq76oavgekg3ne5vhxktnw4swfm7c2u2lzrgyqe` |
+| `lang/specs/ontology-as-code-inc-ripo.kotoba` | `kotoba.spec.ontology-as-code-inc-ripo` | 26775 | `bafyreie3s7uocus6cdttg2kkppgva5x7xako5vkeq46qf5fzsqbhbyzh4i` |
 
 This specification defines `kotoba/oac-inc-ripo/v1` as an additive, backwards-compatible ontology profile over `kotoba/oac/v1`. It makes Inc's endpoint/boundary/resonance model and RIPO's perspectives, identities, consent, quotient/translation discipline, and branch-preserving lineage machine-checkable in pure Kotoba S-form while keeping the accepted v1 module, existing `lang/*.edn` consumers, and `payload-v2` DefCIDs unchanged.
 
@@ -42,7 +42,7 @@ Three design options were compared: (A) a breaking rewrite of `kotoba/oac/v1`, (
 1. Option A is rejected because it would widen the strict 20-head `kotoba/oac/v1` surface, risk existing consumers, and force unrelated changes to the accepted v1 contract.
 2. Option B preserves all v1 declarations, adds a separately versioned profile module, reuses existing closed heads, and makes Inc/RIPO invariants executable in the L0/L1 conformance runner.
 3. Option C is rejected because documentation alone cannot fail closed on invalid signs, self-referential boundaries, authority escalation, missing consent/refusal, unproven exact descent, or unsupported reflection claims.
-4. The profile uses existing closed heads (`datatype`, `interface`, `class`, `property`, `relation`, `invariant`, `action`, `ruleset`, `projection`) and an explicit profile header (`:profile "kotoba/oac-inc-ripo/v1"`). No new declaration head is introduced.
+4. The profile module uses existing closed heads (`datatype`, `interface`, `class`, `property`, `invariant`, `ruleset`, `projection`; its conformance fixtures also use `action`) and an explicit profile header (`:profile "kotoba/oac-inc-ripo/v1"`). No new declaration head is introduced.
 
 _Verified ontology references:_ `:kotoba/ActionContract`, `:kotoba/ProjectionContract`, `:oac/closed-declaration-heads`
 
@@ -251,5 +251,5 @@ Adoption proceeds through additive profile registration, fixture/checker validat
 | Phase | Target Authorities | Preconditions | Deliverables | Exit Gate |
 | --- | --- | --- | --- | --- |
 | **Phase 0 (Additive Profile Vocabulary and Design Spec)** | `lang/ontology-as-code-inc-ripo.kotoba`, `lang/specs/ontology-as-code-inc-ripo.kotoba`, `docs/lang/ontology-as-code-inc-ripo.md` | kotoba/oac/v1 accepted core is green and unchanged; Inc/RIPO source definitions verified read-only | Pure S-form profile vocabulary importing lang/ontology-as-code.kotoba; Decision record comparing options A, B, and C; Generated Markdown spec with explicit :proposed qualification | `bb scripts/project-ontology-docs.bb check` passes with zero drift and no v1 files changed. |
-| **Phase 1 (Fail-Closed L0/L1 Conformance Fixtures)** | `lang/ontology-as-code-inc-ripo-conformance/`, `scripts/check-ontology-as-code-conformance.bb`, `scripts/check-ontology-as-code-inc-ripo.bb` | Phase 0 profile module and spec validate at L0/L1 | Positive complete Semantics/Kinetics/Dynamics fixture; Positive proposal -> approval -> enactment and translation fixtures; Negative fixtures for every required invariant rejection code | `bb scripts/check-ontology-as-code-conformance.bb check` reports all v1 and profile fixtures pass; no negative case is accepted. |
+| **Phase 1 (Fail-Closed L0/L1 Conformance Fixtures)** | `lang/ontology-as-code-inc-ripo-conformance/`, `scripts/check-ontology-as-code-conformance.bb`, `scripts/check-ontology-as-code-inc-ripo.bb` | Phase 0 profile module and spec validate at L0/L1 | Positive complete Semantics/Kinetics/Dynamics fixture; Positive proposal -> approval -> enactment and translation fixtures; Negative fixtures for every required invariant rejection code (2027-01-01: three codes have none yet, KOTOBA-1134) | `bb scripts/check-ontology-as-code-conformance.bb check` reports all v1 and profile fixtures pass; no negative case is accepted. |
 | **Phase 2 (Native and Runtime Qualification (Future))** | `native/src/kotoba/lang/ontology_as_code.kotoba`, `oracle/ORACLE.edn` | Profile fixtures and hosted checker green; Fresh native Amu and Lean/RIPO qualification budget approved | Native Amu checks for profile invariants if required by native-typed gate; Fresh Lean L3/runtime receipts and `perform`/`handle` hookup | Only after fresh evidence may the profile status change from `:proposed` to a stronger qualification. |
