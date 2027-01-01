@@ -407,6 +407,14 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "150 live objects executed natively on gad@gad",
       "1,407 vectors, 1,821 steps, 932 memory assertions, 12/12 tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green",
       "aiueos#406 stays OPEN honestly for external blockers (3 compiler-blocked contracts, 1 qwen35-matvec fuel pin followup, 3 byte-drift tokenizer objects [2 MiB limit], 3 non-standalone contracts",
+      "kotoba#1515 (5fc548c0678afbadbaef831e519f8b19431ee6c2",
+      "os-webview live .bss-backed pure-Kotoba policy/sandbox/origin/Green-Cross egress/SSRF/IPC layer on stage id wvw bit 23",
+      "70 checks, total checks=773",
+      "ELF 1,302,296 B SHA-256 070b7f60f6c76bdb90d3c8e9074b581ff59213d0baa568a95759e64148b63b22",
+      "bss_end=0x266000 with 1,640.00 KiB headroom below 0x400000",
+      "36/36 mutants trapped on gad@gad KVM incl. wvw-egress-default-bypass and wvw-ssrf-private-bypass",
+      "bafyreihe2nuccyerq6ivn6ptz2y2rx6b3xhlixkgqbnmngimy27uymidsm",
+      "not Chromium/Blink/V8, explicitly distinct from Awai OS RC147 WebView 157.0.8103.78 and stock AOSP WebView 149",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
