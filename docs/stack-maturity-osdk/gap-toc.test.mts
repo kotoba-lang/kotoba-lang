@@ -655,135 +655,44 @@ test("2026-12-31 amu#2060 amu-s4 Lever 6 sync with zero score inflation", () => 
   assertWaveRoute(route);
 });
 
-test("2026-12-31 amu#2063 amu-s4 Lever 7 sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
-  assert.equal(s4.state, "in-progress");
-  for (const s of ["amu#2063 MERGED 963366c7c", "amu-s4 Lever 7", "slot 209", "4x counted loop unroll", "OP-CMP NOT AND/OR fusion", "Shape 3 dropped", "19ef826f617c911af9d9c5d0c518e06661ace15b332f9e561a106db649d84a61", "e14b74ad071fd24a1788d6e63edc9790eb99bf44f05c7b7993efabcd9e19a586", "MM-WORDS 33128448", "1.4740x -> 1.4113x", "1.4570x -> 1.3980x", "0.9338x", "0.9162x", "cycles:u 1.0045x", "huff-freq 0.6808x", "shellsort 0.7150x", "sglib-hash 0.8580x", "edn-fir 0.9745x", "8/8 merge_group green", "53011664582", "PASS_X86_BC_SAFETY", "receipt_privacy Findings {}", "seed/70-x86_64-linux.kotoba 2808 vs 2977 main / 3454"]) assert.ok(s4.stateRef.includes(s), s);
-  assertWaveRoute(route);
-});
-
-test("2026-12-31 kotoba#1501-#1503 (aiueos#320/#144 CLOSED, aiueos#406/#148 OPEN) sync with zero score inflation", () => {
+function assertNodeRefs(checks: ReadonlyArray<readonly [string, string, readonly string[]]>) {
   const { nodes, route } = computeGapToc(ROOT);
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const x86 = byId.get("os-x86-kernel-codegen")!;
-  assert.equal(x86.state, "done");
-  for (const s of ["kotoba#1501 MERGED 1fa693ba7fc06220f4910c9a5d8fe85ceee6dfc4", "aiueos#320 CLOSED", "19 TCB diffs reviewed, digests updated, native CI verifier added", "kotoba#1503 MERGED 8b86452e0e46abd9cb3442eddcbbe16b2f42b071", "aiueos#406 progress, kept OPEN honestly", "scripts/ci/check-aiueos-contract-vectors.mts", "aiueos-contract-vectors.yml", "7 reproduced kernel objects", "100 vectors, 129 steps, 65 memory assertions, 0 errors", "3 blockedByCompiler", "cid-v1-admit E2004, value-runtime-cas-verify E2004, value-handle-arena E2101", "3 non-standalone", "148/155 remaining unwired", "aiueos#148 re-measured on Amu 7f96480c", "2/10 compile (incl. value-handle-plan.kotoba)", "6/10 E2004", "2/10 E2101", "kept OPEN honestly"]) assert.ok(x86.stateRef.includes(s), `x86 missing ${s}`);
-  const net = byId.get("os-init-netstack")!;
-  assert.equal(net.state, "open");
-  for (const s of ["kotoba#1502 MERGED 350208366ddb0b55d7ec9612145132d76c1c7634", "aiueos#144 CLOSED", "forbid-effects derived from imports & grant.net/allow-url? enforced fail-closed in provider.http/object-transport"]) assert.ok(net.stateRef.includes(s), `net missing ${s}`);
-  const cts = byId.get("os-cts-vts-full")!;
-  assert.equal(cts.state, "open");
-  for (const s of ["kotoba#1501 MERGED 1fa693ba7", "aiueos#320 CLOSED", "kotoba#1502 MERGED 350208366", "aiueos#144 CLOSED", "kotoba#1503 MERGED 8b86452e0", "aiueos#406 progress, kept OPEN honestly", "100 vectors, 129 steps, 65 memory assertions, 0 errors", "148/155 remaining unwired", "aiueos#148 re-measured on Amu 7f96480c", "2/10 compile (incl. value-handle-plan.kotoba)", "6/10 E2004", "2/10 E2101"]) assert.ok(cts.stateRef.includes(s), `cts missing ${s}`);
+  for (const [id, st, needles] of checks) {
+    const n = byId.get(id)!;
+    assert.equal(n.state, st, id);
+    for (const s of needles) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
+  }
   assertWaveRoute(route);
-});
+}
 
+test("2026-12-31 amu#2063 amu-s4 Lever 7 sync with zero score inflation", () => assertNodeRefs([["amu-s4-opt-regalloc-release-cli-qual", "in-progress", ["amu#2063 MERGED 963366c7c", "amu-s4 Lever 7", "slot 209", "4x counted loop unroll", "OP-CMP NOT AND/OR fusion", "Shape 3 dropped", "19ef826f617c911af9d9c5d0c518e06661ace15b332f9e561a106db649d84a61", "e14b74ad071fd24a1788d6e63edc9790eb99bf44f05c7b7993efabcd9e19a586", "MM-WORDS 33128448", "1.4740x -> 1.4113x", "1.4570x -> 1.3980x", "0.9338x", "0.9162x", "cycles:u 1.0045x", "huff-freq 0.6808x", "shellsort 0.7150x", "sglib-hash 0.8580x", "edn-fir 0.9745x", "8/8 merge_group green", "53011664582", "PASS_X86_BC_SAFETY", "receipt_privacy Findings {}", "seed/70-x86_64-linux.kotoba 2808 vs 2977 main / 3454"]]]));
+test("2026-12-31 kotoba#1501-#1503 (aiueos#320/#144 CLOSED, aiueos#406/#148 OPEN) sync with zero score inflation", () => assertNodeRefs([["os-x86-kernel-codegen", "done", ["kotoba#1501 MERGED 1fa693ba7fc06220f4910c9a5d8fe85ceee6dfc4", "aiueos#320 CLOSED", "19 TCB diffs reviewed, digests updated, native CI verifier added", "kotoba#1503 MERGED 8b86452e0e46abd9cb3442eddcbbe16b2f42b071", "aiueos#406 progress, kept OPEN honestly", "scripts/ci/check-aiueos-contract-vectors.mts", "aiueos-contract-vectors.yml", "7 reproduced kernel objects", "100 vectors, 129 steps, 65 memory assertions, 0 errors", "3 blockedByCompiler", "cid-v1-admit E2004, value-runtime-cas-verify E2004, value-handle-arena E2101", "3 non-standalone", "148/155 remaining unwired", "aiueos#148 re-measured on Amu 7f96480c", "2/10 compile (incl. value-handle-plan.kotoba)", "6/10 E2004", "2/10 E2101", "kept OPEN honestly"]], ["os-init-netstack", "open", ["kotoba#1502 MERGED 350208366ddb0b55d7ec9612145132d76c1c7634", "aiueos#144 CLOSED", "forbid-effects derived from imports & grant.net/allow-url? enforced fail-closed in provider.http/object-transport"]], ["os-cts-vts-full", "open", ["kotoba#1501 MERGED 1fa693ba7", "aiueos#320 CLOSED", "kotoba#1502 MERGED 350208366", "aiueos#144 CLOSED", "kotoba#1503 MERGED 8b86452e0", "aiueos#406 progress, kept OPEN honestly", "100 vectors, 129 steps, 65 memory assertions, 0 errors", "148/155 remaining unwired", "aiueos#148 re-measured on Amu 7f96480c", "2/10 compile (incl. value-handle-plan.kotoba)", "6/10 E2004", "2/10 E2101"]]]));
 test("2026-12-31 kotoba#1504 (4 MiB M3/UEFI ceiling) and kotoba#1505 (aiueos#406 31 objects / 577 vectors) sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  for (const [id, st] of [["os-uefi-pe32-boot", "open"], ["os-avb2-ab-kvm", "in-progress"], ["os-cts-vts-full", "open"]] as const) {
-    const n = byId.get(id)!;
-    assert.equal(n.state, st, id);
-    for (const s of ["kotoba#1504 MERGED e97acec935e6985964d1b68d95c0e457ac46ca47", "M3 and UEFI ceilings raised from 2 MiB to 4 MiB", "4.00 KiB .bss / 3,792 B ELF ceiling bottleneck"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
-  }
-  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
-    const n = byId.get(id)!;
-    assert.equal(n.state, st, id);
-    for (const s of ["kotoba#1505 MERGED f4de01296d05cc2586d80e0ea3edb76aab34fd0a", "expanded 7 -> 31 standalone reproduced kernel objects", "577 vectors, 698 steps, 290 memory assertions", "7/7 tests with 6 negative controls on gad in 1.61s", "9/9 merge_group green", "ADR-0250..0268", "browser-reduce-v1, browser-frame2-v1, browser-ime-v2", "cid-v1-admit E2004, value_runtime_cas_verify E2004, value_handle_arena E2101", "aiueos#406 kept OPEN honestly"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
-  }
-  assertWaveRoute(route);
+  const m1504 = ["kotoba#1504 MERGED e97acec935e6985964d1b68d95c0e457ac46ca47", "M3 and UEFI ceilings raised from 2 MiB to 4 MiB", "4.00 KiB .bss / 3,792 B ELF ceiling bottleneck"];
+  const m1505 = ["kotoba#1505 MERGED f4de01296d05cc2586d80e0ea3edb76aab34fd0a", "expanded 7 -> 31 standalone reproduced kernel objects", "577 vectors, 698 steps, 290 memory assertions", "7/7 tests with 6 negative controls on gad in 1.61s", "9/9 merge_group green", "ADR-0250..0268", "browser-reduce-v1, browser-frame2-v1, browser-ime-v2", "cid-v1-admit E2004, value_runtime_cas_verify E2004, value_handle_arena E2101", "aiueos#406 kept OPEN honestly"];
+  assertNodeRefs([["os-uefi-pe32-boot", "open", m1504], ["os-avb2-ab-kvm", "in-progress", m1504], ["os-x86-kernel-codegen", "done", m1505], ["os-cts-vts-full", "open", [...m1504, ...m1505]]]);
 });
-
-test("2026-12-31 kotoba#1506 os-init-netstack stage bit 18 sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const net = nodes.find((n) => n.id === "os-init-netstack")!;
-  assert.equal(net.state, "open");
-  for (const s of ["kotoba#1506 MERGED ae4fc53f63f4ed6ac282eea20375e126dcf7b0cb", "PID 1 init supervisor", "write-once ro.* store", "Green-Cross default-egress-off", "SSRF/metadata block", "privileged-port guard", "monotonic-generation loopback TCP/UDP engine", "stage bit 18", "requiredMask=524287", "57 checks, total checks=455", "987,744 B", "b321484071c38fdd18303b28f1d3a848b1a1edc83b5526b13d16fcbb68f69771", "bss_end=0x210000 with 1,984.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "26/26 mutants trapped on gad KVM", "no-NIC exit=87", "bafyreibaxkahve5wuy2ybbv3qkok2443uazwasctm7imy43udlkuqvxahe", "zero C/asm edits"]) assert.ok(net.stateRef.includes(s), `os-init-netstack missing ${s}`);
-  assertWaveRoute(route);
-});
-
+test("2026-12-31 kotoba#1506 os-init-netstack stage bit 18 sync with zero score inflation", () => assertNodeRefs([["os-init-netstack", "open", ["kotoba#1506 MERGED ae4fc53f63f4ed6ac282eea20375e126dcf7b0cb", "PID 1 init supervisor", "write-once ro.* store", "Green-Cross default-egress-off", "SSRF/metadata block", "privileged-port guard", "monotonic-generation loopback TCP/UDP engine", "stage bit 18", "requiredMask=524287", "57 checks, total checks=455", "987,744 B", "b321484071c38fdd18303b28f1d3a848b1a1edc83b5526b13d16fcbb68f69771", "bss_end=0x210000 with 1,984.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "26/26 mutants trapped on gad KVM", "no-NIC exit=87", "bafyreibaxkahve5wuy2ybbv3qkok2443uazwasctm7imy43udlkuqvxahe", "zero C/asm edits"]]]));
 test("2026-12-31 kotoba#1507 aiueos#406 batch 3 (52 objects / 977 vectors / 0 drift) sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
-    const n = byId.get(id)!;
-    assert.equal(n.state, st, id);
-    for (const s of ["kotoba#1507 MERGED 214694fe0ba6359c9b16480a67273f38037f674c", "resolved all 3 ADR-0250..0270 browser contract drifts (zero assertion weakening)", "31 -> 52 reproduced kernel objects", "42 .edn + 10 standalone RFC/algo / 11 symbols, 977 vectors, 1,357 steps, 822 memory assertions, 0 remaining drift", "8/8 gad tests, 7/7 static ratchets, 17/17 PR + 9/9 merge_group green", "aiueos#406 stays OPEN honestly (3 blockedByCompiler, 4 notReproducedByteDrift, 2 missingExternalFixture, 3 notStandaloneKernelObjects, 103 other reproduced objects without .edn contracts)"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
-  }
-  for (const s of ["Handan ontology.fresh=false root cause", "2026-12-30T21:49:51.983Z", "ageMinutes=1410, hold preserved honestly"]) assert.ok(byId.get("os-cts-vts-full")!.stateRef.includes(s), `cts missing ${s}`);
-  assertWaveRoute(route);
+  const m1507 = ["kotoba#1507 MERGED 214694fe0ba6359c9b16480a67273f38037f674c", "resolved all 3 ADR-0250..0270 browser contract drifts (zero assertion weakening)", "31 -> 52 reproduced kernel objects", "42 .edn + 10 standalone RFC/algo / 11 symbols, 977 vectors, 1,357 steps, 822 memory assertions, 0 remaining drift", "8/8 gad tests, 7/7 static ratchets, 17/17 PR + 9/9 merge_group green", "aiueos#406 stays OPEN honestly (3 blockedByCompiler, 4 notReproducedByteDrift, 2 missingExternalFixture, 3 notStandaloneKernelObjects, 103 other reproduced objects without .edn contracts)"];
+  assertNodeRefs([["os-x86-kernel-codegen", "done", m1507], ["os-cts-vts-full", "open", [...m1507, "Handan ontology.fresh=false root cause", "2026-12-30T21:49:51.983Z", "ageMinutes=1410, hold preserved honestly"]]]);
 });
-
-test("2026-12-31 kotoba#1508 os-bionic-linker stage bit 19 sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const bio = nodes.find((n) => n.id === "os-bionic-linker")!;
-  assert.equal(bio.state, "open");
-  for (const s of ["constraint amu-static-elf-only", "kotoba#1508 MERGED 1c09c09de6268972336a3f0e2c5483709af57ac8", "stage bit 19", "59 checks, total checks=514", "ELF 1,049,840 B SHA-256 ed441bb1ce91bb7c93f03796d7b125f3cd99ed72504999e00ffd4583e2c94171", "bss_end=0x221000 with 1,916.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "28/28 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "static-ratchets 7/7", "bafyreibkoosyksx6o6oe4s6rf5ppai5cdhsth2t3wa22ujzw5cikiwr7oi", "zero C/asm edits"]) assert.ok(bio.stateRef.includes(s), `os-bionic-linker missing ${s}`);
-  assertWaveRoute(route);
-});
-
+test("2026-12-31 kotoba#1508 os-bionic-linker stage bit 19 sync with zero score inflation", () => assertNodeRefs([["os-bionic-linker", "open", ["constraint amu-static-elf-only", "kotoba#1508 MERGED 1c09c09de6268972336a3f0e2c5483709af57ac8", "stage bit 19", "59 checks, total checks=514", "ELF 1,049,840 B SHA-256 ed441bb1ce91bb7c93f03796d7b125f3cd99ed72504999e00ffd4583e2c94171", "bss_end=0x221000 with 1,916.00 KiB headroom below 0x400000", "99.90% pure-Kotoba .text", "28/28 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "static-ratchets 7/7", "bafyreibkoosyksx6o6oe4s6rf5ppai5cdhsth2t3wa22ujzw5cikiwr7oi", "zero C/asm edits"]]]));
 test("2026-12-31 kotoba#1509 aiueos#406 batch 4 (73/155 objects / 1,080 vectors / missingExternalFixture 0) sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
-    const n = byId.get(id)!;
-    assert.equal(n.state, st, id);
-    for (const s of ["kotoba#1509 MERGED 4020c24e4d077046488ac9f24b8ba2e18812d33d", "52 -> 73/155 distinct reproduced objects", "44 .edn + 29 standalone across 31 symbols, 1,080 vectors, 1,460 steps, 830 memory assertions", "9/9 gad tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green", "missingExternalFixture cleared 2 -> 0", "make_qwen35_header_fixture.py", "qwen35-matvec.o proven byte-identical (delta 0, 216,584 B) at fuel 16777216 under Amu 7f96480c", "aiueos#406 stays OPEN honestly (3 compiler-blocked, 4 byte-drift, 3 non-standalone, 82 unwired reproduced objects)"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
-  }
-  assert.ok(byId.get("os-cts-vts-full")!.stateRef.includes("Handan ontologyFresh=true, replan=false, fresh=true restored on gad@gad (CRT v139 / trees v113"));
-  assertWaveRoute(route);
+  const m1509 = ["kotoba#1509 MERGED 4020c24e4d077046488ac9f24b8ba2e18812d33d", "52 -> 73/155 distinct reproduced objects", "44 .edn + 29 standalone across 31 symbols, 1,080 vectors, 1,460 steps, 830 memory assertions", "9/9 gad tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green", "missingExternalFixture cleared 2 -> 0", "make_qwen35_header_fixture.py", "qwen35-matvec.o proven byte-identical (delta 0, 216,584 B) at fuel 16777216 under Amu 7f96480c", "aiueos#406 stays OPEN honestly (3 compiler-blocked, 4 byte-drift, 3 non-standalone, 82 unwired reproduced objects)"];
+  assertNodeRefs([["os-x86-kernel-codegen", "done", m1509], ["os-cts-vts-full", "open", [...m1509, "Handan ontologyFresh=true, replan=false, fresh=true restored on gad@gad (CRT v139 / trees v113"]]]);
 });
-
-test("2026-12-31 kotoba#1511 os-zygote-art-apk stage bit 20 sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const zyg = nodes.find((n) => n.id === "os-zygote-art-apk")!;
-  assert.equal(zyg.state, "open");
-  for (const s of ["roadmap os-o4", "kotoba#1511 MERGED e6988007dac601d96957b06cdbb303137ca594d1", "stage bit 20", "62 checks, total checks=576", "ELF 1,116,040 B SHA-256 337d9a7783c78eace9db26dd6d0e212b5d0d565469593204dfeeb72be35d6d33", "bss_end=0x233000 with 1,844.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "30/30 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreibthyjfdqiqxsplogg5bavu7iuh66a23ncmp6bt6w43syk2hwrvea", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(zyg.stateRef.includes(s), `os-zygote-art-apk missing ${s}`);
-  assertWaveRoute(route);
-});
-
-test("2026-12-31 kotoba#1512 os-treble-hal stage bit 21 sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const hal = nodes.find((n) => n.id === "os-treble-hal")!;
-  assert.equal(hal.state, "open");
-  for (const s of ["kotoba#1512 MERGED 19a58d3b7e11f1efdc960d4c523025cb5a6aeacf", "stage bit 21", "65 checks, total checks=641", "ELF 1,178,128 B SHA-256 1ec8d6472c28b1d0ae6d7aa4cafa31b88025aa1af32a9982f081eb86dec1706d", "bss_end=0x244000 with 1,776.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "32/32 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreidmw2zillf4ulxwokcheaebsvensq7nnskioa5bdoqadtwzv7wu2y", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(hal.stateRef.includes(s), `os-treble-hal missing ${s}`);
-  assertWaveRoute(route);
-});
-
+test("2026-12-31 kotoba#1511 os-zygote-art-apk stage bit 20 sync with zero score inflation", () => assertNodeRefs([["os-zygote-art-apk", "open", ["roadmap os-o4", "kotoba#1511 MERGED e6988007dac601d96957b06cdbb303137ca594d1", "stage bit 20", "62 checks, total checks=576", "ELF 1,116,040 B SHA-256 337d9a7783c78eace9db26dd6d0e212b5d0d565469593204dfeeb72be35d6d33", "bss_end=0x233000 with 1,844.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "30/30 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreibthyjfdqiqxsplogg5bavu7iuh66a23ncmp6bt6w43syk2hwrvea", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]]]));
+test("2026-12-31 kotoba#1512 os-treble-hal stage bit 21 sync with zero score inflation", () => assertNodeRefs([["os-treble-hal", "open", ["kotoba#1512 MERGED 19a58d3b7e11f1efdc960d4c523025cb5a6aeacf", "stage bit 21", "65 checks, total checks=641", "ELF 1,178,128 B SHA-256 1ec8d6472c28b1d0ae6d7aa4cafa31b88025aa1af32a9982f081eb86dec1706d", "bss_end=0x244000 with 1,776.00 KiB headroom below 0x400000", "99.91% pure-Kotoba .text", "32/32 mutants trapped on gad@gad KVM", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreidmw2zillf4ulxwokcheaebsvensq7nnskioa5bdoqadtwzv7wu2y", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]]]));
 test("2026-12-31 kotoba#1510 aiueos#406 batch 5 (73 -> 127 objects) sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
-    const n = byId.get(id)!;
-    assert.equal(n.state, st, id);
-    for (const s of ["kotoba#1510 MERGED 047bf8e9c45c848b1a8a6d25ff1ad57083c77531", "73 -> 127 total .o objects", "126 distinct reproduced: 44 .edn + 82 standalone / 104 symbols + provenance-pinned qwen35-matvec.o at fuel 16777216", "1,310 vectors (+230), 1,724 steps (+264), 906 memory assertions (+76)", "qwen35-matvec-v1.edn moved NOT_REPRODUCED_BYTE_DRIFT 4 -> 3 to PROVENANCE_PINNED_FUEL_FOLLOWUP", "37 vectors, 71 steps, 34 bit-exact f32 row assertions, all 11 refusal codes -1..-11 + 0", "aiueos#406 stays OPEN honestly (~29 remaining unwired reproduced objects, 3 byte-drift, 3 compiler-blocked, 3 non-standalone"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
-  }
-  assertWaveRoute(route);
+  const m1510 = ["kotoba#1510 MERGED 047bf8e9c45c848b1a8a6d25ff1ad57083c77531", "73 -> 127 total .o objects", "126 distinct reproduced: 44 .edn + 82 standalone / 104 symbols + provenance-pinned qwen35-matvec.o at fuel 16777216", "1,310 vectors (+230), 1,724 steps (+264), 906 memory assertions (+76)", "qwen35-matvec-v1.edn moved NOT_REPRODUCED_BYTE_DRIFT 4 -> 3 to PROVENANCE_PINNED_FUEL_FOLLOWUP", "37 vectors, 71 steps, 34 bit-exact f32 row assertions, all 11 refusal codes -1..-11 + 0", "aiueos#406 stays OPEN honestly (~29 remaining unwired reproduced objects, 3 byte-drift, 3 compiler-blocked, 3 non-standalone"];
+  assertNodeRefs([["os-x86-kernel-codegen", "done", m1510], ["os-cts-vts-full", "open", m1510]]);
 });
-
-test("2026-12-31 amu#2067 amu-s4 Lever 8 sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const s4 = nodes.find((n) => n.id === "amu-s4-opt-regalloc-release-cli-qual")!;
-  assert.equal(s4.state, "in-progress");
-  for (const s of ["amu#2067 MERGED 1ebb9af9338f831ba6f17fe8c069d0ab0066915e", "amu-s4 Lever 8", "OP-BIN 11 xg-mulhi64-fn?", "xg-lh-wrap + mulc LICM", "xg-il-fn param aliasing + Cval const-arg propagation", "5/7-op %rcx shift-or fusion", "S[1]=2 post-setup leaf", "bot-u4? bottom-tested 4x unroll", "xg-rdia2 dropped after A/B regression", "seed/70-x86_64-linux.kotoba: 4271 + 5 stale #2062 entries synced, count: 65", "1.3356x -> 1.2628x", "0.9455x, -5.45%, only 0.0628x from <= 1.20x", "wall 1.3265x -> 1.2581x", "cycles 1.3990x -> 1.3166x", "instructions 0.8158x [-18.42%]", "branches 0.7829x [-21.71%]", "aha-mont64 1.4592x->1.0452x [ins -54.45%]", "huff-freq 1.4320x->1.0563x", "matmult-int 1.3753x->1.1780x", "ud-modinv 1.3709x, picojpeg-dct 1.6719x, qrduino-gf 1.5034x", "next Lever 9 targets: picojpeg-dct [1.6719x], aes-mix [1.6222x], sglib-hash [1.5121x], qrduino-gf [1.5034x], edn-fir [1.4898x]"]) assert.ok(s4.stateRef.includes(s), `amu-s4 missing ${s}`);
-  assertWaveRoute(route);
-});
-
-test("2026-12-31 kotoba#1513 os-system-server stage id ssl bit 22 sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const sys = nodes.find((n) => n.id === "os-system-server")!;
-  assert.equal(sys.state, "open");
-  for (const s of ["kotoba#1513 MERGED ff2129e892b2d35fccf320159598e2a1fa46cc6a", "stage id ssl bit 22", "total checks=703", "ELF 1,236,120 B SHA-256 7c96dede9973ec8deac43f81e6ccb637125504cf7294660084168eb9047c6269", "bss_end=0x254000 with 1,712.00 KiB headroom below 0x400000", "99.92% pure-Kotoba .text", "34/34 mutants trapped on gad@gad KVM incl. sys-pms-dangerous-bypass and sys-wms-tapjack-bypass", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreigtyf7tpg4jd4y4wvdx2zpvwr3ikjk4ngyo2adyl7af5dr6itleru", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]) assert.ok(sys.stateRef.includes(s), `os-system-server missing ${s}`);
-  assertWaveRoute(route);
-});
-
+test("2026-12-31 amu#2067 amu-s4 Lever 8 sync with zero score inflation", () => assertNodeRefs([["amu-s4-opt-regalloc-release-cli-qual", "in-progress", ["amu#2067 MERGED 1ebb9af9338f831ba6f17fe8c069d0ab0066915e", "amu-s4 Lever 8", "OP-BIN 11 xg-mulhi64-fn?", "xg-lh-wrap + mulc LICM", "xg-il-fn param aliasing + Cval const-arg propagation", "5/7-op %rcx shift-or fusion", "S[1]=2 post-setup leaf", "bot-u4? bottom-tested 4x unroll", "xg-rdia2 dropped after A/B regression", "seed/70-x86_64-linux.kotoba: 4271 + 5 stale #2062 entries synced, count: 65", "1.3356x -> 1.2628x", "0.9455x, -5.45%, only 0.0628x from <= 1.20x", "wall 1.3265x -> 1.2581x", "cycles 1.3990x -> 1.3166x", "instructions 0.8158x [-18.42%]", "branches 0.7829x [-21.71%]", "aha-mont64 1.4592x->1.0452x [ins -54.45%]", "huff-freq 1.4320x->1.0563x", "matmult-int 1.3753x->1.1780x", "ud-modinv 1.3709x, picojpeg-dct 1.6719x, qrduino-gf 1.5034x", "next Lever 9 targets: picojpeg-dct [1.6719x], aes-mix [1.6222x], sglib-hash [1.5121x], qrduino-gf [1.5034x], edn-fir [1.4898x]"]]]));
+test("2026-12-31 kotoba#1513 os-system-server stage id ssl bit 22 sync with zero score inflation", () => assertNodeRefs([["os-system-server", "open", ["kotoba#1513 MERGED ff2129e892b2d35fccf320159598e2a1fa46cc6a", "stage id ssl bit 22", "total checks=703", "ELF 1,236,120 B SHA-256 7c96dede9973ec8deac43f81e6ccb637125504cf7294660084168eb9047c6269", "bss_end=0x254000 with 1,712.00 KiB headroom below 0x400000", "99.92% pure-Kotoba .text", "34/34 mutants trapped on gad@gad KVM incl. sys-pms-dangerous-bypass and sys-wms-tapjack-bypass", "no-NIC exit=87", "Dual-ISA O1 3/3", "9/9 merge_group green", "bafyreigtyf7tpg4jd4y4wvdx2zpvwr3ikjk4ngyo2adyl7af5dr6itleru", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1"]]]));
 test("2026-12-31 kotoba#1514 aiueos#406 Wave 10 (155/155 accounted, zero unwired) sync with zero score inflation", () => {
-  const { nodes, route } = computeGapToc(ROOT);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  for (const [id, st] of [["os-x86-kernel-codegen", "done"], ["os-cts-vts-full", "open"]] as const) {
-    const n = byId.get(id)!;
-    assert.equal(n.state, st, id);
-    for (const s of ["kotoba#1514 MERGED c03f463fc6ab249421aede6c00313b1a9331753e", "wired final 23 Ring-3 reproduced kernel objects (7 TLS 1.3, 7 parser/crypto, 9 sys/CPU, zero-mock sha256_region bridge) + 6 Ring-0-only accounted fail-closed entries", "all 155/155 reproduced x86_64 ELF64 objects accounted with ZERO unwired objects (otherReproducedObjectsNotYetWired: 0)", "150 live objects executed natively on gad@gad", "1,407 vectors, 1,821 steps, 932 memory assertions, 12/12 tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green", "aiueos#406 stays OPEN honestly for external blockers (3 compiler-blocked contracts, 1 qwen35-matvec fuel pin followup, 3 byte-drift tokenizer objects [2 MiB limit], 3 non-standalone contracts"]) assert.ok(n.stateRef.includes(s), `${id} missing ${s}`);
-  }
-  assertWaveRoute(route);
+  const m1514 = ["kotoba#1514 MERGED c03f463fc6ab249421aede6c00313b1a9331753e", "wired final 23 Ring-3 reproduced kernel objects (7 TLS 1.3, 7 parser/crypto, 9 sys/CPU, zero-mock sha256_region bridge) + 6 Ring-0-only accounted fail-closed entries", "all 155/155 reproduced x86_64 ELF64 objects accounted with ZERO unwired objects (otherReproducedObjectsNotYetWired: 0)", "150 live objects executed natively on gad@gad", "1,407 vectors, 1,821 steps, 932 memory assertions, 12/12 tests, 7/7 static ratchets, 14/14 PR + 9/9 merge_group green", "aiueos#406 stays OPEN honestly for external blockers (3 compiler-blocked contracts, 1 qwen35-matvec fuel pin followup, 3 byte-drift tokenizer objects [2 MiB limit], 3 non-standalone contracts"];
+  assertNodeRefs([["os-x86-kernel-codegen", "done", m1514], ["os-cts-vts-full", "open", m1514]]);
 });
+test("2027-01-01 kotoba#1515 os-webview stage id wvw bit 23 sync with zero score inflation", () => assertNodeRefs([["os-webview", "blocked", ["Awai OS RC147 oracle runs WebView 157.0.8103.78", "stock AOSP 17174557 runs WebView 149 < 157", "amu-xg-scalar-and-legacy-provenance", "kotoba#1515 MERGED 5fc548c0678afbadbaef831e519f8b19431ee6c2", "policy/sandbox/origin/Green-Cross egress/SSRF/IPC layer on stage id wvw bit 23", "70 checks, total checks=773", "ELF 1,302,296 B SHA-256 070b7f60f6c76bdb90d3c8e9074b581ff59213d0baa568a95759e64148b63b22", "bss_end=0x266000 with 1,640.00 KiB headroom below 0x400000", "99.92% pure-Kotoba .text", "36/36 mutants trapped on gad@gad KVM incl. wvw-egress-default-bypass and wvw-ssrf-private-bypass", "no-NIC exit=87", "Dual-ISA O1 3/3", "16/16 PR + 8/9 merge_group green", "bafyreihe2nuccyerq6ivn6ptz2y2rx6b3xhlixkgqbnmngimy27uymidsm", "zero C/asm edits", "x86_64-only under Amu 7f96480c due to aarch64 E7102 detail 1", "not Chromium/Blink/V8, explicitly distinct from Awai OS RC147 WebView 157.0.8103.78 and stock AOSP WebView 149"]]]));
