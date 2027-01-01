@@ -431,6 +431,7 @@ describe("Stack Maturity OSDK — Canonical Schema, Rubrics & Dual Scoring", () 
       "40/40 mutants trapped on gad@gad KVM incl. enl-hardening-bypass and enl-seccomp-escape-bypass",
       "bafyreiffqselfoqvq6svz2n42pdy4mjwxos7btlrfb3bah4bactt345e6q",
       "explicitly distinct from loading real third-party C/C++/Rust .so binaries",
+      "kotoba#1518 (358e5d6c45121e5314f6a4c663c1ebde1013f32a", "bumped kotoba pinned amu 7f96480c -> 82ca08ccff611789fca24fcb090d844c1f3ff35d (AMU_PINNED_OK files=41", "promoted qwen35-matvec.o (fuel=16777216, 216,584 B", "native-reproduction.json (155/8 -> 156/7), clearing PROVENANCE_PINNED_FUEL_FOLLOWUP 1 -> 0 (totalReproducedObjectsVerified=150, ring0PrivilegedCount=6, otherReproducedObjectsNotYetWired=0)", "gad@gad KVM M3 byte-identical ELF (1,422,344 B", "x86_64 contract vectors 13/13 PASS", "honest remaining limits under 82ca08cc: cid-v1-admit/value_runtime_cas_verify E2004, value_handle_arena E2101, sha256 E2108, aarch64 E7102 detail 1 on live .bss engines, 3 byte-drift tokenizer files [2 MiB limit]",
     ]) {
       assert.ok(aiueosRaw.evidenceBasis.includes(needle), `aiueosRaw.evidenceBasis missing ${needle}`);
     }
