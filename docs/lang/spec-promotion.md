@@ -80,7 +80,7 @@ refused (`:no-implicit-numeric-conversion`). Checked against the steps on 2026-1
 | Step | State |
 |---|---|
 | Observe | Done. Measured 2026-09-02 at `kotoba-sema` `f9764cb1`: 18 tests, 50 assertions |
-| State | Done, with the refusal code `:kotoba.error/numeric-type-mismatch` and a known gap for `loop` |
+| State | Done, with the refusal code `:kotoba.error/numeric-type-mismatch`. The gap for `loop` is closed: an `:f64` accumulator in `loop`/`recur` is accepted |
 | Compare | Done, by decision record 2609021600 |
 | Test both sides | **Missing here.** The tests live in `kotoba-sema`; no manifest in this repository has a case for it |
 | Show that it can fail | Not recorded |

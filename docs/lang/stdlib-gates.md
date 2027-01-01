@@ -39,9 +39,9 @@ done
   `success`. Track maturity in `docs/lang/coverage.edn` `:stdlib :maturity`
   (currently `:m6` — M4 + the M5 consumer provenance + the M6 semver/compat
   policy in `docs/lang/stdlib-versioning.md`).
-- Composite libs depend on foundational libs by **first-party git SHA**, so a
-  composite lib's CI transitively proves the pinned SHAs resolve and test
-  together. (langchain, a non-stdlib vertical, additionally consumes `json` —
+- Composite libs depend on foundational libs by **relative path** (`:local/root`)
+  inside `lib/` of the kotoba repository, so a composite lib's tests run against
+  the foundational libs of the same commit; no git SHA is pinned between them. (langchain, a non-stdlib vertical, additionally consumes `json` —
   the strongest M5 evidence; see `coverage.edn`.)
 
 ## Notes
