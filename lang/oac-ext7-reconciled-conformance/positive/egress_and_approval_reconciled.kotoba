@@ -1,0 +1,197 @@
+; PROPOSED positive fixture (kotoba/oac-ext7/v1-proposed).
+; Demonstrates coexistence of core kotoba/oac/v1 `(invariant ...)` and
+; reconciled `(transition-invariant ...)` inside one pure Kotoba S-Form module,
+; with ast-guard monotonically tightening lang/typed-mts-osdk.edn :restricted-mts
+; and conformance vectors stored in sibling egress_and_approval_vectors.kotoba.
+
+(ontology kotoba.ext7-reconciled.example.egress-and-approval
+  (:version 1)
+  (:schema-version "kotoba/oac-ext7/v1-proposed")
+  (:status :proposed)
+  (:issue "KOTOBA-1151")
+  (:parent-issue "KOTOBA-1034")
+  (:authority "kotoba-lang/kotoba-lang")
+  (:iri-base "https://kotoba-lang.org/ns/ext7-reconciled-example#")
+  (:policy-conditions #{:public-https-within-hops :denied-target-class :redirect-limit-exceeded
+                        :non-get-head-redirect :high-risk-verified-human-live-grant
+                        :high-risk-non-human-actor :high-risk-unverified-grant})
+  (:state-machine-kinds #{:egress-fetch :approval-gate})
+  (:transition-invariant-kinds #{:no-denied-target-redirect :no-high-risk-without-verified-human-grant
+                                 :failed-or-dryrun-never-completed})
+
+  ; --- Core kotoba/oac/v1 invariant (UNCHANGED shape) ---
+  (invariant :ext7-example/pure-form-only
+    (:layer :L0)
+    (:severity :reject)
+    (:code :oac/non-pure-form-syntax)
+    (:meaning "Core OaC L0 invariant coexists cleanly with transition-invariant declarations."))
+
+  ; --- Core kotoba/oac/v1 classes, properties, relation, actions ---
+  (class :ea/EgressRequest
+    (:extends [:kotoba/Resource])
+    (:identity-kind :kotoba/String)
+    (:required [:ea.req/request-id :ea.req/method :ea.req/redirect-hops])
+    (:optional [])
+    (:meaning "Bounded outbound HTTPS request subject to per-hop target verification."))
+
+  (property :ea.req/request-id (:domain :ea/EgressRequest) (:range :kotoba/String) (:cardinality :one))
+  (property :ea.req/method (:domain :ea/EgressRequest) (:range :kotoba/String) (:cardinality :one))
+  (property :ea.req/redirect-hops (:domain :ea/EgressRequest) (:range :kotoba/I64) (:cardinality :one))
+
+  (class :ea/HumanGrant
+    (:extends [:kotoba/Resource])
+    (:identity-kind :kotoba/String)
+    (:required [:ea.grant/grant-id :ea.grant/actor-kind])
+    (:optional [])
+    (:meaning "Grant verified through a live lookup predicate, never plain text."))
+
+  (property :ea.grant/grant-id (:domain :ea/HumanGrant) (:range :kotoba/String) (:cardinality :one))
+  (property :ea.grant/actor-kind (:domain :ea/HumanGrant) (:range :kotoba/String) (:cardinality :one))
+
+  (class :ea/ActionRecord
+    (:extends [:kotoba/Resource])
+    (:identity-kind :kotoba/String)
+    (:required [:ea.act/record-id :ea.act/grant-id :ea.act/risk])
+    (:optional [])
+    (:meaning "Audit outcome record ensuring failed or dry-run runs never record completed."))
+
+  (property :ea.act/record-id (:domain :ea/ActionRecord) (:range :kotoba/String) (:cardinality :one))
+  (property :ea.act/grant-id (:domain :ea/ActionRecord) (:range :kotoba/String) (:cardinality :one))
+  (property :ea.act/risk (:domain :ea/ActionRecord) (:range :kotoba/String) (:cardinality :one))
+
+  (relation :ea/record-grant
+    (:domain :ea/ActionRecord)
+    (:range :ea/HumanGrant)
+    (:cardinality :many-to-one))
+
+  (action :ea/egress-checked-fetch
+    (:params [[:request :ea/EgressRequest]])
+    (:reads [:ea/EgressRequest])
+    (:writes [])
+    (:effect-row #{:egress/public-https-ro})
+    (:capabilities #{:egress/checked-http-cap})
+    (:required-tokens ["CheckedHttpCap"])
+    (:modes #{:validate-only :validate-and-execute})
+    (:receipt-required true)
+    (:authority-source :host-grant-intersection))
+
+  (action :ea/human-approved-action
+    (:params [[:grant :ea/HumanGrant] [:risk :kotoba/String]])
+    (:reads [:ea/HumanGrant])
+    (:writes [:ea/ActionRecord])
+    (:effect-row #{:ledger/append :approval/verified-grant})
+    (:capabilities #{:approval/verified-grant-cap})
+    (:required-tokens ["VerifiedGrantCap"])
+    (:modes #{:validate-only :validate-and-execute})
+    (:receipt-required true)
+    (:authority-source :host-grant-intersection))
+
+  ; --- Reconciled ext7 1: state-machine ---
+  (state-machine :sm/egress-fetch
+    (:kind :egress-fetch)
+    (:states ["init" "checked-hop" "allowed" "refused"])
+    (:initial-state "init")
+    (:terminal-states ["allowed" "refused"])
+    (:egress-contract
+      {:max-redirects 3
+       :allowed-protocols ["https:"]
+       :allowed-redirect-methods ["GET" "HEAD"]
+       :denied-target-classes ["http-plain" "rfc1918" "loopback" "link-local-metadata"]
+       :redirect-mode "manual"}))
+
+  (state-machine :sm/approval-gate
+    (:kind :approval-gate)
+    (:states ["pending" "verified" "executed" "completed" "failed" "dry-run-only" "refused"])
+    (:initial-state "pending")
+    (:terminal-states ["completed" "failed" "dry-run-only" "refused"])
+    (:approval-contract
+      {:human-required-risks ["destructive" "financial"]
+       :require-live-grant-lookup true}))
+
+  ; --- Reconciled ext7 2: transition-invariant (NO collision with core invariant) ---
+  (transition-invariant :inv/no-denied-redirect
+    (:kind :no-denied-target-redirect)
+    (:target-machine :sm/egress-fetch)
+    (:severity :hard-fail)
+    (:temporal-mode :safety)
+    (:statement "Every redirect hop target must be re-checked before dispatch and refused if in a denied target class."))
+
+  (transition-invariant :inv/no-high-risk-without-grant
+    (:kind :no-high-risk-without-verified-human-grant)
+    (:target-machine :sm/approval-gate)
+    (:severity :hard-fail)
+    (:temporal-mode :safety)
+    (:statement "Destructive and financial actions require a human actor and live verified non-revoked grant."))
+
+  (transition-invariant :inv/failed-never-completed
+    (:kind :failed-or-dryrun-never-completed)
+    (:target-machine :sm/approval-gate)
+    (:severity :hard-fail)
+    (:temporal-mode :step)
+    (:statement "Failed executions and dry-run invocations must never record status completed."))
+
+  ; --- Reconciled ext7 3: policy-rule ---
+  (policy-rule :pol/permit-public-egress
+    (:effect :permit)
+    (:action "egress-checked-fetch")
+    (:condition :public-https-within-hops)
+    (:rationale "Permit HTTPS fetch when initial and all redirect hops (<=3) are public-https."))
+
+  (policy-rule :pol/forbid-denied-target
+    (:effect :forbid)
+    (:action "egress-checked-fetch")
+    (:condition :denied-target-class)
+    (:rationale "Forbid initial or redirected requests targeting non-public or non-HTTPS classes."))
+
+  (policy-rule :pol/forbid-redirect-overflow
+    (:effect :forbid)
+    (:action "egress-checked-fetch")
+    (:condition :redirect-limit-exceeded)
+    (:rationale "Forbid redirect chains longer than 3 hops."))
+
+  (policy-rule :pol/forbid-high-risk-non-human
+    (:effect :forbid)
+    (:action "human-approved-action")
+    (:condition :high-risk-non-human-actor)
+    (:rationale "Forbid agent, automated, or missing actors on destructive or financial actions."))
+
+  (policy-rule :pol/forbid-high-risk-unverified
+    (:effect :forbid)
+    (:action "human-approved-action")
+    (:condition :high-risk-unverified-grant)
+    (:rationale "Forbid missing-lookup, revoked, or spoofed grants on high-risk actions."))
+
+  ; --- Reconciled ext7 4: schema-constraint (top-level, targeting declared property) ---
+  (schema-constraint :ea.req/redirect-hops (:kind :int-range) (:min 0) (:max 3))
+  (schema-constraint :ea.req/method (:kind :enum) (:values ["GET" "HEAD" "POST"]))
+  (schema-constraint :ea.grant/actor-kind (:kind :enum) (:values ["human" "agent" "automated" "none"]))
+  (schema-constraint :ea.act/risk (:kind :enum) (:values ["read-only" "reversible-write" "destructive" "financial"]))
+
+  ; --- Reconciled ext7 5: ast-guard (monotonically tightens :restricted-mts SSOT) ---
+  (ast-guard :guard/raw-fetch-refinement
+    (:baseline-ref :restricted-mts)
+    (:mode :refinement)
+    (:banned-api "fetch(")
+    (:reason "Refinement atop :restricted-mts baseline 'fetch' ban with replacement capability guidance (KOTOBA-1128).")
+    (:replacement-capability "CheckedHttpCap.send")
+    (:severity :error))
+
+  (ast-guard :guard/unchecked-grant-verdict
+    (:mode :add-ban)
+    (:banned-api "verdict-problem")
+    (:reason "Structural grant check without live lookup accepts fabricated grants (KOTOBA-1138).")
+    (:replacement-capability "mintVerifiedGrantCap")
+    (:severity :error))
+
+  ; --- Reconciled ext7 6: capability-contract ---
+  (capability-contract "CheckedHttpCap"
+    (:brand-symbol "CHECKED_HTTP_CAP_BRAND")
+    (:mint-function "mintCheckedHttpCap")
+    (:enforces-invariants ["inv/no-denied-redirect"])
+    (:raw-bypass-forbidden true))
+
+  (capability-contract "VerifiedGrantCap"
+    (:brand-symbol "VERIFIED_GRANT_CAP_BRAND")
+    (:mint-function "mintVerifiedGrantCap")
+    (:enforces-invariants ["inv/no-high-risk-without-grant" "inv/failed-never-completed"])
+    (:raw-bypass-forbidden true)))
